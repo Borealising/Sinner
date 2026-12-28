@@ -20,7 +20,7 @@ What is left, for whoever wants to carry the project on. Most useful first.
 - Texture packs: try the categories other than the 3D scenery with a real pack.
 - In-between pictures (frame rate above the original): a few effects that reuse the previous picture still turn them off. The
   log says which (`ENGINE smoothness`).
-- Mac: the disc converter is built for it, the game and OpenFayth Setup are not.
+- Mac: neither the game nor OpenFayth Setup is built for it yet.
 
 ## Code
 

@@ -71,7 +71,7 @@ A copy is kept in your user folder and used again by itself.
 
 ```sh
 ./OpenFayth --extract-language "/path/to/Final Fantasy X (other language).iso"   # writes language-<name>.bin
-cd tools/disc-converter && cargo run --release                                   # the same with a window, also for Mac
+cd tools/disc-converter && cargo run --release                                   # the same with a window
 ```
 
 The Japanese voices come from the 2001 Japanese disc (`SLPS-25050`).
