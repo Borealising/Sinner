@@ -1066,10 +1066,10 @@ mod tests {
     #[test]
     fn save_cut_old_guard() {
         let (mut mc, mut m, r) = map_value("cut");
-        fs::write(r.join("s"), b"old").unwrap();
+        fs::write(r.join("s"), b"old save").unwrap();
         let fd = open_data(&mut mc, &mut m, "/s", 0x202);
-        assert_eq!(write_value(&mut mc, &mut m, fd, b"NEUV"), 4);
-        assert_eq!(fs::read(r.join("s")).unwrap(), b"old", "nothing before close");
+        assert_eq!(write_value(&mut mc, &mut m, fd, b"FRSH"), 4);
+        assert_eq!(fs::read(r.join("s")).unwrap(), b"old save", "nothing before close");
         // Program cut here: the next card only shows the old save.
         let mut mc2 = Mc::new(r.clone());
         assert_eq!(mc2.list_matches("/", "s*"), vec![("s".to_string(), 8, ATTR_FILE)]);
@@ -1077,9 +1077,9 @@ mod tests {
         let fd = open_data(&mut mc2, &mut m, "/s", 0x202);
         write_value(&mut mc2, &mut m, fd, b"xx");
         let fd = open_data(&mut mc2, &mut m, "/s", 0x202);
-        write_value(&mut mc2, &mut m, fd, b"NEUV");
+        write_value(&mut mc2, &mut m, fd, b"FRSH");
         assert_eq!(close_value(&mut mc2, &mut m, fd), RES_OK);
-        assert_eq!(fs::read(r.join("s")).unwrap(), b"NEUVenne");
+        assert_eq!(fs::read(r.join("s")).unwrap(), b"FRSHsave");
         assert!(!tmp_name(&r.join("s")).exists());
         let _ = fs::remove_dir_all(&r);
     }
