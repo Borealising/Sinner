@@ -1,0 +1,60 @@
+# Generated from your own disc: never commit, never share.
+/game/generated/
+/game/generated.tmp/
+
+# Build output
+/build/
+target/
+/dist/
+*.exe
+*.dll
+*.so
+*.pdb
+*.apk
+*.keystore
+__pycache__/
+*.pyc
+
+# Game and console data
+*.iso
+*.ISO
+*.iso.0*
+*.bin
+!/crates/ffx-rewritten/src/eu_discs.bin
+*.cue
+*.chd
+*.cso
+*.elf
+*.ELF
+*.irx
+*.IRX
+SCES_*
+SLUS_*
+!/data/*_SCES_504.91.csv
+!/data/*_SCES_504.91.txt
+*.p2s
+*.ps2
+*.psu
+*.max
+*.ffxsnap
+*.ram
+*.wav
+*.ppm
+*.png
+*.jpg
+
+# Written by the game next to the executable
+states/
+memcard*/
+ffx-config.ini
+settings.txt
+textures/
+language-*.bin
+voix-japonais.bin
+log_ms*.txt
+
+# Editors
+.vscode/
+.idea/
+*.swp
+.DS_Store

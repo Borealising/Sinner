@@ -1,0 +1,12 @@
+[package]
+name = "ffx-packs"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+publish = false
+description = "HD texture packs made for PCSX2: texture names and lookup in the player's folder"
+
+[dependencies]
+ffx-assets = { path = "../ffx-assets" }
+png = "0.18"
+twox-hash = { version = "2", default-features = false, features = ["std", "xxhash3_64"] }

@@ -1,0 +1,18 @@
+[package]
+name = "p2s-import"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+description = "Converts a PCSX2 save state (.p2s) into a native FFXSNAP snapshot"
+
+[dependencies]
+ps2-rt = { path = "../ps2-rt" }
+# Decompresses PCSX2 save states without any outside program.
+ruzstd = "0.8"
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "p2s-import"
+path = "src/main.rs"

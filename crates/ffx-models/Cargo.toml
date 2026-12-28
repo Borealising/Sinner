@@ -1,0 +1,11 @@
+[package]
+name = "ffx-models"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+publish = false
+description = "Native decoder of the 3D models read from the disc image"
+
+
+[dependencies]
+ffx-assets = { path = "../ffx-assets" }

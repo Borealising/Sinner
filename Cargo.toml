@@ -1,0 +1,25 @@
+# Workspace of everything that contains no game code: the translators, the runtime and the
+# graphics engine. The game itself (generated code + executable) is the separate workspace in
+# `game/`, because it can only be resolved after `tools/generate.py` has been run.
+[workspace]
+resolver = "2"
+members = ["crates/*"]
+exclude = ["game", "build"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+rust-version = "1.87"
+publish = false
+
+[profile.release]
+opt-level = 3
+debug = 0
+
+[profile.dev]
+debug = 0
+
+# Its unit tests compare millions of operations: far too slow without optimisation.
+[profile.dev.package.ps2-rt]
+opt-level = 2

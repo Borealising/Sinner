@@ -1,0 +1,40 @@
+[package]
+name = "ffx-play"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "ffx-play"
+path = "src/main.rs"
+
+[lib]
+name = "main"
+path = "src/lib.rs"
+crate-type = ["cdylib"]
+
+[features]
+# Runtime diagnostic probes.
+probes = ["ps2-rt/probes"]
+# FFX_EE_STATS counters.
+ee_stats = ["ps2-rt/ee_stats"]
+
+[dependencies]
+ps2-rt = { path = "../../crates/ps2-rt" }
+ps2-elf = { path = "../../crates/ps2-elf" }
+p2s-import = { path = "../../crates/p2s-import" }
+ffx-rewritten = { path = "../../crates/ffx-rewritten" }
+ffx-engine = { path = "../../crates/ffx-engine" }
+ffx-fmv = { path = "../../crates/ffx-fmv" }
+ffx-scenery = { path = "../../crates/ffx-scenery" }
+ffx-assets = { path = "../../crates/ffx-assets" }
+wgpu = { version = "24", default-features = false, features = ["wgsl"] }
+# SDL2 is loaded at run time (nothing linked at build time).
+libloading = "0.8"
+# Optional background of the launcher page.
+png = "0.18"
+# Text: embedded fonts.
+fontdue = "0.9"
+# Game code, produced by tools/generate.py.
+ffx-dispatch = { path = "../generated/ffx-dispatch" }

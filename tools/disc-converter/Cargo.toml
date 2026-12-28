@@ -1,0 +1,38 @@
+[package]
+name = "openfayth-disc-converter"
+version = "1.0.1"
+edition = "2021"
+rust-version = "1.95"
+license = "GPL-3.0-or-later"
+publish = false
+description = "Checks a Final Fantasy X disc image and writes the optional language and voice files of OpenFayth"
+
+# Stand-alone crate: never part of another workspace.
+[workspace]
+
+[dependencies]
+ffx-assets = { path = "../../crates/ffx-assets" }
+eframe = { version = "=0.38.1", default-features = false, features = ["glow", "default_fonts", "wayland", "x11"] }
+rfd = "=0.18.0"
+sys-locale = "=0.3.2"
+fs4 = "=1.1.1"
+png = { version = "0.17", optional = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+winit = { version = "=0.30.13", default-features = false, features = ["x11", "wayland", "wayland-dlopen", "wayland-csd-adwaita"] }
+
+[features]
+# Development only: pictures of the window.
+shots = ["dep:png"]
+
+[profile.release]
+opt-level = 2
+debug = 0
+incremental = false
+lto = false
+strip = true
+panic = "unwind"
+
+[profile.dev]
+debug = 0
+incremental = false

@@ -1,0 +1,12 @@
+[package]
+name = "ffx-assets"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+publish = false
+description = "The game's assets read straight from the disc image, without emulated graphics memory"
+
+# Small crate, also buildable on its own.
+
+[dependencies]
+png = "0.17"

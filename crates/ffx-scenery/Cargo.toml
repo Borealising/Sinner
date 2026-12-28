@@ -1,0 +1,11 @@
+[package]
+name = "ffx-scenery"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+publish = false
+description = "Native decoder of the maps (static scenery): disc image -> GPU buffers"
+
+
+[dependencies]
+ffx-assets = { path = "../ffx-assets" }

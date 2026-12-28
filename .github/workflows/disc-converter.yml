@@ -1,0 +1,116 @@
+# Builds the disc converter for Windows, Linux and macOS and publishes it as a release, on a tag "disc-converter-v*".
+# It holds no game code and no game data. The result of each run is also left on the branch "ci-report".
+name: Disc converter
+on:
+  push:
+    tags: ["disc-converter-v*"]
+permissions:
+  contents: write
+env:
+  CARGO_TERM_COLOR: never
+defaults:
+  run:
+    shell: bash
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-22.04, name: linux-x86_64 }
+          - { os: windows-latest, name: windows-x86_64 }
+          - { os: macos-latest, name: macos }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Libraries for the window
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -yq libxkbcommon-dev libwayland-dev libgl1-mesa-dev
+      - name: Test and build
+        run: |
+          set -o pipefail
+          mkdir -p "$GITHUB_WORKSPACE/out" "$GITHUB_WORKSPACE/log"
+          cd tools/disc-converter
+          {
+            cargo test --locked --release
+            if [ "$RUNNER_OS" = macOS ]; then
+              rustup target add x86_64-apple-darwin aarch64-apple-darwin
+              cargo build --locked --release --target x86_64-apple-darwin
+              cargo build --locked --release --target aarch64-apple-darwin
+            else
+              cargo build --locked --release
+            fi
+          } 2>&1 | tee "$GITHUB_WORKSPACE/log/${{ matrix.name }}.txt"
+      - name: Pack
+        run: |
+          B=openfayth-disc-converter; D="OpenFayth-Disc-Converter"; mkdir "$D"
+          cp tools/disc-converter/README.txt LICENSE "$D"; T=tools/disc-converter/target
+          case "$RUNNER_OS" in
+            Windows) cp $T/release/$B.exe "$D"; 7z a "out/$D-${{ matrix.name }}.zip" "$D" > /dev/null;;
+            Linux) cp $T/release/$B "$D"; tar czf "out/$D-${{ matrix.name }}.tar.gz" "$D";;
+            macOS)
+              A="$D/OpenFayth Disc Converter.app/Contents"; mkdir -p "$A/MacOS"
+              lipo -create -output "$A/MacOS/$B" $T/x86_64-apple-darwin/release/$B $T/aarch64-apple-darwin/release/$B
+              cat > "$A/Info.plist" <<P
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+          <key>CFBundleExecutable</key><string>$B</string>
+          <key>CFBundleIdentifier</key><string>org.openfayth.discconverter</string>
+          <key>CFBundleName</key><string>OpenFayth Disc Converter</string>
+          <key>CFBundlePackageType</key><string>APPL</string>
+          <key>CFBundleShortVersionString</key><string>1.0.0</string>
+          <key>NSHighResolutionCapable</key><true/>
+          </dict></plist>
+          P
+              codesign --force --deep -s - "$D/OpenFayth Disc Converter.app"
+              ditto -c -k --keepParent "$D" "out/$D-${{ matrix.name }}.zip";;
+          esac
+          ls -la out
+      - uses: actions/upload-artifact@v4
+        with: { name: "program-${{ matrix.name }}", path: out/* }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "log-${{ matrix.name }}", path: log/* , if-no-files-found: ignore }
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { pattern: "program-*", path: out, merge-multiple: true }
+      - name: Publish
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          cat > notes.md <<'N'
+          Creates the optional **language** files (English, French, German, Italian, Spanish) and the **Japanese voices** file of OpenFayth from disc images that you own. No game data is included.
+
+          | Your computer | File |
+          |---|---|
+          | Windows 64-bit | `OpenFayth-Disc-Converter-windows-x86_64.zip` |
+          | Linux 64-bit | `OpenFayth-Disc-Converter-linux-x86_64.tar.gz` |
+          | Mac (Intel or Apple) | `OpenFayth-Disc-Converter-macos.zip` |
+
+          Unpack it, start the program, drop your disc image on the window, click **Convert**.
+
+          The voices are written to `japanese-voices.bin`; test builds of the game made before 29 December want it renamed `voix-japonais.bin`.
+
+          The programs are not signed. Windows: *More info*, then *Run anyway*. Mac: System Settings, *Privacy & Security*, *Open Anyway*. The Mac version has only been built, not tried.
+          N
+          gh release create "$GITHUB_REF_NAME" out/* --latest=false --title "OpenFayth Disc Converter ${GITHUB_REF_NAME#disc-converter-v}" --notes-file notes.md
+  report:
+    needs: [build, release]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with: { pattern: "log-*", path: report, merge-multiple: true }
+      - name: Leave the result on the branch ci-report
+        run: |
+          mkdir -p report; cd report; for f in *.txt; do [ -f "$f" ] && tail -n 80 "$f" > t && mv t "$f"; done
+          echo "$GITHUB_REF_NAME build=${{ needs.build.result }} release=${{ needs.release.result }} run=$GITHUB_RUN_ID" > result.txt
+          git init -q -b ci-report; git add -A; git -c user.name=ci -c user.email=ci commit -qm "$GITHUB_REF_NAME"
+          git push -fq "https://x-access-token:${{ github.token }}@github.com/$GITHUB_REPOSITORY" ci-report

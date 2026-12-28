@@ -1,0 +1,17 @@
+[package]
+name = "ffx-engine"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+publish = false
+description = "Native graphics engine (Vulkan on PC, OpenGL ES on Linux handhelds)"
+
+[dependencies]
+ffx-fmv = { path = "../ffx-fmv" }
+ffx-models = { path = "../ffx-models" }
+ffx-assets = { path = "../ffx-assets" }
+ffx-scenery = { path = "../ffx-scenery" }
+ffx-packs = { path = "../ffx-packs" }
+# Crisp fonts (player option).
+fontdue = "0.9"
+wgpu = { version = "24", default-features = false, features = ["wgsl"] }

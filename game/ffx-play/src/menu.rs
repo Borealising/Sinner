@@ -1,0 +1,690 @@
+//! Player menu (START then SELECT, SELECT alone where pausing is impossible, or F2): tabs on the
+//! left, lines on the right. The game is stopped while it is open; the engine redraws the same
+//! scene behind it at each change.
+use crate::{save_states, launcher::font, settings::{self, choice, corners, rule, size_value, Mods, FRAME_RATES, RESOLUTIONS}, ui_text::{self, pick}};
+use ffx_assets::voices;
+use ffx_engine::{map::Image, sharp_font::{self, NAMES}};
+use ps2_rt::frontend::{BTN_BOTTOM, BTN_CROSS, BTN_RIGHT, BTN_LEFT, BTN_TOP, BTN_L1, BTN_R1, BTN_ROUND, BTN_SELECT, BTN_START};
+use std::path::PathBuf;
+
+const L: usize = 960;
+const H: usize = 720;
+/// Frame, column of the tabs, first line, line pitch, visible lines.
+const FRAME: [usize; 4] = [20, 24, 920, 672];
+const COLUMN: usize = 248;
+const TOP: usize = 112;
+/// Letter heights: help sentence (two lines at most), buttons at the bottom.
+const HELP: f32 = 20.0;
+const HINT: f32 = 18.0;
+const STEP: usize = 50;
+const VISIBLE: usize = 8;
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Tab { Part, States, Graphics, Interface, Audio, Mods, Commands }
+
+#[derive(Clone, PartialEq, Debug)]
+enum Line {
+    Resume, FastSave, ChargeFast, Quit,
+    NewState,
+    /// Number of a save present.
+    State(usize),
+    Pcsx2(PathBuf),
+    /** Where the font applies. */ FontScope(usize), Resolution, Fsr, Format, Outlines, Shadows, ShadowsOnCharacters, ShadowsCharacters, ShadowsScenery, ShadowsForce, Textures, Pack, Smooth, FullScreen, Measurement,
+    FontValue, Fps,
+    /// General, music, sound effects, voices.
+    Volume(usize),
+    LanguageValue,
+    /// Language of the game's texts (language packs).
+    TextLanguage,
+    Encounters, Sensor, ApAll, Skip, Speed, Buttons,
+    /// Recall of a command: nothing to change.
+    Help(&'static str, &'static str),
+}
+
+/// What Cross does on a save.
+fn actions() -> [&'static str; 3] {
+    [pick(["Charger", "Load", "Laden", "Carica", "Cargar"]), pick(["Remplacer", "Replace", "Ersetzen", "Sostituisci", "Reemplazar"]), pick(["Supprimer", "Delete", "Löschen", "Elimina", "Borrar"])]
+}
+
+/// Sentence that shows the chosen font, and its size.
+fn sample() -> &'static str {
+    pick(["Redonne 200 HP à un allié. 0123456789", "Restores 200 HP to one ally. 0123456789", "Heilt 200 HP eines Gefährten. 0123456789", "Ridà 200 PV a un alleato. 0123456789", "Restaura 200 PV a un aliado. 0123456789"])
+}
+const SAMPLE_PIXELS: f32 = 28.0;
+
+/// Baseline of the first line of the help sentence.
+const HELP_TOP: usize = TOP + VISIBLE * STEP + 48;
+
+/// A sentence cut between words, in lines of `room` pixels.
+fn wrap(t: &str, room: usize) -> Vec<String> {
+    let mut lines = vec![String::new()];
+    for word in t.split(' ') {
+        let last = lines.last_mut().unwrap();
+        let longer = if last.is_empty() { word.to_string() } else { format!("{last} {word}") };
+        if last.is_empty() || font::text_width(&longer, HELP, false) as usize <= room { *last = longer } else { lines.push(word.into()) }
+    }
+    lines
+}
+
+/// Small drawing of a tab, 22 pixels wide.
+fn icon(b: &mut [u8], tab: Tab, x: usize, y: usize, c: [u8; 4]) {
+    let mut bar = |dx: usize, dy: usize, w: usize, h: usize, r: f32| font::fill_rounded(b, L, H, x + dx, y + dy, w, h, r, c);
+    match tab {
+        // A pad: body and two grips.
+        Tab::Part => { bar(0, 4, 22, 11, 5.0); bar(0, 9, 7, 10, 3.0); bar(15, 9, 7, 10, 3.0); }
+        // Stacked saves.
+        Tab::States => for k in 0..3 { bar(1, 1 + 7 * k, 20, 5, 2.0); },
+        // A screen on its foot.
+        Tab::Graphics => { bar(0, 1, 22, 14, 3.0); bar(9, 15, 4, 3, 0.0); bar(5, 18, 12, 3, 1.0); }
+        // Lines of text.
+        Tab::Interface => for (k, w) in [22, 15, 19, 10].into_iter().enumerate() { bar(0, 1 + 5 * k, w, 3, 1.0); },
+        // Sound level.
+        Tab::Audio => for (k, h) in [8, 14, 20, 12, 6].into_iter().enumerate() { bar(1 + 4 * k, 11 - h / 2, 3, h, 1.0); },
+        // Four tiles.
+        Tab::Mods => for k in 0..4 { bar(1 + 11 * (k % 2), 1 + 11 * (k / 2), 9, 9, 2.0); },
+        // A directional cross.
+        Tab::Commands => { bar(8, 1, 6, 20, 2.0); bar(1, 8, 20, 6, 2.0); }
+    }
+}
+
+/// What the caller must do after a key press.
+#[derive(Clone, PartialEq, Debug)]
+pub enum NextValue { NothingValue, Redraw, FullScreen, /** Measure the speed of the graphics card. */ Measurement, Close, QuitValue, /** Number of the state to write. */ Record(usize), /** State to resume: the game restarts from it. */ Charge(PathBuf) }
+
+pub struct Menu {
+    window: bool, tab_value: usize,
+    /// Opened from the logos or the title screen: there is no game to lose yet.
+    title: bool,
+    /// Chosen line; `None`: the choice is still on the tabs.
+    here_value: Option<usize>,
+    first_data: usize, before_value: u16,
+    /// Turns since the press: a held arrow repeats.
+    held_value: u32,
+    /// Saves: what Cross does, index in `actions()`.
+    action: usize,
+    /// An action that erases something waits for a second press.
+    confirm: bool,
+    /// What the "Measure the speed" line shows.
+    pub measurement: String,
+    /// Combination being entered: true as soon as everything has been released, buttons seen since.
+    entry_value: Option<(bool, u16)>,
+    states: Vec<save_states::State>, pcsx2: Vec<PathBuf>,
+    preview: Option<(Line, Option<save_states::Thumbnail>)>,
+}
+
+impl Menu {
+    /// `window`: full screen makes sense (computer). `before_value`: buttons already pressed, to ignore until their release.
+    pub fn new_value(window: bool, before_value: u16, title: bool) -> Menu {
+        Menu { window, title, tab_value: 0, here_value: Some(0), first_data: 0, before_value, held_value: 0, action: 0, confirm: false, entry_value: None, measurement: String::new(), states: save_states::list_value(), pcsx2: save_states::pcsx2_list(), preview: None }
+    }
+
+    fn tabs(&self) -> [(Tab, &'static str); 7] {
+        use Tab::*;
+        [(Part, pick(["Partie", "Game", "Spiel", "Partita", "Partida"])), (States, pick(["Sauvegardes", "Saves", "Spielstände", "Salvataggi", "Guardado"])), (Graphics, pick(["Graphismes", "Graphics", "Grafik", "Grafica", "Gráficos"])),
+            (Interface, pick(["Interface", "Interface", "Anzeige", "Interfaccia", "Interfaz"])), (Audio, pick(["Audio", "Audio", "Audio", "Audio", "Audio"])), (Mods, "Mods"), (Commands, pick(["Commandes", "Controls", "Steuerung", "Comandi", "Controles"]))]
+    }
+
+    fn lines_value(&self) -> Vec<Line> {
+        use Line::*;
+        match self.tabs()[self.tab_value].0 {
+            Tab::Part if self.title => vec![ChargeFast, Resume, Quit],
+            Tab::Part => vec![Resume, FastSave, ChargeFast, Quit],
+            Tab::States if self.title && self.states.len() + self.pcsx2.len() > 0 => self.states.iter().map(|e| State(e.k)).chain(self.pcsx2.iter().cloned().map(Pcsx2)).collect(),
+            Tab::States => std::iter::once(NewState).chain(self.states.iter().map(|e| State(e.k))).chain(self.pcsx2.iter().cloned().map(Pcsx2)).collect(),
+            Tab::Graphics => {
+                let mut l = vec![Resolution, Fsr, Format, Outlines, Textures, Pack, Smooth, Shadows];
+                if choice().shadows_value { l.extend([ShadowsOnCharacters, ShadowsCharacters, ShadowsScenery, ShadowsForce]); }
+                if self.window { l.push(FullScreen); }
+                l.push(Measurement);
+                l
+            }
+            Tab::Interface => {
+                let mut l = vec![FontValue];
+                if choice().font_value > 0 { l.extend((0..3).map(FontScope)); }
+                l.push(Fps);
+                l
+            }
+            Tab::Audio => (0..4).map(Volume).chain([TextLanguage, LanguageValue]).collect(),
+            Tab::Mods => vec![Encounters, Sensor, ApAll, Skip, Speed, Buttons],
+            Tab::Commands => {
+                let open = pick(["Ouvrir ce menu", "Open this menu", "Dieses Menü öffnen", "Apri questo menu", "Abrir este menú"]);
+                let start_select = "\u{e00b} \u{e00c}";
+                let title = Help("\u{e00c}", pick(["Ce menu : titre, cinématiques", "This menu: title, cutscenes", "Dieses Menü: Titel, Szenen", "Questo menu: titolo, scene", "Este menú: título, escenas"]));
+                let logos = Help(ui_text::START, pick(["Passer les logos", "Skip the logos", "Logos überspringen", "Salta i loghi", "Saltar los logotipos"]));
+                if self.window {
+                    vec![Help("F2", open), title, logos,
+                        Help(start_select, pick(["Ouvrir ce menu (manette)", "Open this menu (pad)", "Menü öffnen (Controller)", "Apri il menu (controller)", "Abrir el menú (mando)"])),
+                        Help("F6", pick(["Nouvelle sauvegarde rapide", "New quick save", "Neuer Schnellspeicherstand", "Nuovo salvataggio rapido", "Nuevo guardado rápido"])),
+                        Help("F11", pick(["Plein écran", "Full screen", "Vollbild", "Schermo intero", "Pantalla completa"])),
+                        Help("F5", pick(["État daté, à envoyer en cas de bug", "Dated state, to send with a bug report", "Datierter Stand für Fehlerberichte", "Stato datato da inviare per i bug", "Estado con fecha para informar errores"])),
+                        Help(pick(["Échap", "Esc", "Esc", "Esc", "Esc"]), pick(["Quitter le jeu", "Quit the game", "Spiel beenden", "Esci dal gioco", "Salir del juego"]))]
+                } else {
+                    vec![Help(start_select, open), title, logos,
+                        Help("\u{e00b} \u{e00c}", pick(["Tenus 2 secondes : quitter le jeu", "Held 2 seconds: quit the game", "2 s halten: Spiel beenden", "Tenuti 2 secondi: esci dal gioco", "Mantenidos 2 s: salir del juego"]))]
+                }
+            }
+        }
+    }
+
+    fn change_tab(&mut self, step: usize) -> NextValue {
+        let n = self.tabs().len();
+        self.tab_value = (self.tab_value + step) % n;
+        (self.first_data, self.confirm, self.action) = (0, false, 0);
+        if self.here_value.is_some() { self.here_value = Some(0); }
+        NextValue::Redraw
+    }
+
+    /// One turn: `buttons` pressed at this moment.
+    pub fn button_value(&mut self, buttons: u16) -> NextValue {
+        const ARROWS: u16 = BTN_TOP | BTN_BOTTOM | BTN_LEFT | BTN_RIGHT;
+        self.held_value = if buttons & ARROWS != 0 && buttons == self.before_value { self.held_value + 1 } else { 0 };
+        let repeat = if self.held_value >= 24 && self.held_value % 6 == 0 { buttons & ARROWS } else { 0 };
+        let new_data = buttons & !self.before_value | repeat;
+        self.before_value = buttons;
+        let press_value = |b: u16| new_data & b != 0;
+        let n = self.tabs().len();
+        if let Some((ready, seen_value)) = self.entry_value {
+            if press_value(BTN_SELECT | BTN_START) { self.entry_value = None; return NextValue::Redraw; }
+            let seen_value = if ready { seen_value | buttons & Mods::ALLOWED } else { 0 };
+            self.entry_value = Some((ready || buttons == 0, seen_value));
+            if buttons != 0 || seen_value == 0 { return NextValue::NothingValue; }
+            self.entry_value = None;
+            let mut c = choice();
+            c.mods.buttons_value = seen_value;
+            rule(c);
+            return NextValue::Redraw;
+        }
+        if press_value(BTN_SELECT | BTN_START) { return NextValue::Close; }
+        if press_value(BTN_L1) { return self.change_tab(n - 1); }
+        if press_value(BTN_R1) { return self.change_tab(1); }
+        let Some(here_value) = self.here_value else {
+            if press_value(BTN_ROUND) { return NextValue::Close; }
+            if press_value(BTN_TOP) { return self.change_tab(n - 1); }
+            if press_value(BTN_BOTTOM) { return self.change_tab(1); }
+            if press_value(BTN_RIGHT | BTN_CROSS) { self.here_value = Some(0); return NextValue::Redraw; }
+            return NextValue::NothingValue;
+        };
+        if press_value(BTN_ROUND) {
+            if !std::mem::take(&mut self.confirm) { self.here_value = None; }
+            return NextValue::Redraw;
+        }
+        let lines_value = self.lines_value();
+        if press_value(BTN_TOP | BTN_BOTTOM) {
+            let here_value = (here_value + if press_value(BTN_TOP) { lines_value.len() - 1 } else { 1 }) % lines_value.len();
+            self.first_data = self.first_data.clamp((here_value + 1).saturating_sub(VISIBLE), here_value);
+            (self.here_value, self.confirm, self.action) = (Some(here_value), false, 0);
+            return NextValue::Redraw;
+        }
+        let (valid, right_value, left_value) = (press_value(BTN_CROSS), press_value(BTN_RIGHT | BTN_CROSS), press_value(BTN_LEFT));
+        if !right_value && !left_value { return NextValue::NothingValue; }
+        // One notch to the right or left, looping.
+        let notch = |i: usize, n: usize| if right_value { (i + 1) % n } else { (i + n - 1) % n };
+        let mut c = choice();
+        match &lines_value[here_value] {
+            Line::Resolution => {
+                // Console: its screen is 720 lines high, more would not be visible.
+                let n = if self.window { RESOLUTIONS.len() } else { 3 };
+                c.lines_value = RESOLUTIONS[notch(RESOLUTIONS.iter().position(|&l| l == c.lines_value).unwrap_or(0).min(n - 1), n)];
+            }
+            Line::Format => c.wide_value = !c.wide_value,
+            Line::Outlines => c.smooth = !c.smooth,
+            Line::Textures => c.aniso = 1 << notch(c.aniso.trailing_zeros() as usize, 5),
+            Line::Pack => c.hd ^= true,
+            Line::Shadows => c.shadows_value ^= true,
+            Line::ShadowsOnCharacters => c.shadow.on_characters ^= true,
+            Line::ShadowsCharacters => c.shadow.of_characters ^= true,
+            Line::ShadowsScenery => c.shadow.of_scenery ^= true,
+            Line::ShadowsForce => c.shadow.force = notch(c.shadow.force as usize, 3) as u8,
+            Line::Fsr => c.fsr ^= true,
+            Line::Smooth => c.smooth_value = FRAME_RATES[notch(FRAME_RATES.iter().position(|&n| n == c.smooth_value).unwrap_or(0), FRAME_RATES.len())],
+            Line::FontValue => c.font_value = notch(c.font_value as usize, NAMES.len()) as u8,
+            Line::FontScope(i) => c.font_scope[*i] ^= true,
+            Line::Fps => c.fps = notch(c.fps as usize, corners().len()) as u8,
+            Line::Volume(i) => c.volumes[*i] = if left_value { c.volumes[*i].saturating_sub(10) } else { (c.volumes[*i] + 10).min(100) },
+            Line::TextLanguage => {
+                let (disc, packs) = crate::settings::languages();
+                if packs.is_empty() { return NextValue::Redraw; }
+                // 0 (the disc), then each pack found.
+                let ids: Vec<u8> = std::iter::once(0).chain(packs.iter().map(|l| l.id())).collect();
+                let n = ids.len();
+                let i = ids.iter().position(|&v| v == c.language && Some(v) != disc.map(|d| d.id())).unwrap_or(0);
+                c.language = ids[(i + if left_value { n - 1 } else { 1 }) % n];
+            }
+            Line::LanguageValue if !voices::available() => return NextValue::Redraw,
+            Line::LanguageValue => c.japanese_value = !c.japanese_value,
+            Line::Encounters => c.mods.encounters = Mods::ENCOUNTERS[notch(Mods::ENCOUNTERS.iter().position(|&n| n == c.mods.encounters).unwrap_or(0), Mods::ENCOUNTERS.len())],
+            Line::Sensor => c.mods.sensor = !c.mods.sensor,
+            Line::ApAll => c.mods.ap_all = !c.mods.ap_all,
+            Line::Skip => c.mods.skip_value = !c.mods.skip_value,
+            Line::Speed => c.mods.speed = Mods::SPEEDS[notch(Mods::SPEEDS.iter().position(|&n| n == c.mods.speed).unwrap_or(0), Mods::SPEEDS.len())],
+            Line::FullScreen => return NextValue::FullScreen,
+            Line::State(_) if !valid => { (self.action, self.confirm) = (notch(self.action, actions().len()), false); return NextValue::Redraw; }
+            // To the left of a line without a value: back to the tabs.
+            _ if left_value => { (self.here_value, self.confirm) = (None, false); return NextValue::Redraw; }
+            _ if !valid => return NextValue::NothingValue,
+            Line::Buttons => { self.entry_value = Some((false, 0)); return NextValue::Redraw; }
+            Line::Measurement => return NextValue::Measurement,
+            Line::Resume => return NextValue::Close,
+            Line::Quit => return self.confirmed(NextValue::QuitValue),
+            Line::FastSave | Line::NewState => return NextValue::Record(save_states::new_value()),
+            Line::ChargeFast => return match self.states.first().map(|e| e.k) { Some(k) => self.load(save_states::file_value(k)), None => NextValue::NothingValue },
+            Line::State(k) => {
+                if self.action == 0 { return self.load(save_states::file_value(*k)); }
+                let s = self.confirmed(match self.action { 1 => NextValue::Record(*k), _ => NextValue::NothingValue });
+                if s == NextValue::NothingValue { self.delete_value(*k); return NextValue::Redraw; }
+                return s;
+            }
+            Line::Pcsx2(p) => return self.load(p.clone()),
+            Line::Help(..) => return NextValue::NothingValue,
+        }
+        rule(c);
+        NextValue::Redraw
+    }
+
+    fn delete_value(&mut self, k: usize) {
+        match save_states::delete_value(k) { Ok(()) => save_states::announce(pick(["Sauvegarde {k} supprimée", "Save {k} deleted", "Spielstand {k} gelöscht", "Salvataggio {k} eliminato", "Partida {k} borrada"]).replace("{k}", &k.to_string())), Err(e) => { eprintln!("STATES {k}: {e}"); save_states::announce(pick(["Suppression impossible", "Could not delete", "Löschen fehlgeschlagen", "Impossibile eliminare", "No se pudo borrar"])); } }
+        (self.states, self.preview, self.action) = (save_states::list_value(), None, 0);
+        // The next line takes the place of the one leaving.
+        let n = self.lines_value().len();
+        self.here_value = self.here_value.map(|i| i.min(n - 1));
+        self.first_data = self.first_data.min(n.saturating_sub(VISIBLE));
+    }
+
+    /// Loading loses the game in progress: ask first, except on the title screen.
+    fn load(&mut self, file: PathBuf) -> NextValue {
+        if self.title { NextValue::Charge(file) } else { self.confirmed(NextValue::Charge(file)) }
+    }
+
+    /// First press: ask; second: do.
+    fn confirmed(&mut self, s: NextValue) -> NextValue {
+        self.confirm = !self.confirm;
+        if self.confirm { NextValue::Redraw } else { s }
+    }
+
+    /// Name, value, explanation; true if the value is changed with the arrows.
+    fn texts(&self, l: &Line, full_screen: bool) -> (String, String, &'static str, bool) {
+        let c = choice();
+        let no = || pick(["Non", "No", "Nein", "No", "No"]);
+        let yes = |v: bool| if v { pick(["Oui", "Yes", "Ja", "Sì", "Sí"]) } else { no() }.to_string();
+        let original = || pick(["origine", "original", "Original", "originale", "original"]);
+        let load = || pick(["Charger", "Load", "Laden", "Carica", "Cargar"]);
+        let none = || pick(["aucune", "none", "keiner", "nessuno", "ninguna"]);
+        let last_value = self.states.first().map_or_else(|| none().into(), |e| save_states::age(e.seconds));
+        let count_data = match self.states.len() { 0 => none().into(), n => format!("{n} · {} {}", self.states.iter().map(|e| e.bytes_value).sum::<u64>() >> 20, ui_text::megabytes()) };
+        let language_line = pick(["Langue du jeu", "Game language", "Spielsprache", "Lingua del gioco", "Idioma del juego"]);
+        let voice_line = pick(["Langue des voix", "Voice language", "Sprachausgabe", "Lingua delle voci", "Idioma de las voces"]);
+        let english = pick(["Anglais", "English", "Englisch", "Inglese", "Inglés"]);
+        let japanese = pick(["Japonais", "Japanese", "Japanisch", "Giapponese", "Japonés"]);
+        let combination = pick(["Combinaison", "Button combo", "Tastenkombination", "Combinazione", "Combinación"]);
+        let (name_value, value, help, change) = match l {
+            Line::Resume => (pick(["Reprendre", "Resume", "Weiterspielen", "Riprendi", "Continuar"]), String::new(),
+                pick(["Ferme le menu.", "Closes the menu.", "Schließt das Menü.", "Chiude il menu.", "Cierra el menú."]), false),
+            Line::FastSave => (pick(["Sauvegarde rapide", "Quick save", "Schnellspeichern", "Salvataggio rapido", "Guardado rápido"]), count_data,
+                pick(["Garde l'instant présent dans une nouvelle sauvegarde.", "Keeps this very moment in a new save.", "Sichert genau diesen Moment in einem neuen Spielstand.", "Conserva questo istante in un nuovo salvataggio.", "Guarda este instante en una partida nueva."]), false),
+            Line::ChargeFast => (if self.title { pick(["Continuer", "Continue", "Fortsetzen", "Continua", "Continuar"]) } else { pick(["Chargement rapide", "Quick load", "Schnellladen", "Caricamento rapido", "Carga rápida"]) }, last_value,
+                pick(["Reprend la sauvegarde la plus récente, en quelques secondes.", "Resumes the latest save, in a few seconds.", "Lädt in wenigen Sekunden den neuesten Spielstand.", "Riprende il salvataggio più recente in pochi secondi.", "Carga la partida más reciente en unos segundos."]), false),
+            Line::Quit => (pick(["Quitter le jeu", "Quit the game", "Spiel beenden", "Esci dal gioco", "Salir del juego"]), String::new(),
+                pick(["Ce qui n'est pas sauvegardé sera perdu.", "Anything not saved will be lost.", "Nicht Gespeichertes geht verloren.", "Ciò che non è salvato andrà perso.", "Se perderá lo que no esté guardado."]), false),
+            Line::State(k) => return (format!("{} : {}", if *k == 0 { pick(["Rapide", "Quick", "Schnell", "Rapido", "Rápida"]).into() } else { k.to_string() }, self.states.iter().find(|e| e.k == *k).map_or_else(String::new, |e| save_states::age(e.seconds))),
+                actions()[self.action * (self.here_value.and_then(|i| self.lines_value().get(i).cloned()).as_ref() == Some(l)) as usize].into(),
+                pick(["Gauche ou droite : charger, remplacer ou supprimer.", "Left or right: load, replace or delete.", "Links oder rechts: laden, ersetzen oder löschen.", "Sinistra o destra: carica, sostituisci o elimina.", "Izquierda o derecha: cargar, reemplazar o borrar."]), true),
+            Line::NewState => (pick(["Nouvelle sauvegarde", "New save", "Neuer Spielstand", "Nuovo salvataggio", "Nueva partida"]), count_data,
+                pick(["Garde l'instant présent, sans toucher aux autres sauvegardes.", "Keeps this moment, leaving the other saves alone.", "Sichert diesen Moment, die anderen bleiben erhalten.", "Conserva questo istante senza toccare gli altri.", "Guarda este instante sin tocar las otras partidas."]), false),
+            Line::Pcsx2(p) => return (p.file_stem().unwrap_or_default().to_string_lossy().into_owned(), load().into(),
+                pick(["État de PCSX2 (fichier .p2s du dossier « states »).", "PCSX2 state (.p2s file in the \"states\" folder).", "PCSX2-Stand (.p2s-Datei im Ordner „states“).", "Stato di PCSX2 (file .p2s nella cartella «states»).", "Estado de PCSX2 (archivo .p2s en «states»)."]), false),
+            Line::Resolution => (pick(["Résolution", "Resolution", "Auflösung", "Risoluzione", "Resolución"]),
+                { let [l, h] = size_value(c.wide_value, c.lines_value); format!("{l} x {h}{}", if h == 416 { format!(" ({})", original()) } else { String::new() }) },
+                pick(["Plus haute : image plus fine, plus de travail pour la carte graphique.", "Higher: sharper picture, more work for the graphics card.", "Höher: schärferes Bild, mehr Arbeit für die Grafikkarte.", "Più alta: immagine più nitida, più lavoro per la GPU.", "Más alta: imagen más nítida, más trabajo para la GPU."]), true),
+            Line::Format => (pick(["Format de l'image", "Aspect ratio", "Bildformat", "Formato immagine", "Formato de imagen"]), if c.wide_value { "16/9".into() } else { format!("4/3 ({})", original()) },
+                pick(["En 16/9, on voit davantage de décor sur les côtés.", "In 16/9, you see more scenery on the sides.", "In 16/9 sieht man an den Seiten mehr Umgebung.", "In 16/9 si vede più scenario ai lati.", "En 16/9 se ve más escenario a los lados."]), true),
+            Line::Outlines => (pick(["Anticrénelage", "Anti-aliasing", "Kantenglättung", "Antialiasing", "Suavizado"]), yes(c.smooth),
+                pick(["Adoucit les bords en escalier.", "Smooths jagged edges.", "Glättet Treppenkanten.", "Ammorbidisce i bordi seghettati.", "Suaviza los bordes dentados."]), true),
+            Line::Textures => (pick(["Filtre anisotrope", "Anisotropic filter", "Anisotroper Filter", "Filtro anisotropico", "Filtro anisótropo"]), if c.aniso > 1 { format!("x{}", c.aniso) } else { format!("{} ({})", no(), original()) },
+                pick(["Sols et murs plus nets au loin.", "Sharper floors and walls in the distance.", "Schärfere Böden und Wände in der Ferne.", "Pavimenti e muri più nitidi in lontananza.", "Suelos y paredes más nítidos a lo lejos."]), true),
+            Line::Shadows => (pick(["Ombres réalistes (expérimental)", "Realistic shadows (beta)", "Echte Schatten (Beta)", "Ombre realistiche (beta)", "Sombras realistas (beta)"]), yes(c.shadows_value),
+                pick(["Défauts possibles selon les lieux. Ralentit le jeu.", "Some places may show flaws. Slows the game down.", "Je nach Ort Fehler möglich. Bremst das Spiel.", "Possibili difetti in certi luoghi. Rallenta il gioco.", "Posibles fallos según el lugar. Ralentiza el juego."]), true),
+            Line::ShadowsOnCharacters => (pick(["  Sur les personnages", "  On characters", "  Auf Figuren", "  Sui personaggi", "  Sobre personajes"]), yes(c.shadow.on_characters),
+                pick(["Visages et vêtements reçoivent aussi des ombres.", "Faces and clothes receive shadows too.", "Auch Gesichter und Kleidung erhalten Schatten.", "Anche volti e vestiti ricevono ombre.", "Caras y ropa también reciben sombras."]), true),
+            Line::ShadowsCharacters => (pick(["  Ombres des personnages", "  Character shadows", "  Figurenschatten", "  Ombre dei personaggi", "  Sombras de personajes"]), yes(c.shadow.of_characters),
+                pick(["Personnages, monstres et armes. Non : leur ombre d'origine.", "Characters, monsters, weapons. No: original shadow.", "Figuren, Monster, Waffen. Nein: Originalschatten.", "Personaggi, mostri, armi. No: ombra originale.", "Personajes, monstruos, armas. No: sombra original."]), true),
+            Line::ShadowsScenery => (pick(["  Ombres du décor", "  Scenery shadows", "  Umgebungsschatten", "  Ombre dello scenario", "  Sombras del escenario"]), yes(c.shadow.of_scenery),
+                pick(["Arbres, murs et objets font de l'ombre autour d'eux.", "Trees, walls and objects cast shadows.", "Bäume, Mauern und Objekte werfen Schatten.", "Alberi, muri e oggetti proiettano ombre.", "Árboles, muros y objetos proyectan sombra."]), true),
+            Line::ShadowsForce => (pick(["  Intensité", "  Strength", "  Stärke", "  Intensità", "  Intensidad"]),
+                [pick(["Légère", "Light", "Leicht", "Leggera", "Suave"]), pick(["Normale", "Normal", "Normal", "Normale", "Normal"]), pick(["Forte", "Strong", "Stark", "Forte", "Fuerte"])][c.shadow.force as usize].into(),
+                pick(["Noirceur des ombres réalistes.", "How dark the realistic shadows are.", "Wie dunkel die echten Schatten sind.", "Quanto sono scure le ombre realistiche.", "Oscuridad de las sombras realistas."]), true),
+            Line::Fsr => ("FSR", if !c.fsr { no().into() } else if c.lines_scene() == c.lines_value { pick(["Déjà au minimum", "Already at minimum", "Schon am Minimum", "Già al minimo", "Ya al mínimo"]).into() } else { format!("{} ({} → {})", yes(true), c.lines_scene(), c.lines_value) },
+                if crate::engine::gles() { pick(["Déconseillé sur cette console : le 720p direct y est plus rapide.", "Not advised on this console: plain 720p is faster.", "Hier nicht ratsam: direktes 720p ist schneller.", "Sconsigliato qui: il 720p diretto è più veloce.", "No recomendado aquí: 720p directo es más rápido."]) }
+                else { pick(["Plus rapide : image plus petite, agrandie proprement.", "Faster: smaller picture, cleanly upscaled.", "Schneller: kleineres Bild, sauber vergrößert.", "Più veloce: immagine ridotta, ben ingrandita.", "Más rápido: imagen menor, bien ampliada."]) }, true),
+            Line::Pack => (pick(["Textures HD", "HD textures", "HD-Texturen", "Texture HD", "Texturas HD"]), yes(c.hd),
+                pick(["Pack PCSX2 à placer dans le dossier « textures ». PC seulement.", "PCSX2 pack in the \"textures\" folder. PC only.", "PCSX2-Paket in den Ordner „textures“. Nur PC.", "Pacchetto PCSX2 nella cartella «textures». Solo PC.", "Pack de PCSX2 en la carpeta «textures». Solo PC."]), true),
+            Line::Smooth => (pick(["Fluidité", "Frame rate", "Bildrate", "Fluidità", "Fluidez"]), match c.smooth_value {
+                    0 => pick(["Origine", "Original", "Original", "Originale", "Original"]).into(),
+                    n if n == FRAME_RATES[7] => pick(["Illimitée", "Unlimited", "Unbegrenzt", "Illimitata", "Ilimitada"]).into(),
+                    n => format!("{n} {}", pick(["images/s", "fps", "Bilder/s", "fps", "fps"])) },
+                pick(["Maximum visé : si la puce graphique ne suit pas, le jeu passe d'abord.", "Target maximum: if the GPU cannot keep up, the game comes first.", "Zielwert: kommt die GPU nicht mit, hat das Spiel Vorrang.", "Massimo mirato: se la GPU non regge, prima viene il gioco.", "Máximo buscado: si la GPU no llega, el juego va primero."]), true),
+            Line::FullScreen => (pick(["Plein écran", "Full screen", "Vollbild", "Schermo intero", "Pantalla completa"]), yes(full_screen),
+                pick(["Raccourci : F11.", "Shortcut: F11.", "Kurztaste: F11.", "Scorciatoia: F11.", "Atajo: F11."]), true),
+            Line::Measurement => (pick(["Mesurer la vitesse", "Measure speed", "Leistung messen", "Misura velocità", "Medir velocidad"]),
+                if self.measurement.is_empty() { pick(["Lancer", "Start", "Starten", "Avvia", "Iniciar"]).into() } else { self.measurement.clone() },
+                pick(["Moins d'une minute. Détail dans le journal, si vous en gardez un.", "Under a minute. Details go to the log, if you keep one.", "Unter einer Minute. Details im Protokoll, falls Sie eines behalten.", "Meno di un minuto. Dettagli nel registro, se lo conservi.", "Menos de un minuto. Detalles en el registro, si lo guardas."]), false),
+            Line::FontValue => (pick(["Police du texte", "Text font", "Schriftart", "Carattere del testo", "Fuente del texto"]),
+                if c.font_value == 0 { pick(["Origine", "Original", "Original", "Originale", "Original"]) } else { NAMES[c.font_value as usize] }.into(),
+                pick(["Remplace les lettres d'origine par une police nette.", "Replaces the original letters with a sharp font.", "Ersetzt die Originalschrift durch eine scharfe.", "Sostituisce le lettere originali con caratteri nitidi.", "Cambia las letras originales por una fuente nítida."]), true),
+            Line::FontScope(i) => ([pick(["  Sous-titres", "  Subtitles", "  Untertitel", "  Sottotitoli", "  Subtítulos"]), pick(["  Menus", "  Menus", "  Menüs", "  Menu", "  Menús"]), pick(["  Icônes et dégâts", "  Icons and damage", "  Symbole und Schaden", "  Icone e danni", "  Iconos y daño"])][*i], yes(c.font_scope[*i]),
+                [pick(["Dialogues et vidéos. Non : lettres d'origine.", "Dialogue and videos. No: original letters.", "Dialoge und Videos. Nein: Originalschrift.", "Dialoghi e filmati. No: lettere originali.", "Diálogos y vídeos. No: letras originales."]),
+                    pick(["Textes des menus et des combats. Non : lettres d'origine.", "Menu and battle texts. No: original letters.", "Menü- und Kampftexte. Nein: Originalschrift.", "Testi di menu e lotte. No: lettere originali.", "Textos de menús y combates. No: letras originales."]),
+                    pick(["Mots dessinés (PAUSE, RATÉ...), chiffres des dégâts, symboles.", "Drawn words (PAUSE, MISS...), damage numbers, symbols.", "Gezeichnete Wörter, Schadenszahlen, Symbole.", "Parole disegnate, numeri dei danni, simboli.", "Palabras dibujadas, cifras de daño, símbolos."])][*i], true),
+            Line::Fps => (pick(["Afficher les FPS", "Show FPS", "FPS anzeigen", "Mostra FPS", "Mostrar FPS"]), corners()[c.fps as usize].into(),
+                pick(["Images par seconde, carte graphique, processeur et mémoire.", "Frames per second, graphics card, processor, memory.", "Bilder pro Sekunde, Grafikkarte, Prozessor, Speicher.", "Fotogrammi al secondo, GPU, processore e memoria.", "Imágenes por segundo, GPU, procesador y memoria."]), true),
+            Line::Volume(i) => ([pick(["Volume général", "Master volume", "Gesamtlautstärke", "Volume generale", "Volumen general"]), pick(["Musique", "Music", "Musik", "Musica", "Música"]),
+                    pick(["Effets sonores (FX)", "Sound effects (FX)", "Soundeffekte (FX)", "Effetti sonori (FX)", "Efectos (FX)"]), pick(["Voix", "Voices", "Stimmen", "Voci", "Voces"])][*i],
+                if c.volumes[*i] == 0 { pick(["Muet", "Muted", "Stumm", "Muto", "Silencio"]).into() } else { format!("{} / 10", c.volumes[*i] / 10) },
+                if *i == 0 { pick(["Agit aussi sur le son des vidéos.", "Also applies to the sound of videos.", "Gilt auch für den Ton der Videos.", "Vale anche per l'audio dei filmati.", "También afecta al sonido de los vídeos."]) }
+                else { pick(["S'entend dès la reprise du jeu.", "Heard as soon as the game resumes.", "Hörbar, sobald das Spiel weiterläuft.", "Si sente appena il gioco riprende.", "Se oye al volver al juego."]) }, true),
+            Line::TextLanguage => {
+                let (disc, packs) = crate::settings::languages();
+                let chosen = ffx_assets::language_pack::Language::from_id(c.language as u32).filter(|l| packs.contains(l)).or(*disc);
+                let name = chosen.map_or_else(|| pick(["Celle du disque", "Disc language", "Disc-Sprache", "Quella del disco", "La del disco"]), |l| ui_text::LANGUAGE_NAMES[l.id() as usize - 1]);
+                if packs.is_empty() { (language_line, name.into(), pick(["Autres langues : fichiers language-*.bin dans le dossier du jeu.", "More languages: put language-*.bin files in the game folder.", "Mehr Sprachen: language-*.bin in den Spielordner legen.", "Altre lingue: file language-*.bin nella cartella del gioco.", "Más idiomas: archivos language-*.bin en la carpeta del juego."]), false) }
+                else { (language_line, name.into(), pick(["Textes et images traduites. Effet immédiat, sauf dialogue ouvert.", "Texts and pictures. Immediate, except an open dialogue.", "Texte und Bilder. Sofort, außer im offenen Dialog.", "Testi e immagini. Subito, tranne un dialogo aperto.", "Textos e imágenes. Inmediato, salvo diálogo abierto."]), true) }
+            }
+            Line::LanguageValue => match voices::PREPARATION.load(std::sync::atomic::Ordering::Relaxed) {
+                _ if voices::available() => (voice_line, if c.japanese_value { japanese } else { english }.into(),
+                    pick(["Dialogues et vidéos, dès la prochaine réplique. Textes inchangés.", "Dialogue and videos, from the next line. Texts unchanged.", "Ab dem nächsten Satz. Texte bleiben unverändert.", "Dalla prossima battuta. I testi non cambiano.", "Desde la próxima frase. Los textos no cambian."]), true),
+                0 => (voice_line, english.into(), pick(["Japonais : mettre l'ISO japonaise (SLPS-25050) dans le dossier du jeu.", "Japanese: put the Japanese ISO (SLPS-25050) in the game folder.", "Japanisch: japanische ISO (SLPS-25050) in den Spielordner.", "Giapponese: ISO giapponese (SLPS-25050) nella cartella.", "Japonés: ISO japonesa (SLPS-25050) en la carpeta del juego."]), false),
+                n => (voice_line, format!("{japanese} : {n} %"), pick(["Les voix japonaises sont copiées de l'ISO, une seule fois.", "The Japanese voices are copied from the ISO, only once.", "Die japanischen Stimmen werden einmalig kopiert.", "Le voci giapponesi vengono copiate una volta sola.", "Las voces japonesas se copian de la ISO una sola vez."]), false),
+            },
+            Line::Encounters => (pick(["Combats aléatoires", "Random battles", "Zufallskämpfe", "Scontri casuali", "Combates aleatorios"]), match c.mods.encounters {
+                    0 => pick(["Aucun", "None", "Keine", "Nessuno", "Ninguno"]),
+                    50 => pick(["Deux fois moins", "Half as many", "Halb so viele", "La metà", "La mitad"]),
+                    200 => pick(["Deux fois plus", "Twice as many", "Doppelt so viele", "Il doppio", "El doble"]),
+                    _ => pick(["Origine", "Original", "Original", "Originale", "Original"]) }.into(),
+                pick(["Les combats de l'histoire ont toujours lieu.", "Story battles always happen.", "Kämpfe der Story finden immer statt.", "Gli scontri della storia avvengono sempre.", "Los combates de la historia siempre ocurren."]), true),
+            Line::Sensor => (pick(["Infos des ennemis", "Enemy info", "Gegnerinfos", "Info nemici", "Datos del enemigo"]), yes(c.mods.sensor),
+                pick(["Points de vie et faiblesses de l'ennemi visé, sans arme spéciale.", "Target's HP and weaknesses, without a special weapon.", "HP und Schwächen des Ziels, ohne Spezialwaffe.", "PV e debolezze del bersaglio, senza armi speciali.", "PV y debilidades del objetivo, sin arma especial."]), true),
+            Line::ApAll => (pick(["PC pour toute l'équipe", "AP for the whole team", "AP für alle", "PA a tutta la squadra", "PH para todo el equipo"]), yes(c.mods.ap_all),
+                pick(["Les absents du combat gagnent aussi les Points de Compétences.", "Those who did not fight earn Ability Points too.", "Auch wer nicht kämpft, erhält Abilitypunkte.", "Anche chi non combatte ottiene i Punti Abilità.", "Quienes no lucharon también ganan los puntos."]), true),
+            Line::Skip => (pick(["Passer les cinématiques", "Skip cutscenes", "Sequenzen überspringen", "Salta filmati", "Saltar escenas"]), yes(c.mods.skip_value),
+                pick(["Maintenir \u{e001} une seconde : écran noir jusqu'à la suite du jeu.", "Hold \u{e001} for one second: black screen until play resumes.", "\u{e001} 1 s halten: schwarzes Bild bis zum Weiterspielen.", "Tieni \u{e001} 1 s: schermo nero fino al gioco.", "Mantén \u{e001} 1 s: pantalla negra hasta seguir jugando."]), true),
+            Line::Speed => (pick(["Accélérer le jeu", "Speed up the game", "Spiel beschleunigen", "Accelera il gioco", "Acelerar el juego"]), c.mods.speed_name().into(),
+                pick(["Se déclenche en jeu avec la combinaison ci-dessous.", "Toggled in game with the button combo below.", "Im Spiel mit der Tastenkombination unten.", "Si attiva in gioco con la combinazione qui sotto.", "Se activa jugando con la combinación de abajo."]), true),
+            Line::Buttons if self.entry_value.is_some() => (combination, pick(["Appuyez maintenant…", "Press now…", "Jetzt drücken…", "Premi ora…", "Pulsa ahora…"]).into(),
+                pick(["Un ou plusieurs boutons ensemble, puis relâchez. \u{e00b} : annuler.", "One or more buttons together, then release. \u{e00b}: cancel.", "Tasten gemeinsam drücken, loslassen. \u{e00b}: Abbruch.", "Uno o più tasti insieme, poi rilascia. \u{e00b}: annulla.", "Uno o varios botones y suelta. \u{e00b}: cancelar."]), false),
+            Line::Buttons => (combination, c.mods.buttons_name(),
+                pick(["Active ou coupe l'accélération. \u{e001} : choisir d'autres boutons.", "Turns speed-up on or off. \u{e001}: pick other buttons.", "Tempo an/aus. \u{e001}: andere Tasten wählen.", "Attiva o ferma l'accelerazione. \u{e001}: altri tasti.", "Activa o quita la aceleración. \u{e001}: otros botones."]), false),
+            Line::Help(t, r) => (*t, r.to_string(), "", false),
+        };
+        (name_value.into(), value, help, change)
+    }
+
+    /// The value as the line shows it: with its arrows, or the question that waits for a second press.
+    fn shown_value(&self, line_value: &Line, here_value: bool, value: String, change: bool) -> String {
+        if here_value && self.confirm {
+            let question = if matches!(line_value, Line::State(_)) { actions()[self.action] } else { pick(["Sûr", "Sure", "Sicher", "Sicuro", "Seguro"]) };
+            format!("{question} ? {} : {}", ui_text::CROSS, pick(["oui", "yes", "ja", "sì", "sí"]))
+        } else if here_value && change { format!("\u{2039}  {value}  \u{203a}") } else { value }
+    }
+
+    /// Bottom line: the buttons of the menu, and what they do.
+    fn hints(&self) -> Vec<(&'static str, &'static str)> {
+        let ok = pick(["valider", "confirm", "OK", "ok", "OK"]);
+        let tab = pick(["onglet", "tab", "Reiter", "scheda", "pestaña"]);
+        match self.here_value {
+            None => vec![(ui_text::UP_DOWN, tab), (ui_text::CROSS, pick(["entrer", "enter", "öffnen", "entra", "entrar"])), (ui_text::CIRCLE, pick(["fermer", "close", "schließen", "chiudi", "cerrar"]))],
+            Some(_) => vec![(ui_text::UP_DOWN, pick(["choisir", "select", "wählen", "scegli", "elegir"])), (ui_text::CROSS, ok), (ui_text::CIRCLE, pick(["retour", "back", "zurück", "indietro", "atrás"])), ("\u{e005} \u{e006}", tab)],
+        }
+    }
+
+    /// Yes or no settings are drawn as switches.
+    fn switch(&self, line_value: &Line, full_screen: bool) -> Option<bool> {
+        let c = choice();
+        Some(match line_value {
+            Line::Outlines => c.smooth, Line::Pack => c.hd, Line::Shadows => c.shadows_value, Line::FullScreen => full_screen,
+            Line::ShadowsOnCharacters => c.shadow.on_characters, Line::ShadowsCharacters => c.shadow.of_characters, Line::ShadowsScenery => c.shadow.of_scenery,
+            Line::FontScope(i) => c.font_scope[*i], Line::Sensor => c.mods.sensor, Line::ApAll => c.mods.ap_all, Line::Skip => c.mods.skip_value,
+            _ => return None,
+        })
+    }
+
+    /// Menu picture, transparent around the frame; it covers the 4:3 screen.
+    pub fn image(&mut self, full_screen: bool) -> Image {
+        const WHITE: [u8; 4] = [240, 244, 250, 255];
+        const PALE: [u8; 4] = [150, 170, 204, 255];
+        const CHOSEN: [u8; 4] = [40, 76, 142, 255];
+        const ACCENT: [u8; 4] = [122, 184, 255, 255];
+        let mut b = vec![0u8; L * H * 4];
+        let text_value = |b: &mut [u8], x: usize, y: usize, t: &str, c: [u8; 4], body_value: f32, bold: bool| { font::trace_text(b, L, H, x as f32, y as f32, t, c, body_value, bold); };
+        let wide_value = |t: &str, body_value: f32| font::text_width(t, body_value, false) as usize;
+        let [x0, y0, l, h] = FRAME;
+        // Frame: a darker column for the tabs, and a thin light border.
+        font::fill_rounded(&mut b, L, H, x0, y0, l, h, 20.0, [13, 20, 38, 255]);
+        font::fill_rounded(&mut b, L, H, x0, y0, COLUMN, h, 20.0, [9, 14, 28, 255]);
+        font::fill_rect(&mut b, L, H, x0 + COLUMN - 20, y0, 20, h, [9, 14, 28, 255]);
+        font::rounded_frame(&mut b, L, H, x0 + 1, y0 + 1, l - 2, h - 2, 20.0, 2.0, [70, 98, 150, 255]);
+        text_value(&mut b, x0 + 26, y0 + 54, "OpenFayth", WHITE, 28.0, true);
+        for (i, (tab, name_value)) in self.tabs().iter().enumerate() {
+            let y = TOP + i * STEP;
+            let here = i == self.tab_value;
+            if here {
+                font::fill_rounded(&mut b, L, H, x0 + 12, y, COLUMN - 24, STEP - 6, 10.0, if self.here_value.is_none() { CHOSEN } else { [27, 40, 72, 255] });
+                font::fill_rounded(&mut b, L, H, x0 + 12, y + 10, 5, STEP - 26, 2.0, ACCENT);
+            }
+            icon(&mut b, *tab, x0 + 28, y + 11, if here { ACCENT } else { PALE });
+            text_value(&mut b, x0 + 62, y + 30, name_value, if here { WHITE } else { PALE }, 22.0, here);
+        }
+        let (left_value, right_value) = (x0 + COLUMN + 20, x0 + l - 24);
+        text_value(&mut b, left_value + 12, y0 + 54, self.tabs()[self.tab_value].1, WHITE, 28.0, true);
+        font::fill_rect(&mut b, L, H, left_value + 12, y0 + 72, right_value - left_value - 24, 1, [48, 66, 104, 255]);
+        let lines_value = self.lines_value();
+        for (rank, (i, line_value)) in lines_value.iter().enumerate().skip(self.first_data).take(VISIBLE).enumerate() {
+            let y = TOP + rank * STEP;
+            let here_value = self.here_value == Some(i);
+            let (name_value, value, _, change) = self.texts(line_value, full_screen);
+            if here_value && !matches!(line_value, Line::Help(..)) { font::fill_rounded(&mut b, L, H, left_value, y, right_value - left_value, STEP - 6, 10.0, CHOSEN); }
+            let switch = self.switch(line_value, full_screen);
+            let value = if switch.is_some() { String::new() } else { self.shown_value(line_value, here_value, value, change) };
+            if let Some(on) = switch {
+                let (x, y) = (right_value - 12 - 52, y + 9);
+                font::fill_rounded(&mut b, L, H, x, y, 52, 26, 13.0, if on { [72, 178, 120, 255] } else { [58, 70, 98, 255] });
+                font::fill_rounded(&mut b, L, H, x + if on { 29 } else { 3 }, y + 3, 20, 20, 10.0, if on || here_value { WHITE } else { PALE });
+            }
+            let place = (right_value - left_value - 48).saturating_sub(if switch.is_some() { 52 } else { wide_value(&value, 23.0) });
+            let mut name_value = name_value;
+            while wide_value(&name_value, 23.0) > place && name_value.chars().count() > 4 { name_value = format!("{}…", name_value.trim_end_matches('…').chars().take(name_value.chars().count() - 2).collect::<String>()); }
+            text_value(&mut b, left_value + 12, y + 30, &name_value, WHITE, 23.0, false);
+            let end_value = right_value - 12 - wide_value(&value, 23.0);
+            if let Line::Volume(k) = line_value {
+                let (gauge, full_value) = (right_value - 360, 200 * choice().volumes[*k] as usize / 100);
+                font::fill_rounded(&mut b, L, H, gauge, y + 17, 200, 8, 4.0, [60, 76, 110, 255]);
+                if full_value >= 8 { font::fill_rounded(&mut b, L, H, gauge, y + 17, full_value, 8, 4.0, [150, 196, 255, 255]); }
+            }
+            text_value(&mut b, end_value, y + 30, &value, if here_value { WHITE } else { PALE }, 23.0, false);
+        }
+        // List longer than the space: scroll bar, in the right margin.
+        let n = lines_value.len();
+        if n > VISIBLE {
+            let rail = VISIBLE * STEP - 8;
+            let cursor = (rail * VISIBLE / n).max(40);
+            let y = TOP + (rail - cursor) * self.first_data.min(n - VISIBLE) / (n - VISIBLE);
+            font::fill_rounded(&mut b, L, H, right_value + 6, TOP, 8, rail, 4.0, [32, 46, 78, 255]);
+            font::fill_rounded(&mut b, L, H, right_value + 6, y, 8, cursor, 4.0, [118, 152, 208, 255]);
+        }
+        font::fill_rect(&mut b, L, H, left_value + 12, HELP_TOP - 34, right_value - left_value - 24, 1, [48, 66, 104, 255]);
+        let chosen_value = self.here_value.and_then(|i| lines_value.get(i)).cloned();
+        if let Some(l) = &chosen_value { let (.., help, _) = self.texts(l, full_screen); 
+            for (k, line) in wrap(help, right_value - left_value - 24).iter().enumerate() { text_value(&mut b, left_value + 12, HELP_TOP + 26 * k, line, [186, 204, 232, 255], HELP, false); }
+        }
+        // Preview of the chosen state, at the bottom of the column.
+        let view_value = match &chosen_value { Some(Line::ChargeFast) => self.states.first().map(|e| save_states::Source::State(e.k)), Some(Line::State(k)) => Some(save_states::Source::State(*k)), Some(Line::Pcsx2(p)) => Some(save_states::Source::Pcsx2(p.clone())), _ => None };
+        if let (Some(view_value), Some(l)) = (view_value, chosen_value.clone()) {
+            if self.preview.as_ref().map(|a| &a.0) != Some(&l) { self.preview = Some((l, save_states::thumbnail(&view_value))); }
+            if let Some(v) = self.preview.as_ref().and_then(|a| a.1.as_ref()) {
+                let (x, y) = (x0 + (COLUMN - v.l) / 2, TOP + 7 * STEP + 4);
+                for j in 0..v.h { for i in 0..v.l {
+                    let (o, s) = (4 * ((y + j) * L + x + i), 3 * (j * v.l + i));
+                    b[o..o + 3].copy_from_slice(&v.rgb[s..s + 3]);
+                } }
+                font::rounded_frame(&mut b, L, H, x - 1, y - 1, v.l + 2, v.h + 2, 2.0, 1.0, PALE);
+            }
+        }
+        // Example of the chosen font: the game, stopped, only redraws its text when the menu closes.
+        let n = choice().font_value as usize;
+        if chosen_value == Some(Line::FontValue) && n > 0 {
+            // Below the last line of the tab.
+            sharp_font::example(n, sample(), SAMPLE_PIXELS, [left_value as f32 + 12.0, (TOP + lines_value.len() * STEP + 36) as f32], |x, y, v| {
+                if x < L && y < H { let o = 4 * (y * L + x); for (k, t) in [240u32, 244, 250].into_iter().enumerate() { b[o + k] = ((b[o + k] as u32 * (255 - v as u32) + t * v as u32) / 255) as u8; } }
+            });
+        }
+        let mut x = left_value + 12;
+        for (button, what) in self.hints() {
+            let w = wide_value(button, HINT);
+            text_value(&mut b, x, y0 + h - 25, button, WHITE, HINT, false);
+            text_value(&mut b, x + w + 8, y0 + h - 25, what, PALE, HINT, false);
+            x += w + 8 + wide_value(what, HINT) + 22;
+        }
+        Image { width_value: L as u32, height_value: H as u32, rgba: b, key_value: Default::default(), name_value: None }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ffx_assets::language_pack::Language;
+
+    /// Every tab name, line, value, help sentence, hint and the font sample fit, in the five languages, with letters that
+    /// the menu font has.
+    #[test]
+    fn every_text_fits() {
+        std::env::set_var("FFX_SETTINGS", "/dev/null");
+        let d = std::env::temp_dir().join(format!("ffx_fit_{}", std::process::id()));
+        let _only = save_states::TRIAL_FOLDER.lock();
+        std::env::set_var("FFX_STATES", &d);
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(save_states::file_value(123), b"x").unwrap();
+        // The longest ages: "59 min ago" and "400 days ago".
+        for (k, seconds) in [(124, 59 * 60), (125, 400 * 86400)] {
+            std::fs::write(save_states::file_value(k), b"x").unwrap();
+            let file = std::fs::File::options().write(true).open(save_states::file_value(k)).unwrap();
+            file.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(seconds)).unwrap();
+        }
+        let font = fontdue::Font::from_bytes(&include_bytes!("launcher/fonts/DejaVuSans.ttf")[..], fontdue::FontSettings::default()).unwrap();
+        let (left_value, right_value) = (FRAME[0] + COLUMN + 20, FRAME[0] + FRAME[2] - 20);
+        let mut bad = std::collections::BTreeSet::new();
+        for lang in Language::ALL {
+            crate::ui_text::FORCED.set(Some(lang));
+            let mut check = |what: &str, t: &str, body_value: f32, bold: bool, room: usize| {
+                let w = font::text_width(t, body_value, bold).ceil() as usize;
+                if w > room { bad.insert(format!("{lang:?} {what}: {w} > {room}: {t}")); }
+                for c in t.chars() { if font::button(c).is_none() && font.lookup_glyph_index(c) == 0 { bad.insert(format!("{lang:?} no glyph {c:?}")); } }
+            };
+            for (window, title) in [(true, false), (false, false), (true, true)] {
+                let hints = |m: &Menu, check: &mut dyn FnMut(&str, &str, f32, bool, usize)| {
+                    let all = m.hints();
+                    let w: usize = all.iter().map(|(a, t)| font::text_width(a, HINT, false) as usize + font::text_width(t, HINT, false) as usize + 8).sum::<usize>() + 22 * (all.len() - 1);
+                    let room = right_value - left_value - 24;
+                    for (a, t) in &all { check("hint", &format!("{a}{t}"), HINT, false, if w > room { 0 } else { room }); }
+                };
+                let mut m = Menu::new_value(window, 0, title);
+                for tab in 0..m.tabs().len() {
+                    (m.tab_value, m.first_data, m.here_value) = (tab, 0, None);
+                    check("tab", m.tabs()[tab].1, 22.0, true, COLUMN - 62 - 16);
+                    check("title", m.tabs()[tab].1, 28.0, true, right_value - left_value - 24);
+                    hints(&m, &mut check);
+                    let mut i = 0;
+                    while i < m.lines_value().len() {
+                        m.here_value = Some(i);
+                        hints(&m, &mut check);
+                        // As many steps to the right as the longest list of values has.
+                        for _ in 0..10 {
+                            let line_value = m.lines_value()[i].clone();
+                            let mut change = false;
+                            for (entry_value, confirm, action) in [(false, false, 0), (false, false, 1), (false, false, 2), (false, true, 0), (false, true, 1), (false, true, 2), (true, false, 0)] {
+                                let asks = matches!(line_value, Line::Quit | Line::ChargeFast | Line::State(_) | Line::Pcsx2(_));
+                                if confirm && !asks || action > 0 && !matches!(line_value, Line::State(_)) || entry_value && line_value != Line::Buttons { continue; }
+                                (m.confirm, m.action, m.entry_value) = (confirm, action, entry_value.then_some((false, 0)));
+                                let (name_value, value, help, arrows) = m.texts(&line_value, false);
+                                change = arrows;
+                                let value = m.shown_value(&line_value, true, value, arrows);
+                                for (k, line) in wrap(help, right_value - left_value - 24).iter().enumerate() { check("help", line, HELP, false, if k < 2 { right_value - left_value - 24 } else { 0 }); }
+                                if let Line::Volume(_) = line_value {
+                                    check("volume name", &name_value, 23.0, false, right_value - 360 - left_value - 20);
+                                    check("volume value", &value, 23.0, false, 360 - 200 - 20);
+                                } else if !matches!(line_value, Line::Pcsx2(_)) {
+                                    let taken = font::text_width(&value, 23.0, false) as usize;
+                                    check("name", &name_value, 23.0, false, (right_value - left_value - 48).saturating_sub(taken));
+                                }
+                            }
+                            (m.confirm, m.action, m.entry_value) = (false, 0, None);
+                            if !change || matches!(line_value, Line::State(_) | Line::FullScreen) { break; }
+                            m.button_value(BTN_RIGHT);
+                            m.button_value(0);
+                        }
+                        i += 1;
+                    }
+                }
+            }
+            check("sample", sample(), SAMPLE_PIXELS, false, right_value - left_value - 24);
+        }
+        std::fs::remove_dir_all(&d).unwrap();
+        assert!(bad.is_empty(), "\n{}", bad.into_iter().collect::<Vec<_>>().join("\n"));
+    }
+
+    #[test]
+    fn traversal() {
+        std::env::set_var("FFX_SETTINGS", "/dev/null");
+        let d = std::env::temp_dir().join(format!("ffx_etats_{}", std::process::id()));
+        let _only = save_states::TRIAL_FOLDER.lock();
+        std::env::set_var("FFX_STATES", &d);
+        crate::ui_text::FORCED.set(Some(Language::English));
+        std::fs::create_dir_all(&d).unwrap();
+        for k in 1..=12 { std::fs::write(save_states::file_value(k), b"x").unwrap(); }
+        let mut m = Menu::new_value(true, BTN_SELECT, false);
+        let mut press = |m: &mut Menu, b: u16| { let s = m.button_value(b); m.button_value(0); s };
+        assert_eq!(m.button_value(BTN_SELECT), NextValue::NothingValue); // still held since opening
+        m.button_value(0);
+        // Quit asks for two presses; moving cancels the request.
+        press(&mut m, BTN_TOP);
+        assert_eq!(press(&mut m, BTN_CROSS), NextValue::Redraw);
+        press(&mut m, BTN_TOP); press(&mut m, BTN_BOTTOM);
+        assert_eq!(press(&mut m, BTN_CROSS), NextValue::Redraw);
+        assert_eq!(press(&mut m, BTN_CROSS), NextValue::QuitValue);
+        // Every line of every tab draws and responds without panic.
+        for _ in 0..7 {
+            press(&mut m, BTN_R1);
+            for _ in 0..m.lines_value().len() { press(&mut m, BTN_RIGHT); press(&mut m, BTN_LEFT); m.here_value.get_or_insert(0); m.image(false); press(&mut m, BTN_BOTTOM); }
+        }
+        // Speed combination: the Cross that opens the entry does not count, nor do the arrows; START cancels.
+        while m.tabs()[m.tab_value].0 != Tab::Mods { press(&mut m, BTN_R1); }
+        m.here_value = m.lines_value().iter().position(|l| matches!(l, Line::Buttons));
+        for (b, expected) in [(BTN_START, "\u{e003} \u{e008}"), (BTN_TOP, "\u{e003} \u{e008}"), (BTN_L1 | BTN_ROUND, "\u{e002} \u{e005}")] {
+            if m.entry_value.is_none() { press(&mut m, BTN_CROSS); }
+            m.image(false); press(&mut m, b);
+            assert_eq!(choice().mods.buttons_name(), expected);
+        }
+        assert!(m.entry_value.is_none());
+        // Saves: no limit; delete asks for two presses, and Circle cancels.
+        while m.tabs()[m.tab_value].0 != Tab::States { press(&mut m, BTN_R1); }
+        m.here_value = Some(0);
+        while m.here_value != Some(12) { press(&mut m, BTN_BOTTOM); }
+        let Line::State(k) = m.lines_value()[12] else { panic!() };
+        press(&mut m, BTN_LEFT);
+        press(&mut m, BTN_CROSS); press(&mut m, BTN_ROUND);
+        assert!(save_states::file_value(k).exists());
+        press(&mut m, BTN_CROSS); m.image(false);
+        assert_eq!(press(&mut m, BTN_CROSS), NextValue::Redraw);
+        assert!(!save_states::file_value(k).exists());
+        assert_eq!((m.lines_value().len(), m.here_value, m.action), (12, Some(11), 0));
+        m.image(false);
+        std::fs::remove_dir_all(&d).unwrap();
+        // Circle: lines, then tabs, then close.
+        assert_eq!(press(&mut m, BTN_ROUND), NextValue::Redraw);
+        assert_eq!(press(&mut m, BTN_ROUND), NextValue::Close);
+        assert_eq!(Menu::new_value(true, 0, false).button_value(BTN_SELECT), NextValue::Close);
+        // Title screen: the first line loads the latest save, without a question.
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(save_states::file_value(3), b"x").unwrap();
+        assert_eq!(Menu::new_value(true, 0, true).button_value(BTN_CROSS), NextValue::Charge(save_states::file_value(3)));
+        std::fs::remove_dir_all(&d).unwrap();
+        assert_eq!(Menu::new_value(true, 0, true).button_value(BTN_CROSS), NextValue::NothingValue);
+    }
+}

@@ -1,0 +1,24 @@
+# Only the parts that contain no game code: nothing here needs, or may use, a disc.
+name: CI
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Nothing from the game, nothing personal
+        run: python3 tools/check_clean.py
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Check
+        run: cargo check --locked --workspace --all-targets
+      - name: Test
+        run: cargo test --locked --workspace
+      - name: Check the game program with empty generated crates
+        run: |
+          python3 tools/generate.py --stub
+          cargo check --locked --manifest-path game/Cargo.toml

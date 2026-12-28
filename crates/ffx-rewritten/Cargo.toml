@@ -1,0 +1,11 @@
+[package]
+name = "ffx-rewritten"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+description = "Game functions rewritten in readable Rust, replacing the recompiled ones"
+
+[dependencies]
+ps2-rt = { path = "../ps2-rt" }
+ffx-assets = { path = "../ffx-assets" }
+ffx-engine = { path = "../ffx-engine" }

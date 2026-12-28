@@ -1,0 +1,20 @@
+[package]
+name = "openfayth-generator"
+version = "1.0.0"
+edition = "2021"
+rust-version = "1.87"
+license = "GPL-3.0-or-later"
+publish = false
+description = "Generates the Rust code of the game from the player's own disc image (Rust port of tools/generate.py)"
+
+# Stand-alone crate: never part of another workspace.
+[workspace]
+
+[dependencies]
+ps2-emit = { path = "../../../crates/ps2-emit" }
+gen-modules = { path = "../../../crates/gen-modules" }
+
+[profile.release]
+opt-level = 3
+debug = 0
+incremental = false

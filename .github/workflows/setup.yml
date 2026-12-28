@@ -1,0 +1,169 @@
+# Builds OpenFayth Setup (one program that compiles the game on the player's computer) for Windows and Linux and
+# publishes it as a release, on a tag "setup-v*". The program holds the sources, Rust, Zig and SDL2: no game code
+# and no game data. It is proved by building with it, without a disc, with nothing else in the PATH.
+# The result of each run is also left on the branch "ci-report".
+name: Setup
+on:
+  push:
+    tags: ["setup-v*"]
+permissions:
+  contents: write
+env:
+  CARGO_TERM_COLOR: never
+defaults:
+  run:
+    shell: bash
+jobs:
+  # The Android application without any game: interface and SDL2. Google's tools are used here only, never by the players.
+  shell:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the empty application
+        run: |
+          set -o pipefail; mkdir -p log
+          curl -sSfL --retry 3 -o sdl.tar.gz https://github.com/libsdl-org/SDL/releases/download/release-2.30.11/SDL2-2.30.11.tar.gz
+          echo "8b8d4aef2038533da814965220f88f77d60dfa0f32685f80ead65e501337da7f  sdl.tar.gz" | sha256sum -c
+          tar xzf sdl.tar.gz -C "$RUNNER_TEMP"
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0" "ndk;27.2.12479018" > /dev/null || true
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018" SDL2_SRC="$RUNNER_TEMP/SDL2-2.30.11" JAVA_HOME="$JAVA_HOME_17_X64"
+          bash android/build_apk.sh --shell "$PWD/shell.apk" 2>&1 | tee log/shell.txt
+      - uses: actions/upload-artifact@v4
+        with: { name: shell, path: shell.apk, compression-level: 0 }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: log-shell, path: log/*, if-no-files-found: ignore }
+  build:
+    needs: shell
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-22.04, name: linux-x86_64 }
+          - { os: windows-latest, name: windows-x86_64 }
+    runs-on: ${{ matrix.os }}
+    steps:
+      # The sources go into the program as they are in the repository, also when packed on Windows.
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - name: Install Rust
+        run: rustup toolchain install 1.99.1 --profile minimal && rustup default 1.99.1
+      - name: Libraries for the window
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -yq libxkbcommon-dev libwayland-dev libgl1-mesa-dev
+      - name: Test and build
+        run: |
+          set -o pipefail
+          mkdir -p "$GITHUB_WORKSPACE/out" "$GITHUB_WORKSPACE/log"
+          # Windows: the C runtime inside the program, so that nothing has to be installed.
+          if [ "$RUNNER_OS" = Windows ]; then export RUSTFLAGS="-C target-feature=+crt-static"; fi
+          cd tools/setup/app
+          {
+            cargo test --locked --release
+            cargo build --locked --release
+          } 2>&1 | tee "$GITHUB_WORKSPACE/log/${{ matrix.name }}.txt"
+      - name: Link the Linux program against an old glibc, so that it starts on most distributions
+        if: runner.os == 'Linux'
+        run: |
+          set -o pipefail
+          cd "$RUNNER_TEMP"
+          curl -sSfL --retry 3 -o zig.tar.xz https://ziglang.org/download/0.13.0/zig-linux-x86_64-0.13.0.tar.xz
+          echo "d45312e61ebcc48032b77bc4cf7fd6915c11fa16e4aad116b66c9468211230ea  zig.tar.xz" | sha256sum -c
+          tar xf zig.tar.xz
+          # The program just built is itself the linker (see src/linker.rs).
+          cp "$GITHUB_WORKSPACE/tools/setup/app/target/release/openfayth-setup" openfayth-link
+          cd "$GITHUB_WORKSPACE/tools/setup/app"
+          OPENFAYTH_LINK=x86_64-linux-gnu.2.28 OPENFAYTH_ZIG="$RUNNER_TEMP/zig-linux-x86_64-0.13.0/zig" \
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER="$RUNNER_TEMP/openfayth-link" CC="$RUNNER_TEMP/openfayth-link" \
+            cargo build --locked --release --target x86_64-unknown-linux-gnu --bin openfayth-setup \
+            2>&1 | tee -a "$GITHUB_WORKSPACE/log/${{ matrix.name }}.txt"
+          cp target/x86_64-unknown-linux-gnu/release/openfayth-setup target/release/openfayth-setup
+          objdump -T target/release/openfayth-setup | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -n 1 \
+            | tee -a "$GITHUB_WORKSPACE/log/${{ matrix.name }}.txt"
+      - uses: actions/download-artifact@v4
+        with: { name: shell, path: shell }
+      - name: Pack
+        run: |
+          set -o pipefail
+          E=""; if [ "$RUNNER_OS" = Windows ]; then E=.exe; fi
+          T=tools/setup/app/target/release
+          $T/openfayth-pack$E --repo . --setup $T/openfayth-setup$E --host ${{ matrix.name }} \
+            --shell shell/shell.apk --work "$RUNNER_TEMP/pack" --out "out/OpenFayth-Setup$E" 2>&1 | tee -a "$GITHUB_WORKSPACE/log/${{ matrix.name }}.txt"
+          ls -l out | tee -a "$GITHUB_WORKSPACE/log/${{ matrix.name }}.txt"
+          rm -rf "$RUNNER_TEMP/pack"
+      - name: Build the game without a disc, with nothing but the packed program
+        run: |
+          set -o pipefail
+          E=""; OWN=linux; CLEAN=/nowhere
+          if [ "$RUNNER_OS" = Windows ]; then E=.exe; OWN=windows; CLEAN=/c/Windows/System32:/c/Windows; fi
+          D="$RUNNER_TEMP/a folder with spaces é"; mkdir -p "$D"; cp "out/OpenFayth-Setup$E" "$D/"; cd "$D"
+          for target in $OWN handheld android; do
+            /usr/bin/env -u RUSTUP_HOME -u CARGO_HOME -u RUSTUP_TOOLCHAIN -u CC -u RUSTFLAGS PATH="$CLEAN" \
+              "./OpenFayth-Setup$E" --build --stub --target $target --out "game $target" \
+              2>&1 | tee -a "$GITHUB_WORKSPACE/log/${{ matrix.name }}.txt"
+            ls -l "game $target" | tee -a "$GITHUB_WORKSPACE/log/${{ matrix.name }}.txt"
+            test ! -d "game $target/work"
+          done
+          if [ "$RUNNER_OS" = Windows ]; then
+            test -f "game windows/OpenFayth.exe" -a -f "game windows/SDL2.dll" -a -f "game windows/openfayth.ini"
+          else
+            test -x "game linux/OpenFayth" -a -f "game linux/libSDL2-2.0.so.0" -a -f "game linux/openfayth.ini"
+          fi
+          test -f "game android/OpenFayth.apk"
+          if [ "$RUNNER_OS" = Linux ]; then "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify -v "game android/OpenFayth.apk" | tee -a "$GITHUB_WORKSPACE/log/${{ matrix.name }}.txt"; fi
+          file "game handheld/ffx-play" | tee -a "$GITHUB_WORKSPACE/log/${{ matrix.name }}.txt" | grep -q aarch64
+      - name: Archive
+        run: |
+          # A download loses the right to run a file: the Linux program travels in an archive.
+          if [ "$RUNNER_OS" = Linux ]; then cd out && tar czf OpenFayth-Setup-linux-x86_64.tar.gz OpenFayth-Setup && rm OpenFayth-Setup
+          else mv out/OpenFayth-Setup.exe out/OpenFayth-Setup-windows-x86_64.exe; fi
+      - uses: actions/upload-artifact@v4
+        with: { name: "program-${{ matrix.name }}", path: out/*, compression-level: 0 }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "log-${{ matrix.name }}", path: log/* , if-no-files-found: ignore }
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { pattern: "program-*", path: out, merge-multiple: true }
+      - name: Publish
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          cat > notes.md <<'N'
+          One program that builds OpenFayth on your computer from your own Final Fantasy X disc image (European version, `.iso`). Nothing else to install, and no internet connection needed while it works. No game data is included.
+
+          | Your computer | File |
+          |---|---|
+          | Windows 64-bit | `OpenFayth-Setup-windows-x86_64.exe` |
+          | Linux 64-bit | `OpenFayth-Setup-linux-x86_64.tar.gz` |
+
+          1. Download the file (Linux: unpack it) and start the program.
+          2. Choose your disc image.
+          3. Choose where you want to play: Windows, Linux, a Linux handheld (ARM) or Android (APK).
+          4. Optional: add the Japanese voices and other text languages from your other disc images.
+          5. Click **Create my game**, wait, then click **Play**. Next time, open `OpenFayth.exe` (Windows) or `OpenFayth` (Linux) in the game's folder.
+
+          You need about 5 GB of free disk space and, preferably, 8 GB of memory. It takes a while.
+
+          The program is not signed. Windows: *More info*, then *Run anyway*. There is no Mac version.
+
+          The complete game has been built with it on Linux only; for Windows, handhelds and Android, GitHub's machines built a test version without any disc. Please report problems, with the file `setup-log.txt`. Never share the game it creates.
+          N
+          gh release create "$GITHUB_REF_NAME" out/* --latest --title "OpenFayth Setup ${GITHUB_REF_NAME#setup-v}" --notes-file notes.md
+  report:
+    needs: [shell, build, release]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with: { pattern: "log-*", path: report, merge-multiple: true }
+      - name: Leave the result on the branch ci-report
+        run: |
+          mkdir -p report; cd report; for f in *.txt; do [ -f "$f" ] && tail -n 150 "$f" > t && mv t "$f"; done
+          echo "$GITHUB_REF_NAME build=${{ needs.build.result }} release=${{ needs.release.result }} run=$GITHUB_RUN_ID" > result.txt
+          git init -q -b ci-report; git add -A; git -c user.name=ci -c user.email=ci commit -qm "$GITHUB_REF_NAME"
+          git push -fq "https://x-access-token:${{ github.token }}@github.com/$GITHUB_REPOSITORY" ci-report

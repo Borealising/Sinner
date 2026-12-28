@@ -1,0 +1,42 @@
+[package]
+name = "openfayth-setup"
+version = "1.2.2"
+edition = "2021"
+rust-version = "1.95"
+license = "GPL-3.0-or-later"
+publish = false
+description = "One program that turns the player's own Final Fantasy X disc image into the OpenFayth game"
+
+# Stand-alone crate: never part of another workspace.
+[workspace]
+
+[dependencies]
+openfayth-generator = { path = "../generator" }
+openfayth-disc-converter = { path = "../../disc-converter" }
+eframe = { version = "=0.38.1", default-features = false, features = ["glow", "default_fonts", "wayland", "x11"] }
+rfd = "=0.18.0"
+sys-locale = "=0.3.2"
+fs4 = "=1.1.1"
+# The payload: everything a build needs, in one compressed archive.
+tar = "0.4"
+flate2 = "1"
+liblzma = { version = "0.4", features = ["static", "parallel"] }
+zip = { version = "2", default-features = false, features = ["deflate"] }
+sha2 = "0.10"
+# Signature of the Android application.
+p256 = { version = "0.13", features = ["ecdsa", "pkcs8"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+winit = { version = "=0.30.13", default-features = false, features = ["x11", "wayland", "wayland-dlopen", "wayland-csd-adwaita"] }
+
+[profile.release]
+opt-level = 2
+debug = 0
+incremental = false
+lto = false
+strip = true
+panic = "unwind"
+
+[profile.dev]
+debug = 0
+incremental = false
