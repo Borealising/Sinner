@@ -135,6 +135,8 @@ jobs:
           cat > notes.md <<'N'
           One program that builds OpenFayth on your computer from your own Final Fantasy X disc image (European version, `.iso`). Nothing else to install, and no internet connection needed while it works. No game data is included.
 
+          **New in 1.2.3**: while the Square logo is shown, a short reminder tells which button opens the settings menu (*Interface > Menu reminder at startup* turns it off).
+
           | Your computer | File |
           |---|---|
           | Windows 64-bit | `OpenFayth-Setup-windows-x86_64.exe` |

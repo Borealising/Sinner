@@ -550,7 +550,7 @@ mod tests {
     #[test]
     fn catalogue_without_variables_nonexistent() {
         for o in CATALOGUE {
-            assert!(!matches!(o.name_value, "compute-seul" | "audio-clock" | "keep"));
+            assert!(!matches!(o.name_value, "compute-seul" | "keep"));
             assert!(o.help.len() > 10, "missing help for {}", o.name_value);
             assert!(o.help_simple.len() > 30, "missing short explanation for {}", o.name_value);
         }

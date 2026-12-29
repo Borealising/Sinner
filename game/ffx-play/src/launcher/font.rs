@@ -102,7 +102,7 @@ pub fn button(c: char) -> Option<Button> {
     Some(match c {
         '\u{e001}' => Cross, '\u{e002}' => Circle, '\u{e003}' => Square, '\u{e004}' => Triangle, '\u{e00d}' => UpDown,
         '\u{e005}' => Label("L1"), '\u{e006}' => Label("R1"), '\u{e007}' => Label("L2"), '\u{e008}' => Label("R2"), '\u{e009}' => Label("L3"), '\u{e00a}' => Label("R3"),
-        '\u{e00b}' => Label("START"), '\u{e00c}' => Label("SELECT"),
+        '\u{e00b}' => Label("START"), '\u{e00c}' => Label("SELECT"), '\u{e00e}' => Label("F2"),
         _ => return None,
     })
 }

@@ -34,6 +34,8 @@ pub const R3: &str = "\u{e00a}";
 pub const START: &str = "\u{e00b}";
 pub const SELECT: &str = "\u{e00c}";
 pub const UP_DOWN: &str = "\u{e00d}";
+/// Keyboard key that opens the menu.
+pub const F2: &str = "\u{e00e}";
 
 /// Unit of memory and file sizes.
 pub fn megabytes() -> &'static str { pick(["Mo", "MB", "MB", "MB", "MB"]) }

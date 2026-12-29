@@ -10,7 +10,7 @@ use std::sync::{atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering}, mpsc, Arc,
 const SCREEN: [f32; 2] = [512.0, 416.0];
 
 /// What the game logic provides for a frame.
-struct ImageState { /** Combat engaged or requested. */ battle: bool, /** Place of the interface in a wide frame. */ framing: Framing, /** Scenery pieces to draw into a texture. */ floors: Vec<spells::FloorEffect>, /** Screenshot requested by an effect; true: the picture shown before this one. */ photo_effects: Option<bool>, /** Freeze this picture for a cross-fade. */ photo: bool, id_map: u32, view_value: Ambience, background: [u8; 3], scenery_value: RenderingState, sprites: Vec<Sprite>, halos: Vec<weather::Halo>, sorts: Vec<Sprite>, /** Textures of the spell module, only when it changes. */ textures_sorts: Option<Textures>, images_sorts: Vec<(u64, map::Image)>, /** Gradient palettes of the spells, applied by the GPU. */ gradients: Vec<color_ramps::Ramp>, /** Textures composed by the effect scripts, layer by layer. */ layers: Vec<compose::Layer>, /** Wakka's reels, just after the 2D drawings of `texts.plateau`. */ rolls: Vec<Sprite>, sphere_grid_value: Option<(sphere_grid::State, Option<Vec<u8>>)>, characters_value: CharactersState, backgrounds: File2d, texts: File2d, video: Option<VideoState>, scene_3d: bool, post: ParametersPost, /** "Hamon" screen ripple. */ waves: Option<ParamWaves>, /** Heat haze. */ mists: Vec<Sprite>, /** Video played in the scene. */ film: Option<FilmState>, /** The picture may be stretched to 16:9: 3D scene, without painted scenery nor full-screen display. */ wide_value: bool, /** FPS display, on top of everything. */ fps: Option<ElementInterface>, /** Scene frozen by the game (pause, opening of the menu): opacity and brightness, 128 = full. */ freeze: Option<[u32; 2]> }
+struct ImageState { /** Combat engaged or requested. */ battle: bool, /** Place of the interface in a wide frame. */ framing: Framing, /** Scenery pieces to draw into a texture. */ floors: Vec<spells::FloorEffect>, /** Screenshot requested by an effect; true: the picture shown before this one. */ photo_effects: Option<bool>, /** Freeze this picture for a cross-fade. */ photo: bool, id_map: u32, view_value: Ambience, background: [u8; 3], scenery_value: RenderingState, sprites: Vec<Sprite>, halos: Vec<weather::Halo>, sorts: Vec<Sprite>, /** Textures of the spell module, only when it changes. */ textures_sorts: Option<Textures>, images_sorts: Vec<(u64, map::Image)>, /** Gradient palettes of the spells, applied by the GPU. */ gradients: Vec<color_ramps::Ramp>, /** Textures composed by the effect scripts, layer by layer. */ layers: Vec<compose::Layer>, /** Wakka's reels, just after the 2D drawings of `texts.plateau`. */ rolls: Vec<Sprite>, sphere_grid_value: Option<(sphere_grid::State, Option<Vec<u8>>)>, characters_value: CharactersState, backgrounds: File2d, texts: File2d, video: Option<VideoState>, scene_3d: bool, post: ParametersPost, /** "Hamon" screen ripple. */ waves: Option<ParamWaves>, /** Heat haze. */ mists: Vec<Sprite>, /** Video played in the scene. */ film: Option<FilmState>, /** The picture may be stretched to 16:9: 3D scene, without painted scenery nor full-screen display. */ wide_value: bool, /** On top of everything: FPS display, hint of the logos. */ fps: [Option<ElementInterface>; 2], /** Scene frozen by the game (pause, opening of the menu): opacity and brightness, 128 = full. */ freeze: Option<[u32; 2]> }
 
 struct Image { state_value: ImageState, vbl: u64, ppm: Option<String>, window_size: [u32; 2], choice: Choice, /** Settings menu to overlay on the picture. */ menu: Option<map::Image>, /** In-between picture, not one of the game's. */ between: bool }
 
@@ -159,7 +159,7 @@ impl Slots {
 
 /// Everything the game displays in 2D: follows the pictures already sent to the engine.
 #[derive(Default)]
-struct Tracking2 { before_value: Slots, after: Slots, shapes: Option<(u64, Option<usize>)>, menus: TexturesMenu, module_sorts: spells::TrackingTextures, map_copies: u32, plan_sphere_grid: Option<u64>, film: TrackingFilm, /** Map with painted scenery: it only exists in 4:3. */ painted: Option<u32>, /** The last scene fits in a wide picture. */ wide_value: bool, /** Displayed speed and its picture slot. */ speed: (String, Option<usize>) }
+struct Tracking2 { before_value: Slots, after: Slots, shapes: Option<(u64, Option<usize>)>, menus: TexturesMenu, module_sorts: spells::TrackingTextures, map_copies: u32, plan_sphere_grid: Option<u64>, film: TrackingFilm, /** Map with painted scenery: it only exists in 4:3. */ painted: Option<u32>, /** The last scene fits in a wide picture. */ wide_value: bool, /** Displayed speed and its picture slot. */ speed: (String, Option<usize>), /** Hint of the logos: VBL of the first logo, picture slot, width and kind (keyboard only) of its picture. */ hint: (Option<u32>, Option<usize>, f32, Option<bool>) }
 
 impl Tracking2 {
     /// Spherier open: its state, and a copy of the memory when its geometry has to be built.
@@ -257,6 +257,32 @@ impl Tracking2 {
             blend_value: interface::BlendInterface::Alpha, slice_value: interface::FULL_SCREEN, sharp_edges: false, depth_value: (0.0, false), fixed: false }
     }
 
+    /// During the first logo: how to open the menu, at the bottom of the screen. It fades in and out with the logo.
+    fn hint(&mut self, ram: &[u8], logo: bool, file: &mut File2d) -> Option<ElementInterface> {
+        /// The Square logo appears about a second after the first drawing of the logos, and stays about six seconds.
+        const START: f32 = 55.0;
+        const DURATION: f32 = 305.0;
+        const FADE: f32 = 25.0;
+        if word_value(ram, PLACE_WORD) & 0xffff != PLACE_LOGOS { self.hint.0 = None; return None; }
+        let now = word_value(ram, 0x0078_b110);
+        if self.hint.0.is_none() && logo { self.hint.0 = Some(now); }
+        let t = now.wrapping_sub(self.hint.0?) as f32 - START;
+        let strength = (t / FADE).min((DURATION - t) / FADE).min(1.0);
+        if strength <= 0.0 { return None; }
+        let keyboard = KEYBOARD_ONLY.load(Ordering::Relaxed);
+        let atlas = match self.hint.1 { Some(n) => n, None => self.after.reserve() };
+        self.hint.1 = Some(atlas);
+        if self.hint.3 != Some(keyboard) {
+            let image = settings::image_hint(keyboard);
+            self.hint.2 = image.width_value as f32 * 0.302;
+            self.hint.3 = Some(keyboard);
+            file.images.push((atlas, image));
+        }
+        let (g, d, y, b) = (256.0 - self.hint.2 / 2.0, 256.0 + self.hint.2 / 2.0, 373.0, 392.6);
+        Some(ElementInterface { atlas, corners: [[g, y], [d, y], [g, b], [d, b]], uv: [0.0, 0.0, 1.0, 1.0], colors: [[128, 128, 128, (strength * 48.0) as u8]; 4],
+            blend_value: interface::BlendInterface::Alpha, slice_value: interface::FULL_SCREEN, sharp_edges: false, depth_value: (0.0, false), fixed: false })
+    }
+
     /// Windows, menus, texts and the combat interface: drawings requested by the game.
     fn menus(&mut self, ram: &[u8], calls: &[CallMenu], file: &mut File2d) {
         let start_data = file.quads.len();
@@ -325,6 +351,9 @@ fn reading(tracking: &mut Tracking2, characters_value: &mut TrackingCharacters, 
     let announce = crate::save_states::message();
     let corner = if announce.is_some() { choice.fps.max(1) } else { choice.fps };
     let fps = (corner != 0).then(|| tracking.fps(announce.as_deref().unwrap_or(speed), corner, &mut texts));
+    let logo = !texts.quads.is_empty() || !backgrounds.quads.is_empty();
+    let hint = if choice.menu_hint { tracking.hint(ram, logo, &mut texts) } else { None };
+    let fps = [fps, hint];
     Some(ImageState { battle: ram[BATTLE_STATE] != 0 || ram[REQUEST_BATTLE] != 0, wide_value, framing, fps, freeze: scene_frozen(), floors: ffx_rewritten::engine_hooks::floors_effects(), photo_effects: ffx_rewritten::engine_hooks::photo_effects_image(), photo, backgrounds, texts, video, scene_3d, characters_value: characters::reading(ram, characters_value), id_map: map::file_from_ram(ram).unwrap_or(0), view_value: ambience::from_ram(ram), background: ambience::background_from_ram(ram), scenery_value: ambience::state_from_ram(ram, &ChunksMap::default()), sprites: { let mut s = ffx_rewritten::engine_hooks::with_last(|d| effects::read_sprites_with(ram, d)); s.extend(ffx_rewritten::engine_hooks::weather_image()); s }, halos: ffx_rewritten::engine_hooks::halos_image(), sorts, textures_sorts, gradients, layers: ffx_rewritten::engine_hooks::with_spells(compose::layers), images_sorts, rolls: ffx_rewritten::engine_hooks::rolls_image(), sphere_grid_value, post: if filters.is_some() { ParametersPost::from_ram(ram) } else { ParametersPost::default() }, waves: ParamWaves::from_ram(ram), mists: { let mut b = ripples::read_mist(ram); b.extend(ffx_rewritten::engine_hooks::refractions_map()); b }, film: tracking.film.reading(ram) })
 }
 
@@ -663,6 +692,12 @@ fn target_value(m: &Engine, wide_value: bool, lines_value: u16) -> InternalTarge
 const SCENE_FROZEN: u32 = 0x0024_4780;
 fn scene_frozen() -> Option<[u32; 2]> { ffx_rewritten::engine_hooks::with_calls(|a| a.iter().rfind(|a| a.function == SCENE_FROZEN).map(|a| [a.a[0].min(128), a.a[1].min(128)])) }
 
+/// Number of the current place (low half) and of the one before.
+const PLACE_WORD: u32 = 0x0031_94d0;
+const PLACE_LOGOS: u32 = 348;
+/// Computer without a controller: the hint of the logos names the keyboard's key.
+pub static KEYBOARD_ONLY: AtomicBool = AtomicBool::new(false);
+
 /// Screens before a game starts.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Front { /** Logos and opening credits. */ Logos, /** "New game", "Load game". */ Title }
@@ -673,7 +708,7 @@ pub fn front_screen() -> Option<Front> {
     // SAFETY: see `reading`.
     let ram = RAM.get().map(|&(start_data, size_value)| unsafe { std::slice::from_raw_parts(start_data as *const u8, size_value) })?;
     // Low half: current place, high half: the one before. The opening credits are place 349, straight after the logos.
-    match word_value(ram, 0x0031_94d0) { v if v & 0xffff == 348 || v == 348 << 16 | 349 => Some(Front::Logos), v if v & 0xffff == 23 => Some(Front::Title), _ => None }
+    match word_value(ram, PLACE_WORD) { v if v & 0xffff == PLACE_LOGOS || v == PLACE_LOGOS << 16 | 349 => Some(Front::Logos), v if v & 0xffff == 23 => Some(Front::Title), _ => None }
 }
 
 /// Does the player have control? (`Passage`: cutscenes to skip.)
@@ -820,7 +855,7 @@ fn loop_value(received: mpsc::Receiver<Request>, window: Option<Display>, progre
         let freeze = d.state_value.freeze;
         if freeze.is_some() && scene_before { filters.capture(&engine_value, if last_filtered { &filtered } else { &scene }); }
         let sharp = freeze.is_none() && d.state_value.scene_3d;
-        let (mut put_back, mut fps) = (None, d.state_value.fps.take());
+        let (mut put_back, mut fps) = (None, std::mem::take(&mut d.state_value.fps));
         match (freeze, kept.take()) {
             (Some([opacity, light]), Some(g)) if opacity >= 128 => {
                 let new_here = std::mem::replace(&mut d.state_value, g);
@@ -865,12 +900,12 @@ fn loop_value(received: mpsc::Receiver<Request>, window: Option<Display>, progre
         choice = wanted;
         // FPS: at the edge of the displayed picture, which overflows the interface in 16:9. Removed before keeping the scene: a pause
         // redraws others.
-        if let (Some(q), true) = (&mut fps, choice.wide_value) {
+        if let (Some(q), true) = (&mut fps[0], choice.wide_value) {
             let edge = (ffx_engine::WIDTH_169 as f32 - 512.0) / 2.0 * if q.corners[0][0] < 256.0 { -1.0 } else { 1.0 };
             for c in &mut q.corners { c[0] += edge; }
         }
-        let with_fps = fps.is_some();
-        d.state_value.texts.quads.extend(fps);
+        let on_top = fps.iter().flatten().count();
+        d.state_value.texts.quads.extend(fps.into_iter().flatten());
         post.smooth = choice.smooth;
         (post.fsr, filters.fsr) = (choice.fsr, choice.fsr);
         // Painted scenery, film or title screen: 4:3 picture, whose sides are filled to keep a 16:9 screen.
@@ -911,7 +946,7 @@ fn loop_value(received: mpsc::Receiver<Request>, window: Option<Display>, progre
         engine_value.rule_background(d.state_value.background);
         characters_value.prepare(&engine_value, &d.state_value.characters_value);
         prepare_2d(&engine_value, &mut backgrounds.0, &mut backgrounds.1, &d.state_value.backgrounds, Framing::Center, 0);
-        prepare_2d(&engine_value, &mut texts.0, &mut texts.1, &d.state_value.texts, d.state_value.framing, with_fps as usize);
+        prepare_2d(&engine_value, &mut texts.0, &mut texts.1, &d.state_value.texts, d.state_value.framing, on_top);
         if video.as_ref().map(|v| v.0) != d.state_value.video.map(|v| v.sector_value) {
             video = d.state_value.video.map(|v| (v.sector_value, open_video(&path_value, v.sector_value, &engine_value)));
         }
@@ -1199,7 +1234,7 @@ fn loop_value(received: mpsc::Receiver<Request>, window: Option<Display>, progre
         if put_back.is_some() && freeze.is_some_and(|f| f[1] >= 128) { filters.capture(&engine_value, final_value); }
         let post = match put_back {
             Some((quads, rank, post)) => { d.state_value.texts.quads.truncate(quads); d.state_value.texts.filters = rank; Some(post) }
-            None => { if with_fps { d.state_value.texts.quads.pop(); } post_guard }
+            None => { let n = d.state_value.texts.quads.len() - on_top; d.state_value.texts.quads.truncate(n); post_guard }
         };
         if let Some(post) = post {
             // What is only done once is not redone: textures sent, floors drawn, photos taken.

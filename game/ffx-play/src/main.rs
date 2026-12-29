@@ -885,6 +885,8 @@ impl App {
         // Where the game cannot be paused (logos, title screen, cutscenes, films), SELECT alone opens our menu. START stays
         // the game's own button: it skips the logos and leaves the title screen. Cross skips the logos too.
         let front = if engine::active_value() { engine::front_screen() } else { None };
+        // Phones and handhelds show or have the buttons themselves.
+        engine::KEYBOARD_ONLY.store(self.quit_pad.is_none() && self.sdl.as_ref().is_some_and(|s| s.gc.is_null()), std::sync::atomic::Ordering::Relaxed);
         let select_free = std::mem::replace(&mut self.select_free, self.pad & BTN_SELECT == 0);
         if self.pad & BTN_SELECT != 0 && select_free && engine::active_value() && !engine::game_in_pause() && (front.is_some() || engine::scene_in_course() != settings::Scene::Player) {
             self.menu_request = true;
