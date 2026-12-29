@@ -12,6 +12,8 @@ import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.view.WindowManager;
 
 import org.libsdl.app.SDLActivity;
@@ -46,6 +48,7 @@ public class GameActivity extends SDLActivity implements InputManager.InputDevic
             getWindow().setAttributes(params);
         }
         immersive();
+        keepClearOfBars();
 
         controls = new TouchControls(this, getIntent().getBooleanExtra(EXTRA_HAPTICS, true),
                 getIntent().getIntExtra(EXTRA_OPACITY, 50));
@@ -94,6 +97,23 @@ public class GameActivity extends SDLActivity implements InputManager.InputDevic
                 | View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
                 | View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
                 | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+        if (Build.VERSION.SDK_INT >= 30) {
+            WindowInsetsController bars = getWindow().getInsetsController();
+            if (bars == null) return;
+            bars.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+            bars.hide(WindowInsets.Type.systemBars());
+        }
+    }
+
+    /** Some handhelds keep their navigation bar on screen: the game then uses the room left, instead of being cut by the bar. */
+    private void keepClearOfBars() {
+        if (Build.VERSION.SDK_INT < 30) return;
+        mLayout.setOnApplyWindowInsetsListener((view, insets) -> {
+            // Zero for the bars that are hidden, or shown for a moment by a swipe.
+            android.graphics.Insets room = insets.getInsets(WindowInsets.Type.systemBars());
+            view.setPadding(room.left, room.top, room.right, room.bottom);
+            return insets;
+        });
     }
 
     @Override
