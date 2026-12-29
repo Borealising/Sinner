@@ -28,6 +28,8 @@ That's all. There is nothing else to install.
 - Plug in a controller, or use the keyboard: arrows to move, **X** to confirm, **C** to cancel, **Enter** for Start.
 - **F2**, or **Select** while the game is paused, opens the **settings**: picture size, 16:9, smoother motion, language, fonts, speed-up,
   skipping cutscenes, save states...
+- **HD characters, straight from your disc**: *Mods > Detailed models* gives Tidus, Yuna, Auron, Kimahri, Wakka, Lulu and Rikku the detailed
+  models of the cutscenes everywhere, in exploration and in battle. Nothing to download, off by default.
 - Save with the game's own save spheres. Save states are handy, but may stop working in a later version.
 
 ## Common questions
@@ -37,6 +39,9 @@ International and HD Remaster versions do not work as the main disc.
 
 **Can I have the Japanese voices, or another language?** Yes: it is the optional step in OpenFayth Setup. Add your Japanese disc image for the
 voices, and your other European discs for the languages. You can do it later too: choose the same folder again.
+
+**Creating the game stops at the end with an error.** With versions before 1.2.4, a long folder name was enough on Windows: take the latest version. If it still
+fails, open an [issue](../../issues) with the file `setup-log.txt`.
 
 **The game says it cannot find the disc image.** You moved it. Copy it into the game's folder and name it `game.iso`.
 

@@ -81,6 +81,11 @@ The Japanese voices come from the 2001 Japanese disc (`SLPS-25050`).
 - **PCSX2 texture packs**: put a pack made for PCSX2 in a `textures/` folder next to the program (or set
   `FFX_TEXTURES`) and turn on **HD textures**. PC only. Packs are not included, and support for pictures other than the
   3D scenery has not been tried with a real pack.
+- **Detailed models** (off by default, under Mods): the disc holds two models of each main character, a light one for exploration and
+  battles (about 1,700 vertices) and a detailed one for close-ups in cutscenes (about 4,700). This option dresses the light one's motions
+  with the detailed one everywhere, for Tidus, Yuna, Auron, Kimahri, Wakka, Lulu, Rikku and Seymour. Limits: where the game uses the light
+  model, faces keep a still expression and Auron always has his arm in his coat; other outfits, such as Rikku's diving suit, exist
+  in one version only. It costs a little graphics power.
 - **Fonts**: a sharp font can replace the original letters, separately for subtitles, menus, and icons and damage
   (which includes the words drawn in battle and the damage numbers).
 - **Speed up the game** (under Mods, with a button combination of your choice): x1.5 to x8, as far as the computer can follow.

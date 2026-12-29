@@ -316,15 +316,16 @@ impl Ui {
                     "No se ha podido traducir el juego desde esta imagen.",
                 ])
             ),
-            Failure::Compile(_) => self
-                .pick([
-                    "Compiling failed. Close other programs (memory is often the cause) and try again.",
-                    "La compilation a échoué. Fermez les autres programmes (la mémoire est souvent en cause) et réessayez.",
-                    "Das Kompilieren ist fehlgeschlagen. Schließen Sie andere Programme (oft fehlt Speicher) und versuchen Sie es erneut.",
-                    "Compilazione non riuscita. Chiudi gli altri programmi (spesso manca memoria) e riprova.",
-                    "La compilación ha fallado. Cierra otros programas (a menudo falta memoria) y vuelve a intentarlo.",
+            Failure::Compile(detail) => format!(
+                "{} ({detail})",
+                self.pick([
+                    "Compiling failed. Try again with a short folder such as C:\\OpenFayth and other programs closed; if it fails again, please report it with the file setup-log.txt.",
+                    "La compilation a échoué. Réessayez dans un dossier court comme C:\\OpenFayth, les autres programmes fermés ; si l'échec persiste, signalez-le avec le fichier setup-log.txt.",
+                    "Das Kompilieren ist fehlgeschlagen. Versuchen Sie es mit einem kurzen Ordner wie C:\\OpenFayth und ohne andere Programme erneut; hilft das nicht, melden Sie es bitte mit der Datei setup-log.txt.",
+                    "Compilazione non riuscita. Riprova con una cartella breve come C:\\OpenFayth e gli altri programmi chiusi; se fallisce ancora, segnalalo con il file setup-log.txt.",
+                    "La compilación ha fallado. Inténtalo de nuevo en una carpeta corta como C:\\OpenFayth y con los demás programas cerrados; si vuelve a fallar, avísanos con el archivo setup-log.txt.",
                 ])
-                .into(),
+            ),
             Failure::Finish(detail) => format!(
                 "{} ({detail})",
                 self.pick([

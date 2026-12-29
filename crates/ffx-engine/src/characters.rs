@@ -16,6 +16,8 @@ use ffx_assets::{resident::{palette_from_clut, Tex0}, texture::decode_rgba, vram
 use ffx_models::{format::Model, skin::{influences, product, Mat4, IDENTITY}, buffers::{InfluenceGpu, MeshGpu, GROUP_AT_REPOS}};
 use std::{collections::{HashMap, HashSet}, sync::Arc};
 
+pub mod detailed;
+
 // --- EE addresses (PAL decompilation, config/symbol_addrs.txt) ---
 const ACTORS_POINTER_ADDRESS: u32 = 0x0030_0664; // g_ChrPool
 const ACTORS_COUNT_ADDRESS: u32 = 0x0030_0668; // g_ChrPoolCount
@@ -340,6 +342,7 @@ pub struct ShadowState {
 }
 
 /// Texture not yet decoded: bytes copied from the RAM, decoded on the engine thread.
+#[derive(Clone)]
 pub struct TextureRaw { tex0: Tex0, tcc: bool, palette: Vec<u8>, image: Vec<u8>, layers_value: Vec<Layer<Vec<u8>>> }
 
 impl TextureRaw {
@@ -411,6 +414,7 @@ pub struct TrackingCharacters {
     reflection_key: u64,
     /// Frozen normals per actor (address).
     normals: HashMap<u32, NormalsActor>,
+    detailed: detailed::Sent,
 }
 
 /// Normals of an actor: model, last pose if they are recalculated on each frame, frozen matrices otherwise.
@@ -622,7 +626,15 @@ fn plan_model(ram: &[u8], actor: u32, m: u32) -> Option<PlanModel> {
 struct SourceTexture<'a> { tex0: Tex0, tcc: bool, palette: &'a [u8], image: &'a [u8], layers_value: Vec<Layer<&'a [u8]>> }
 
 /// 8-bit image piece laid on a texture: eyelids, mouth, shining wings.
+#[derive(Clone)]
 struct Layer<T> { x: usize, y: usize, width_value: usize, texels: T }
+
+impl SourceTexture<'_> {
+    fn to_owned_raw(&self) -> TextureRaw {
+        TextureRaw { tex0: self.tex0, tcc: self.tcc, palette: self.palette.to_vec(), image: self.image.to_vec(),
+            layers_value: self.layers_value.iter().map(|c| Layer { x: c.x, y: c.y, width_value: c.width_value, texels: c.texels.to_vec() }).collect() }
+    }
+}
 
 /// Current layers for image `rank` of the actor, in the order the game lays them.
 fn layers_value(ram: &[u8], actor: u32, rank: u16) -> Vec<Layer<&[u8]>> {
@@ -781,6 +793,20 @@ fn depth_scale(map: Option<u32>, position: [f32; 4]) -> f32 {
     if map == Some(STADIUM_MAP) && position[2] < STADIUM_THRESHOLD { STADIUM_SCALE } else { 1.0 }
 }
 
+/// Tint of an actor (Ch_DrawCalcShade).
+fn tint_actor(ram: &[u8], actor: u32) -> [f32; 3] {
+    let tween = |k: u32| f32_(ram, actor + ACTOR_TWEENS + 12 * k);
+    let scale_value = tween(4) * if u32_(ram, ADDRESS_ACTIVE_CLOTH) != 0 { tween(5) } else { 1.0 };
+    std::array::from_fn(|c| tween(c as u32) * scale_value * f32_(ram, actor + ACTOR_TINT + 4 * c as u32))
+}
+
+/// Additive materials (bit k: material k of the plan).
+fn additive_materials(ram: &[u8], actor: u32, plan: &PlanModel) -> u32 {
+    plan.materials.iter().enumerate().take(COLORS_MAX)
+        .filter(|(_, &b2)| tex0_material(ram, actor, b2) != 0 && u8_(ram, u32_(ram, actor + ACTOR_LINKS_TEXTURE) + b2 as u32 * LINK_SIZE + LINK_BLEND) == ADDITIVE_BLEND)
+        .fold(0, |bits, (k, _)| bits | 1 << k)
+}
+
 /// Reads an actor to be drawn. `plan` and `textures` are already resolved.
 fn reading_instance(ram: &[u8], actor: u32, rank: u32, id: u32, plan: &PlanModel, textures: Vec<u32>) -> InstanceState {
     let tween = |k: u32| f32_(ram, actor + ACTOR_TWEENS + 12 * k);
@@ -793,8 +819,7 @@ fn reading_instance(ram: &[u8], actor: u32, rank: u32, id: u32, plan: &PlanModel
         ((f32_(ram, e + PART_ALPHA) * alpha_actor * 128.0) as i32).clamp(0, 128) as f32 / 128.0
     }).collect();
     // Tint (Ch_DrawCalcShade) then colour of the material x tint x 2 (Ch_PacketSetMaterialColor).
-    let scale_value = tween(4) * if u32_(ram, ADDRESS_ACTIVE_CLOTH) != 0 { tween(5) } else { 1.0 };
-    let tint: [f32; 3] = std::array::from_fn(|c| tween(c as u32) * scale_value * f32_(ram, actor + ACTOR_TINT + 4 * c as u32));
+    let tint = tint_actor(ram, actor);
     let m = u32_(ram, actor + ACTOR_MODEL);
     let materials = target_model(m, u32_(ram, m + 0x18));
     let colors = plan.colors.iter().map(|&b1| {
@@ -836,9 +861,7 @@ fn reading_instance(ram: &[u8], actor: u32, rank: u32, id: u32, plan: &PlanModel
         reject_faces: u64_(ram, actor + ACTOR_FLAGS) & FLAG_REJECTION_FACES != 0,
         // In 16:9 the edge of the image moves away: the volume too, otherwise faces are missing on the sides.
         volume: VOLUME[(u64_(ram, actor + ACTOR_FLAGS) & FLAG_VOLUME_WIDE != 0) as usize] / crate::tighten(),
-        additive: plan.materials.iter().enumerate().take(COLORS_MAX)
-            .filter(|(_, &b2)| tex0_material(ram, actor, b2) != 0 && u8_(ram, u32_(ram, actor + ACTOR_LINKS_TEXTURE) + b2 as u32 * LINK_SIZE + LINK_BLEND) == ADDITIVE_BLEND)
-            .fold(0, |bits, (k, _)| bits | 1 << k),
+        additive: additive_materials(ram, actor, plan),
         projected_shadow: reading_projected_shadow(ram, actor),
         reflection, reflection_size: f32_(ram, parameters + PARAMETER_SIZE_REFLECTION), coeff_reflection: f32_(ram, parameters + PARAMETER_COEFF_REFLECTION),
         depth_scale: depth_scale(crate::map::file_from_ram(ram), vec4_(ram, actor + ACTOR_MATRIX + 48)),
@@ -941,9 +964,7 @@ pub fn reading(ram: &[u8], tracking: &mut TrackingCharacters) -> CharactersState
             tracking.last_value.insert((id, b2), key_value);
             if let Some(t) = tracking.textures.get_mut(&key_value) { t.1 = image; return t.0; }
             tracking.last_id += 1;
-            state_value.textures_new.push((tracking.last_id, TextureRaw {
-                tex0: source.tex0, tcc: source.tcc, palette: source.palette.to_vec(), image: source.image.to_vec(),
-                layers_value: source.layers_value.iter().map(|c| Layer { x: c.x, y: c.y, width_value: c.width_value, texels: c.texels.to_vec() }).collect() }));
+            state_value.textures_new.push((tracking.last_id, source.to_owned_raw()));
             tracking.textures.insert(key_value, (tracking.last_id, image));
             tracking.last_id
         }).collect::<Vec<u32>>();
@@ -955,6 +976,7 @@ pub fn reading(ram: &[u8], tracking: &mut TrackingCharacters) -> CharactersState
         let mut instance = reading_instance(ram, actor, rank, id, &plan, textures);
         let recompute = recomputed.iter().position(|&a| a == actor).map(|k| recomputed.swap_remove(k)).is_some();
         instance.normals = normals_actor(ram, &mut tracking.normals, actor, id, &plan, &instance.os, recompute, image);
+        detailed::dress(ram, actor, &plan, &mut instance, &mut tracking.detailed, &mut tracking.last_id, &mut state_value);
         state_value.instances.push(instance);
     }
     // Actor hidden in the meantime: keeps its request; list bounded by the number of actors.

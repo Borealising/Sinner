@@ -447,6 +447,21 @@ fn count_units(job: &Job, tools: &Tools, manifest: &Path) -> usize {
     c.output().ok().filter(|o| o.status.success()).map_or(0, |o| String::from_utf8_lossy(&o.stdout).matches("\"mode\":").count())
 }
 
+/// The line that says why a build failed: the last error that is not just a consequence of another one.
+fn cause(errors: &str) -> Option<String> {
+    let line = errors.lines().rev().map(|l| l.trim().trim_start_matches("= note: ").trim())
+        .find(|l| l.starts_with("error") && !l.contains("could not compile") && !l.contains("linking with"))?;
+    Some(line.chars().take(300).collect())
+}
+
+#[test]
+fn a_failed_build_tells_its_cause() {
+    let log = "warning: x\nerror: linking with `F:\\a b\\openfayth-link.exe` failed: exit code: 1\n  |\n  = note: \"F:\\a\" \"-lgcc\"\n  = note: error: FileNotFound\n\n\
+               error: could not compile `ffx-play` (bin \"ffx-play\") due to 1 previous error\n";
+    assert_eq!(cause(log).as_deref(), Some("error: FileNotFound"));
+    assert_eq!(cause("warning: nothing\n"), None);
+}
+
 fn compile(job: &Job, tools: &Tools, source: &Path, cancel: &AtomicBool, log: &mut File, progress: &mut dyn FnMut(Stage)) -> Result<(), Failure> {
     let fail = |e: io::Error| Failure::Compile(e.to_string());
     let manifest = source.join("game").join("Cargo.toml");
@@ -460,9 +475,13 @@ fn compile(job: &Job, tools: &Tools, source: &Path, cancel: &AtomicBool, log: &m
     let copy_value = std::thread::spawn(move || {
         let mut errors = errors;
         let mut buffer = [0; 4096];
+        let mut end = Vec::new();
         while let Ok(n @ 1..) = errors.read(&mut buffer) {
             let _ = errors_log.write_all(&buffer[..n]);
+            end.extend_from_slice(&buffer[..n]);
+            if end.len() > 1 << 17 { end.drain(..end.len() - (1 << 16)); }
         }
+        cause(&String::from_utf8_lossy(&end))
     });
     let messages = BufReader::new(child.stdout.take().expect("piped"));
     let (send, receive) = mpsc::channel();
@@ -492,9 +511,10 @@ fn compile(job: &Job, tools: &Tools, source: &Path, cancel: &AtomicBool, log: &m
         }
     }
     let status = child.wait().map_err(fail)?;
-    let _ = (reader.join(), copy_value.join());
+    let _ = reader.join();
+    let cause = copy_value.join().ok().flatten();
     if !status.success() {
-        return Err(Failure::Compile(status.to_string()));
+        return Err(Failure::Compile(cause.unwrap_or_else(|| status.to_string())));
     }
     Ok(())
 }
@@ -510,7 +530,9 @@ fn build(job: &Job, cancel: &AtomicBool, log: &mut File, progress: &mut dyn FnMu
 
     let fail = |e: io::Error| Failure::Compile(e.to_string());
     let cargo_home = job.work.join("cargo");
-    for folder in [&cargo_home, &job.work.join("tmp"), &job.work.join("home")] {
+    // Zig writes a command line too long for Windows in `tmp` of its local cache, without creating that folder: with a long
+    // work path the last link failed with "FileNotFound".
+    for folder in [&cargo_home, &job.work.join("tmp"), &job.work.join("home"), &job.work.join("zig-local").join("tmp"), &job.work.join("zig-cache").join("tmp")] {
         fs::create_dir_all(folder).map_err(fail)?;
     }
     let vendor = payload.join("vendor");

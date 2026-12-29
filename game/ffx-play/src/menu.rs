@@ -36,7 +36,7 @@ enum Line {
     LanguageValue,
     /// Language of the game's texts (language packs).
     TextLanguage,
-    Encounters, Sensor, ApAll, Skip, Speed, Buttons,
+    DetailedModels, Encounters, Sensor, ApAll, Skip, Speed, Buttons,
     /// Recall of a command: nothing to change.
     Help(&'static str, &'static str),
 }
@@ -145,7 +145,7 @@ impl Menu {
                 l
             }
             Tab::Audio => (0..4).map(Volume).chain([TextLanguage, LanguageValue]).collect(),
-            Tab::Mods => vec![Encounters, Sensor, ApAll, Skip, Speed, Buttons],
+            Tab::Mods => vec![DetailedModels, Encounters, Sensor, ApAll, Skip, Speed, Buttons],
             Tab::Commands => {
                 let open = pick(["Ouvrir ce menu", "Open this menu", "Dieses Menü öffnen", "Apri questo menu", "Abrir este menú"]);
                 let start_select = "\u{e00b} \u{e00c}";
@@ -254,6 +254,7 @@ impl Menu {
             Line::LanguageValue if !voices::available() => return NextValue::Redraw,
             Line::LanguageValue => c.japanese_value = !c.japanese_value,
             Line::Encounters => c.mods.encounters = Mods::ENCOUNTERS[notch(Mods::ENCOUNTERS.iter().position(|&n| n == c.mods.encounters).unwrap_or(0), Mods::ENCOUNTERS.len())],
+            Line::DetailedModels => c.mods.detailed = !c.mods.detailed,
             Line::Sensor => c.mods.sensor = !c.mods.sensor,
             Line::ApAll => c.mods.ap_all = !c.mods.ap_all,
             Line::Skip => c.mods.skip_value = !c.mods.skip_value,
@@ -403,6 +404,8 @@ impl Menu {
                     200 => pick(["Deux fois plus", "Twice as many", "Doppelt so viele", "Il doppio", "El doble"]),
                     _ => pick(["Origine", "Original", "Original", "Originale", "Original"]) }.into(),
                 pick(["Les combats de l'histoire ont toujours lieu.", "Story battles always happen.", "Kämpfe der Story finden immer statt.", "Gli scontri della storia avvengono sempre.", "Los combates de la historia siempre ocurren."]), true),
+            Line::DetailedModels => (pick(["Modèles détaillés", "Detailed models", "Detaillierte Modelle", "Modelli dettagliati", "Modelos detallados"]), yes(c.mods.detailed),
+                pick(["Les héros gardent partout leur modèle des gros plans", "Heroes keep their close-up model everywhere", "Helden behalten überall ihr Nahaufnahme-Modell", "Gli eroi usano sempre il modello dei primi piani", "Los héroes usan siempre el modelo de primer plano"]), true),
             Line::Sensor => (pick(["Infos des ennemis", "Enemy info", "Gegnerinfos", "Info nemici", "Datos del enemigo"]), yes(c.mods.sensor),
                 pick(["Points de vie et faiblesses de l'ennemi visé, sans arme spéciale.", "Target's HP and weaknesses, without a special weapon.", "HP und Schwächen des Ziels, ohne Spezialwaffe.", "PV e debolezze del bersaglio, senza armi speciali.", "PV y debilidades del objetivo, sin arma especial."]), true),
             Line::ApAll => (pick(["PC pour toute l'équipe", "AP for the whole team", "AP für alle", "PA a tutta la squadra", "PH para todo el equipo"]), yes(c.mods.ap_all),
@@ -444,7 +447,7 @@ impl Menu {
         Some(match line_value {
             Line::Outlines => c.smooth, Line::Pack => c.hd, Line::Shadows => c.shadows_value, Line::FullScreen => full_screen,
             Line::ShadowsOnCharacters => c.shadow.on_characters, Line::ShadowsCharacters => c.shadow.of_characters, Line::ShadowsScenery => c.shadow.of_scenery,
-            Line::FontScope(i) => c.font_scope[*i], Line::Sensor => c.mods.sensor, Line::ApAll => c.mods.ap_all, Line::Skip => c.mods.skip_value,
+            Line::FontScope(i) => c.font_scope[*i], Line::Sensor => c.mods.sensor, Line::DetailedModels => c.mods.detailed, Line::ApAll => c.mods.ap_all, Line::Skip => c.mods.skip_value,
             _ => return None,
         })
     }

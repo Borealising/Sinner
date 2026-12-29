@@ -11,10 +11,10 @@ pub struct Choice { /** Rows of the internal picture: see `RESOLUTIONS`. */ pub 
 
 /// Optional aids: they change the game's rules. `encounters` and `speed` in percent.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Mods { pub encounters: u16, pub sensor: bool, pub ap_all: bool, /** Cross held during a cutscene: it scrolls without a picture. */ pub skip_value: bool, /** Speed triggered by `buttons_value`. */ pub speed: u16, /** Buttons to hold together. */ pub buttons_value: u16 }
+pub struct Mods { pub encounters: u16, pub sensor: bool, pub ap_all: bool, /** The main characters always wear their detailed model. */ pub detailed: bool, /** Cross held during a cutscene: it scrolls without a picture. */ pub skip_value: bool, /** Speed triggered by `buttons_value`. */ pub speed: u16, /** Buttons to hold together. */ pub buttons_value: u16 }
 
 impl Mods {
-    pub const NONE: Mods = Mods { encounters: 100, sensor: false, ap_all: false, skip_value: false, speed: 100, buttons_value: BTN_SQUARE | BTN_R2 };
+    pub const NONE: Mods = Mods { encounters: 100, sensor: false, ap_all: false, detailed: false, skip_value: false, speed: 100, buttons_value: BTN_SQUARE | BTN_R2 };
     pub const ENCOUNTERS: [u16; 4] = [100, 50, 0, 200];
     pub const SPEEDS: [u16; 7] = [100, 150, 200, 300, 400, 600, 800];
     /// Buttons allowed in `buttons_value`: neither START nor SELECT (menu, exit), nor the arrows (the menu also takes them from the stick).
@@ -100,6 +100,7 @@ impl Choice {
                 "language" => c.language = v.min(5) as u8,
                 "mod_encounters" => c.mods.encounters = Mods::ENCOUNTERS.into_iter().find(|&n| n as u32 == v).unwrap_or(100),
                 "mod_sensor" => c.mods.sensor = v != 0,
+                "mod_detailed" => c.mods.detailed = v != 0,
                 "mod_ap_all" => c.mods.ap_all = v != 0,
                 "mod_skip" => c.mods.skip_value = v != 0,
                 "mod_speed" => c.mods.speed = Mods::SPEEDS.into_iter().find(|&n| n as u32 == v).unwrap_or(100),
@@ -119,7 +120,7 @@ impl Choice {
         let m = &self.mods;
         format!("resolution={}\nwidescreen={}\nantialias={}\nanisotropy={}\nhd_textures={}\nshadows={}\nfsr={}\nfps_counter={}\nmenu_hint={}\nfont={}\nframe_rate={}\njapanese_voices={}\nlanguage={}\n", self.lines_value, self.wide_value as u8, self.smooth as u8, self.aniso, self.hd as u8, self.shadows_value as u8, self.fsr as u8, self.fps, self.menu_hint as u8, self.font_value, self.smooth_value, self.japanese_value as u8, self.language) + &std::iter::zip(VOLUMES, self.volumes).map(|(n, v)| format!("{n}={v}\n")).collect::<String>()
             + &format!("shadows_on_characters={}\nshadows_by_characters={}\nshadows_by_scenery={}\nshadow_strength={}\n", self.shadow.on_characters as u8, self.shadow.of_characters as u8, self.shadow.of_scenery as u8, self.shadow.force)
-            + &format!("mod_encounters={}\nmod_sensor={}\nmod_ap_all={}\nmod_skip={}\nmod_speed={}\nmod_buttons={}\n", m.encounters, m.sensor as u8, m.ap_all as u8, m.skip_value as u8, m.speed, m.buttons_value)
+            + &format!("mod_encounters={}\nmod_sensor={}\nmod_ap_all={}\nmod_detailed={}\nmod_skip={}\nmod_speed={}\nmod_buttons={}\n", m.encounters, m.sensor as u8, m.ap_all as u8, m.detailed as u8, m.skip_value as u8, m.speed, m.buttons_value)
             + &format!("font_subtitles={}\nfont_menus={}\nfont_icons={}\n", self.font_scope[0] as u8, self.font_scope[1] as u8, self.font_scope[2] as u8)
     }
 }
@@ -153,6 +154,7 @@ fn apply(c: &Choice) {
     use ffx_rewritten::mods;
     mods::ENCOUNTERS.store(c.mods.encounters, Relaxed);
     mods::SENSOR.store(c.mods.sensor, Relaxed);
+    if let Ok(disc) = std::env::var("FFX_ISO") { ffx_engine::characters::detailed::set(c.mods.detailed, &disc); }
     mods::AP_FOR_ALL.store(c.mods.ap_all, Relaxed);
     SPEED.store(if SPEEDS_UP.load(Relaxed) { c.mods.speed } else { 100 }, Relaxed);
     // The game must no longer discard what goes beyond the old 4:3 frame.
@@ -274,7 +276,7 @@ mod tests {
     #[test]
     fn choice_guards_and_reread() {
         let d = Choice { lines_value: 416, wide_value: false, smooth: false, aniso: 1, fps: 0, menu_hint: true, font_value: 0, font_scope: [true; 3], smooth_value: 0, volumes: [100; 4], japanese_value: false, language: 0, hd: false, shadows_value: false, shadow: Default::default(), fsr: false, mods: Mods::NONE };
-        let c = Choice { lines_value: 1080, wide_value: true, smooth: true, aniso: 8, fps: 4, menu_hint: false, font_value: 8, font_scope: [false, true, false], smooth_value: 144, volumes: [0, 50, 100, 10], japanese_value: true, language: 3, hd: true, shadows_value: true, shadow: ffx_engine::shadows::Choice { on_characters: true, of_characters: false, of_scenery: false, force: 2 }, fsr: true, mods: Mods { encounters: 0, sensor: true, ap_all: true, skip_value: true, speed: 200, buttons_value: BTN_L3 } };
+        let c = Choice { lines_value: 1080, wide_value: true, smooth: true, aniso: 8, fps: 4, menu_hint: false, font_value: 8, font_scope: [false, true, false], smooth_value: 144, volumes: [0, 50, 100, 10], japanese_value: true, language: 3, hd: true, shadows_value: true, shadow: ffx_engine::shadows::Choice { on_characters: true, of_characters: false, of_scenery: false, force: 2 }, fsr: true, mods: Mods { encounters: 0, sensor: true, ap_all: true, detailed: true, skip_value: true, speed: 200, buttons_value: BTN_L3 } };
         assert_eq!(Choice::read_data(&c.text_value(), d), c);
         // Damaged file: bounds respected, the rest ignored.
         assert_eq!(Choice::read_data("resolution=99999\nanisotropy=5\nwidescreen=oui\n???", d), Choice { lines_value: 2160, aniso: 4, ..d });

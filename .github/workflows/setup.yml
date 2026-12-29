@@ -96,7 +96,8 @@ jobs:
           set -o pipefail
           E=""; OWN=linux; CLEAN=/nowhere
           if [ "$RUNNER_OS" = Windows ]; then E=.exe; OWN=windows; CLEAN=/c/Windows/System32:/c/Windows; fi
-          D="$RUNNER_TEMP/a folder with spaces é"; mkdir -p "$D"; cp "out/OpenFayth-Setup$E" "$D/"; cd "$D"
+          # A long path too: 1.2.3 failed there on Windows.
+          D="$RUNNER_TEMP/a folder with spaces é/and a name long enough to overflow a command line of Windows"; mkdir -p "$D"; cp "out/OpenFayth-Setup$E" "$D/"; cd "$D"
           for target in $OWN handheld android; do
             /usr/bin/env -u RUSTUP_HOME -u CARGO_HOME -u RUSTUP_TOOLCHAIN -u CC -u RUSTFLAGS PATH="$CLEAN" \
               "./OpenFayth-Setup$E" --build --stub --target $target --out "game $target" \
@@ -135,7 +136,12 @@ jobs:
           cat > notes.md <<'N'
           One program that builds OpenFayth on your computer from your own Final Fantasy X disc image (European version, `.iso`). Nothing else to install, and no internet connection needed while it works. No game data is included.
 
-          **New in 1.2.3**: while the Square logo is shown, a short reminder tells which button opens the settings menu (*Interface > Menu reminder at startup* turns it off).
+          **New in 1.2.4**
+
+          - **HD characters, straight from your disc**: *Mods > Detailed models* gives Tidus, Yuna, Auron, Kimahri, Wakka, Lulu and Rikku the detailed models of the cutscenes everywhere, in exploration and in battle. Nothing to download; off by default.
+          - **Fixed: creating the game failed near the end (97 %) on Windows** when the chosen folder had a long path, with a misleading message about memory. The real cause of a failure is now shown.
+
+          To update, run the new program and choose the same folder: your saves and settings are kept.
 
           | Your computer | File |
           |---|---|
