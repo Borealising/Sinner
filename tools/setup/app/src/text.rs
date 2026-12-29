@@ -43,6 +43,12 @@ macro_rules! sentences {
 }
 
 sentences! {
+    update_available:
+        "Update available, click to download:",
+        "Mise à jour disponible, cliquez pour la télécharger :",
+        "Update verfügbar, zum Herunterladen klicken:",
+        "Aggiornamento disponibile, clicca per scaricarlo:",
+        "Actualización disponible, haz clic para descargarla:";
     subtitle:
         "Builds the game on your computer from your own Final Fantasy X disc image. Nothing else to install.",
         "Crée le jeu sur votre ordinateur à partir de votre image disque de Final Fantasy X. Rien d'autre à installer.",
@@ -316,6 +322,14 @@ impl Ui {
                     "No se ha podido traducir el juego desde esta imagen.",
                 ])
             ),
+            // Zig cannot start under Wine, which is how handhelds and phones run Windows programs.
+            Failure::Compile(detail) if detail.contains("zig self exe path") => self.pick([
+                "The game cannot be created here: this Windows program is running through Wine or a similar layer. Use a real Windows or Linux computer, choose Android there, then copy OpenFayth.apk and your disc image to your device.",
+                "Le jeu ne peut pas être créé ici : ce programme Windows tourne à travers Wine ou un équivalent. Utilisez un vrai ordinateur Windows ou Linux, choisissez-y Android, puis copiez OpenFayth.apk et votre image disque sur votre appareil.",
+                "Das Spiel kann hier nicht erstellt werden: Dieses Windows-Programm läuft über Wine oder Ähnliches. Verwenden Sie einen echten Windows- oder Linux-Computer, wählen Sie dort Android und kopieren Sie dann OpenFayth.apk und Ihr Abbild auf Ihr Gerät.",
+                "Il gioco non può essere creato qui: questo programma Windows gira tramite Wine o simili. Usa un vero computer Windows o Linux, scegli lì Android, poi copia OpenFayth.apk e la tua immagine disco sul dispositivo.",
+                "El juego no se puede crear aquí: este programa de Windows funciona a través de Wine o similar. Usa un ordenador Windows o Linux de verdad, elige allí Android y copia después OpenFayth.apk y tu imagen de disco a tu dispositivo.",
+            ]).to_string(),
             Failure::Compile(detail) => format!(
                 "{} ({detail})",
                 self.pick([

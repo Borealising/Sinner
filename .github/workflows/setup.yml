@@ -134,12 +134,14 @@ jobs:
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
           cat > notes.md <<'N'
-          One program that builds OpenFayth on your computer from your own Final Fantasy X disc image (European version, `.iso`). Nothing else to install, and no internet connection needed while it works. No game data is included.
+          One program that builds OpenFayth on your computer from your own Final Fantasy X disc image (European version, `.iso`). Nothing else to install, and no internet connection needed. No game data is included.
 
-          **New in 1.2.4**
+          **New in 1.2.5**
 
-          - **HD characters, straight from your disc**: *Mods > Detailed models* gives Tidus, Yuna, Auron, Kimahri, Wakka, Lulu and Rikku the detailed models of the cutscenes everywhere, in exploration and in battle. Nothing to download; off by default.
-          - **Fixed: creating the game failed near the end (97 %) on Windows** when the chosen folder had a long path, with a misleading message about memory. The real cause of a failure is now shown.
+          - **Main menu and intro logos in real 16:9**, with sharper outlines from 1080 lines up.
+          - **Enemy difficulty** (easy to extreme), and multipliers for the **damage dealt**, the **party's defense** and the **AP earned**. In *Mods*, off by default.
+          - **Update notice**: the setup, the game and the Android app tell you when a newer version exists. Nothing is sent or installed; it can be turned off.
+          - **Android**: on devices that keep their navigation bar on screen, the bottom of the picture, where the subtitles are, should no longer be cut off.
 
           To update, run the new program and choose the same folder: your saves and settings are kept.
 

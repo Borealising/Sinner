@@ -103,6 +103,8 @@ fn game_folder(chosen: PathBuf) -> PathBuf {
 impl App {
     fn new(ctx: &egui::Context, images: Vec<PathBuf>) -> App {
         style(ctx);
+        let window = ctx.clone();
+        crate::update::ask(move || window.request_repaint());
         let (send, receive) = channel();
         let out = default_folder();
         let mut app = App {
@@ -293,6 +295,11 @@ impl App {
         });
         ui.add_space(2.0);
         ui.add(egui::Label::new(RichText::new(self.lang.subtitle()).color(MUTED)).wrap());
+        if let Some(version) = crate::update::newer() {
+            if ui.link(RichText::new(format!("{} OpenFayth {version}", self.lang.update_available())).strong().color(ACCENT_LIGHT)).clicked() {
+                open_folder(Path::new(crate::update::PAGE));
+            }
+        }
     }
 
     fn disc_card(&mut self, ui: &mut egui::Ui, hovering: bool) {
@@ -556,6 +563,7 @@ fn wide(ui: &mut egui::Ui, label: &str, fill: Color32, border: Color32) -> egui:
     ui.add_sized([ui.available_width(), 42.0], button)
 }
 
+/// Opens a folder, or a page in the browser.
 fn open_folder(folder: &Path) {
     let program = if cfg!(windows) { "explorer" } else { "xdg-open" };
     // Reap the child so that it does not linger.

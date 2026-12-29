@@ -43,6 +43,7 @@ public class SetupActivity extends Activity {
     /** A second automatic restart this soon after the previous one is a loop. */
     private static final long RESUME_MIN_INTERVAL_MS = 10_000;
     private static final String KEEP_LOGS = "keepLogs";
+    private static final String CHECK_UPDATES = "check-updates";
     private static final int LOG_LIMIT = 200 * 1024;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -201,6 +202,10 @@ public class SetupActivity extends Activity {
             return true;
         });
         button(page, "Settings", () -> openFiles());
+        if (getSharedPreferences("settings", MODE_PRIVATE).getBoolean(CHECK_UPDATES, true)) {
+            LinearLayout home = page;
+            Updates.ask(this, version -> button(home, "Update available: OpenFayth " + version, () -> Updates.open(this)));
+        }
     }
 
     private void openFiles() {
@@ -229,6 +234,7 @@ public class SetupActivity extends Activity {
         });
         page = halves[1];
         check(page, "Use Vulkan instead of OpenGL ES", "vulkan", false);
+        check(page, "Check for updates (nothing is sent)", CHECK_UPDATES, true);
         check(page, "Vibrate on touch buttons", "haptics", true);
         opacity(page);
         button(page, "Licences and credits", this::showLicences);

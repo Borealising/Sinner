@@ -9,3 +9,9 @@ pub mod make;
 pub mod payload;
 pub mod result;
 pub mod text;
+// Shared with the game, which cannot read this crate's version.
+#[path = "../../../../game/ffx-play/src/update.rs"]
+pub mod update;
+
+#[test]
+fn the_game_has_the_version_of_the_setup() { assert_eq!(update::VERSION, env!("CARGO_PKG_VERSION")); }

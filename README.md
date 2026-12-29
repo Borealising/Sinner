@@ -30,6 +30,8 @@ That's all. There is nothing else to install.
   skipping cutscenes, save states...
 - **HD characters, straight from your disc**: *Mods > Detailed models* gives Tidus, Yuna, Auron, Kimahri, Wakka, Lulu and Rikku the detailed
   models of the cutscenes everywhere, in exploration and in battle. Nothing to download, off by default.
+- **Easier or harder**: *Mods* also has the enemy difficulty, and multipliers for the damage dealt, the party's defense and the AP
+  earned. All off by default.
 - Save with the game's own save spheres. Save states are handy, but may stop working in a later version.
 
 ## Common questions
@@ -46,6 +48,10 @@ fails, open an [issue](../../issues) with the file `setup-log.txt`.
 **The game says it cannot find the disc image.** You moved it. Copy it into the game's folder and name it `game.iso`.
 
 **The game does not start on Windows.** Update your graphics driver: the game needs Vulkan.
+
+**Does it use the internet?** Only to see whether a newer version exists: at the start, it reads the number of the latest release on
+GitHub. Nothing about you or the game is sent, and nothing is installed by itself. In the game, *Interface > Check for updates* turns it off
+(on Android, *Settings* in the app).
 
 **Is it finished?** No, it is a beta. Most of the game runs, but nobody has checked it from beginning to end yet. Save often.
 

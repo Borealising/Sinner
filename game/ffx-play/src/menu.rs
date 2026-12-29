@@ -30,7 +30,7 @@ enum Line {
     State(usize),
     Pcsx2(PathBuf),
     /** Where the font applies. */ FontScope(usize), Resolution, Fsr, Format, Outlines, Shadows, ShadowsOnCharacters, ShadowsCharacters, ShadowsScenery, ShadowsForce, Textures, Pack, Smooth, FullScreen, Measurement,
-    FontValue, Fps, MenuHint,
+    FontValue, Fps, MenuHint, Updates,
     /// General, music, sound effects, voices.
     Volume(usize),
     LanguageValue,
@@ -149,7 +149,7 @@ impl Menu {
             Tab::Interface => {
                 let mut l = vec![FontValue];
                 if choice().font_value > 0 { l.extend((0..3).map(FontScope)); }
-                l.extend([Fps, MenuHint]);
+                l.extend([Fps, MenuHint, Updates]);
                 l
             }
             Tab::Audio => (0..4).map(Volume).chain([TextLanguage, LanguageValue]).collect(),
@@ -248,6 +248,7 @@ impl Menu {
             Line::FontValue => c.font_value = notch(c.font_value as usize, NAMES.len()) as u8,
             Line::FontScope(i) => c.font_scope[*i] ^= true,
             Line::MenuHint => c.menu_hint = !c.menu_hint,
+            Line::Updates => c.updates = !c.updates,
             Line::Fps => c.fps = notch(c.fps as usize, corners().len()) as u8,
             Line::Volume(i) => c.volumes[*i] = if left_value { c.volumes[*i].saturating_sub(10) } else { (c.volumes[*i] + 10).min(100) },
             Line::TextLanguage => {
@@ -388,6 +389,8 @@ impl Menu {
                 [pick(["Dialogues et vidéos. Non : lettres d'origine.", "Dialogue and videos. No: original letters.", "Dialoge und Videos. Nein: Originalschrift.", "Dialoghi e filmati. No: lettere originali.", "Diálogos y vídeos. No: letras originales."]),
                     pick(["Textes des menus et des combats. Non : lettres d'origine.", "Menu and battle texts. No: original letters.", "Menü- und Kampftexte. Nein: Originalschrift.", "Testi di menu e lotte. No: lettere originali.", "Textos de menús y combates. No: letras originales."]),
                     pick(["Mots dessinés (PAUSE, RATÉ...), chiffres des dégâts, symboles.", "Drawn words (PAUSE, MISS...), damage numbers, symbols.", "Gezeichnete Wörter, Schadenszahlen, Symbole.", "Parole disegnate, numeri dei danni, simboli.", "Palabras dibujadas, cifras de daño, símbolos."])][*i], true),
+            Line::Updates => (pick(["Chercher les mises à jour", "Check for updates", "Nach Updates suchen", "Cerca aggiornamenti", "Buscar actualizaciones"]), yes(c.updates),
+                pick(["Au démarrage, sans rien envoyer ni installer.", "At startup; nothing is sent or installed.", "Beim Start; nichts wird gesendet oder installiert.", "All'avvio, senza inviare né installare nulla.", "Al iniciar, sin enviar ni instalar nada."]), true),
             Line::MenuHint => (pick(["Rappel du menu au démarrage", "Menu reminder at startup", "Menü-Hinweis beim Start", "Promemoria del menu all'avvio", "Aviso del menú al iniciar"]), yes(c.menu_hint),
                 pick(["Pendant le logo Square : la touche qui ouvre ce menu.", "During the Square logo: the button that opens this menu.", "Beim Square-Logo: die Taste, die dieses Menü öffnet.", "Durante il logo Square: il tasto che apre questo menu.", "Durante el logotipo de Square: el botón que abre este menú."]), true),
             Line::Fps => (pick(["Afficher les FPS", "Show FPS", "FPS anzeigen", "Mostra FPS", "Mostrar FPS"]), corners()[c.fps as usize].into(),
@@ -472,7 +475,7 @@ impl Menu {
         Some(match line_value {
             Line::Outlines => c.smooth, Line::Pack => c.hd, Line::Shadows => c.shadows_value, Line::FullScreen => full_screen,
             Line::ShadowsOnCharacters => c.shadow.on_characters, Line::ShadowsCharacters => c.shadow.of_characters, Line::ShadowsScenery => c.shadow.of_scenery,
-            Line::FontScope(i) => c.font_scope[*i], Line::Sensor => c.mods.sensor, Line::DetailedModels => c.mods.detailed, Line::ApAll => c.mods.ap_all, Line::Skip => c.mods.skip_value,
+            Line::FontScope(i) => c.font_scope[*i], Line::Sensor => c.mods.sensor, Line::DetailedModels => c.mods.detailed, Line::ApAll => c.mods.ap_all, Line::Updates => c.updates, Line::Skip => c.mods.skip_value,
             _ => return None,
         })
     }

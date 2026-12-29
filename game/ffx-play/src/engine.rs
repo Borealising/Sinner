@@ -10,7 +10,7 @@ use std::sync::{atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering}, mpsc, Arc,
 const SCREEN: [f32; 2] = [512.0, 416.0];
 
 /// What the game logic provides for a frame.
-struct ImageState { /** Combat engaged or requested. */ battle: bool, /** Place of the interface in a wide frame. */ framing: Framing, /** Scenery pieces to draw into a texture. */ floors: Vec<spells::FloorEffect>, /** Screenshot requested by an effect; true: the picture shown before this one. */ photo_effects: Option<bool>, /** Freeze this picture for a cross-fade. */ photo: bool, id_map: u32, view_value: Ambience, background: [u8; 3], scenery_value: RenderingState, sprites: Vec<Sprite>, halos: Vec<weather::Halo>, sorts: Vec<Sprite>, /** Textures of the spell module, only when it changes. */ textures_sorts: Option<Textures>, images_sorts: Vec<(u64, map::Image)>, /** Gradient palettes of the spells, applied by the GPU. */ gradients: Vec<color_ramps::Ramp>, /** Textures composed by the effect scripts, layer by layer. */ layers: Vec<compose::Layer>, /** Wakka's reels, just after the 2D drawings of `texts.plateau`. */ rolls: Vec<Sprite>, sphere_grid_value: Option<(sphere_grid::State, Option<Vec<u8>>)>, characters_value: CharactersState, backgrounds: File2d, texts: File2d, video: Option<VideoState>, scene_3d: bool, post: ParametersPost, /** "Hamon" screen ripple. */ waves: Option<ParamWaves>, /** Heat haze. */ mists: Vec<Sprite>, /** Video played in the scene. */ film: Option<FilmState>, /** The picture may be stretched to 16:9: 3D scene, without painted scenery nor full-screen display. */ wide_value: bool, /** On top of everything: FPS display, hint of the logos. */ fps: [Option<ElementInterface>; 2], /** Scene frozen by the game (pause, opening of the menu): opacity and brightness, 128 = full. */ freeze: Option<[u32; 2]> }
+struct ImageState { /** Combat engaged or requested. */ battle: bool, /** Place of the interface in a wide frame. */ framing: Framing, /** Scenery pieces to draw into a texture. */ floors: Vec<spells::FloorEffect>, /** Screenshot requested by an effect; true: the picture shown before this one. */ photo_effects: Option<bool>, /** Freeze this picture for a cross-fade. */ photo: bool, id_map: u32, view_value: Ambience, background: [u8; 3], scenery_value: RenderingState, sprites: Vec<Sprite>, halos: Vec<weather::Halo>, sorts: Vec<Sprite>, /** Textures of the spell module, only when it changes. */ textures_sorts: Option<Textures>, images_sorts: Vec<(u64, map::Image)>, /** Gradient palettes of the spells, applied by the GPU. */ gradients: Vec<color_ramps::Ramp>, /** Textures composed by the effect scripts, layer by layer. */ layers: Vec<compose::Layer>, /** Wakka's reels, just after the 2D drawings of `texts.plateau`. */ rolls: Vec<Sprite>, sphere_grid_value: Option<(sphere_grid::State, Option<Vec<u8>>)>, characters_value: CharactersState, backgrounds: File2d, texts: File2d, video: Option<VideoState>, scene_3d: bool, post: ParametersPost, /** "Hamon" screen ripple. */ waves: Option<ParamWaves>, /** Heat haze. */ mists: Vec<Sprite>, /** Video played in the scene. */ film: Option<FilmState>, /** The picture may be stretched to 16:9: 3D scene, without painted scenery nor full-screen display. */ wide_value: bool, /** On top of everything: FPS display, hint of the logos. */ fps: [Option<ElementInterface>; 3], /** Scene frozen by the game (pause, opening of the menu): opacity and brightness, 128 = full. */ freeze: Option<[u32; 2]> }
 
 struct Image { state_value: ImageState, vbl: u64, ppm: Option<String>, window_size: [u32; 2], choice: Choice, /** Settings menu to overlay on the picture. */ menu: Option<map::Image>, /** In-between picture, not one of the game's. */ between: bool }
 
@@ -161,7 +161,7 @@ impl Slots {
 
 /// Everything the game displays in 2D: follows the pictures already sent to the engine.
 #[derive(Default)]
-struct Tracking2 { before_value: Slots, after: Slots, shapes: Option<(u64, Option<usize>)>, menus: TexturesMenu, module_sorts: spells::TrackingTextures, map_copies: u32, plan_sphere_grid: Option<u64>, film: TrackingFilm, /** Map with painted scenery: it only exists in 4:3. */ painted: Option<u32>, /** The last scene fits in a wide picture. */ wide_value: bool, /** Displayed speed and its picture slot. */ speed: (String, Option<usize>), /** Hint of the logos: VBL of the first logo, picture slot, width and kind (keyboard only) of its picture. */ hint: (Option<u32>, Option<usize>, f32, Option<bool>) }
+struct Tracking2 { before_value: Slots, after: Slots, shapes: Option<(u64, Option<usize>)>, menus: TexturesMenu, module_sorts: spells::TrackingTextures, map_copies: u32, plan_sphere_grid: Option<u64>, film: TrackingFilm, /** Map with painted scenery: it only exists in 4:3. */ painted: Option<u32>, /** The last scene fits in a wide picture. */ wide_value: bool, /** Displayed speed and its picture slot. */ speed: (String, Option<usize>), /** Hint of the logos: VBL of the first logo, picture slot, width and kind (keyboard only) of its picture. */ hint: (Option<u32>, Option<usize>, f32, Option<bool>), /** Newer version: picture slot and width of its message. */ update: Option<(usize, f32)> }
 
 impl Tracking2 {
     /// Spherier open: its state, and a copy of the memory when its geometry has to be built.
@@ -257,6 +257,25 @@ impl Tracking2 {
         let y = if corner <= 2 { 8.0 } else { 408.0 - h };
         ElementInterface { atlas, corners: [[g, y], [g + l, y], [g, y + h], [g + l, y + h]], uv: [0.0, 0.0, 1.0, 1.0], colors: [[128, 128, 128, 56]; 4],
             blend_value: interface::BlendInterface::Alpha, slice_value: interface::FULL_SCREEN, sharp_edges: false, depth_value: (0.0, false), fixed: false }
+    }
+
+    /// Title screen: a newer version exists.
+    fn update(&mut self, file: &mut File2d) -> Option<ElementInterface> {
+        let version = crate::update::newer()?;
+        if front_screen() != Some(Front::Title) { return None; }
+        let (atlas, width) = match self.update {
+            Some(u) => u,
+            None => {
+                let image = settings::image_update(version);
+                let u = (self.after.reserve(), image.width_value as f32 * 0.302);
+                file.images.push((u.0, image));
+                self.update = Some(u);
+                u
+            }
+        };
+        let (g, d, y, b) = (256.0 - width / 2.0, 256.0 + width / 2.0, 4.0, 23.6);
+        Some(ElementInterface { atlas, corners: [[g, y], [d, y], [g, b], [d, b]], uv: [0.0, 0.0, 1.0, 1.0], colors: [[128, 128, 128, 64]; 4],
+            blend_value: interface::BlendInterface::Alpha, slice_value: interface::FULL_SCREEN, sharp_edges: false, depth_value: (0.0, false), fixed: false })
     }
 
     /// During the first logo: how to open the menu, at the bottom of the screen. It fades in and out with the logo.
@@ -355,7 +374,8 @@ fn reading(tracking: &mut Tracking2, characters_value: &mut TrackingCharacters, 
     let fps = (corner != 0).then(|| tracking.fps(announce.as_deref().unwrap_or(speed), corner, &mut texts));
     let logo = !texts.quads.is_empty() || !backgrounds.quads.is_empty();
     let hint = if choice.menu_hint { tracking.hint(ram, logo, &mut texts) } else { None };
-    let fps = [fps, hint];
+    let update = if choice.updates { tracking.update(&mut texts) } else { None };
+    let fps = [fps, hint, update];
     Some(ImageState { battle: ram[BATTLE_STATE] != 0 || ram[REQUEST_BATTLE] != 0, wide_value, framing, fps, freeze: scene_frozen(), floors: ffx_rewritten::engine_hooks::floors_effects(), photo_effects: ffx_rewritten::engine_hooks::photo_effects_image(), photo, backgrounds, texts, video, scene_3d, characters_value: characters::reading(ram, characters_value), id_map: map::file_from_ram(ram).unwrap_or(0), view_value: ambience::from_ram(ram), background: ambience::background_from_ram(ram), scenery_value: ambience::state_from_ram(ram, &ChunksMap::default()), sprites: { let mut s = ffx_rewritten::engine_hooks::with_last(|d| effects::read_sprites_with(ram, d)); s.extend(ffx_rewritten::engine_hooks::weather_image()); s }, halos: ffx_rewritten::engine_hooks::halos_image(), sorts, textures_sorts, gradients, layers: ffx_rewritten::engine_hooks::with_spells(compose::layers), images_sorts, rolls: ffx_rewritten::engine_hooks::rolls_image(), sphere_grid_value, post: if filters.is_some() { ParametersPost::from_ram(ram) } else { ParametersPost::default() }, waves: ParamWaves::from_ram(ram), mists: { let mut b = ripples::read_mist(ram); b.extend(ffx_rewritten::engine_hooks::refractions_map()); b }, film: tracking.film.reading(ram) })
 }
 

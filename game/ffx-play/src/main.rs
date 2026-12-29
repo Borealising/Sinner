@@ -20,6 +20,7 @@ mod measurements;
 mod engine;
 mod settings;
 mod ui_text;
+mod update;
 
 use std::cell::RefCell;
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
@@ -1081,6 +1082,8 @@ fn main() {
     }
 
     live_language::want(settings::choice().language);
+    // Android asks from its own home screen; trials without a window never go on the internet.
+    if settings::choice().updates && (std::env::var_os("FFX_TEST_UPDATE").is_some() || !cfg!(target_os = "android") && std::env::var_os("FFX_PLAY_MAX_VBL").is_none()) { update::ask(|| ()); }
     *ps2_rt::frontend::EACH_VBLANK.lock().unwrap() = Some(live_language::tick);
     let entry = match std::env::var("FFX_SNAPSHOT_LOAD") {
         Ok(p) => match c.snapshot_load(&p) {
