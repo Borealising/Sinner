@@ -295,6 +295,8 @@ pub struct Post {
     pub smooth: bool,
     /// Fills the sides of a 4:3 image up to 16:9 (see `sides`).
     pub widen: bool,
+    /// The image to widen: 1 = title screen, 2 = logo on a plain background, 0 = anything else.
+    pub title: u8,
     sides: Option<crate::borders::Sides>,
     /// `tube_full` in a depth pass (see `apply_then`).
     tube_full_2d: wgpu::RenderPipeline,
@@ -541,6 +543,7 @@ impl Post {
             plan_frame: (code, plan),
             smooth: false,
             widen: false,
+            title: 0,
             sides: None,
             tube_full_2d,
             tube_distort,
@@ -751,7 +754,7 @@ impl Post {
         let mut e = m.device.create_command_encoder(&Default::default());
         let sides = crate::borders::frame_value(target_size, [scene.width_value, scene.height_value], parameters.aspect).filter(|_| self.widen).map(|c| {
             let sides = self.sides.get_or_insert_with(|| crate::borders::Sides::new_value(m, self.format));
-            sides.prepare(m, &mut e, &scene.view_value, c, parameters.return_it);
+            sides.prepare(m, &mut e, &scene.view_value, c, parameters.return_it, self.title);
             &*sides
         });
         {
@@ -765,7 +768,7 @@ impl Post {
                 depth_stencil_attachment: None,
                 ..Default::default()
             });
-            if let Some(c) = sides { c.draw_value(&mut p); }
+            if let Some(c) = sides.filter(|_| self.title == 0) { c.draw_value(&mut p); }
             p.set_bind_group(0, &self.link_universal, &[]);
             p.set_bind_group(1, &link_image, &[]);
             let enlarge = scene.height_value < target_size[1];
@@ -776,6 +779,8 @@ impl Post {
                 p.set_vertex_buffer(0, b.slice(..));
                 p.draw(0..parameters.distort.len() as u32, 0..1);
             }
+            // The extended title screen covers the last columns of the image.
+            if let Some(c) = sides.filter(|_| self.title != 0) { c.draw_value(&mut p); }
         }
         m.file.submit([e.finish()]);
     }

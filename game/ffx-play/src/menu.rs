@@ -36,12 +36,20 @@ enum Line {
     LanguageValue,
     /// Language of the game's texts (language packs).
     TextLanguage,
-    DetailedModels, Encounters, Sensor, ApAll, Skip, Speed, Buttons,
+    DetailedModels, Encounters, Sensor, Enemies, Damage, Defense, Ap, ApAll, Skip, Speed, Buttons,
     /// Recall of a command: nothing to change.
     Help(&'static str, &'static str),
 }
 
 /// What Cross does on a save.
+/// Next (or previous) value of a list, looping; the first one if the current value is not in it.
+fn next_in(values: &[u16], current: u16, notch: &dyn Fn(usize, usize) -> usize) -> u16 {
+    values[notch(values.iter().position(|&n| n == current).unwrap_or(0), values.len())]
+}
+
+/// Percentage shown as a multiplier: 150 -> « × 1.5 ».
+fn times(percent: u16) -> String { if percent % 100 == 0 { format!("× {}", percent / 100) } else { format!("× {}.{}", percent / 100, percent % 100 / 10) } }
+
 fn actions() -> [&'static str; 3] {
     [pick(["Charger", "Load", "Laden", "Carica", "Cargar"]), pick(["Remplacer", "Replace", "Ersetzen", "Sostituisci", "Reemplazar"]), pick(["Supprimer", "Delete", "Löschen", "Elimina", "Borrar"])]
 }
@@ -145,7 +153,7 @@ impl Menu {
                 l
             }
             Tab::Audio => (0..4).map(Volume).chain([TextLanguage, LanguageValue]).collect(),
-            Tab::Mods => vec![DetailedModels, Encounters, Sensor, ApAll, Skip, Speed, Buttons],
+            Tab::Mods => vec![DetailedModels, Encounters, Sensor, Enemies, Damage, Defense, Ap, ApAll, Skip, Speed, Buttons],
             Tab::Commands => {
                 let open = pick(["Ouvrir ce menu", "Open this menu", "Dieses Menü öffnen", "Apri questo menu", "Abrir este menú"]);
                 let start_select = "\u{e00b} \u{e00c}";
@@ -257,6 +265,10 @@ impl Menu {
             Line::DetailedModels => c.mods.detailed = !c.mods.detailed,
             Line::Sensor => c.mods.sensor = !c.mods.sensor,
             Line::ApAll => c.mods.ap_all = !c.mods.ap_all,
+            Line::Damage => c.mods.damage = next_in(&Mods::MULTIPLIERS, c.mods.damage, &notch),
+            Line::Defense => c.mods.defense = next_in(&Mods::MULTIPLIERS, c.mods.defense, &notch),
+            Line::Ap => c.mods.ap = next_in(&Mods::MULTIPLIERS, c.mods.ap, &notch),
+            Line::Enemies => c.mods.enemies = next_in(&Mods::ENEMIES, c.mods.enemies, &notch),
             Line::Skip => c.mods.skip_value = !c.mods.skip_value,
             Line::Speed => c.mods.speed = Mods::SPEEDS[notch(Mods::SPEEDS.iter().position(|&n| n == c.mods.speed).unwrap_or(0), Mods::SPEEDS.len())],
             Line::FullScreen => return NextValue::FullScreen,
@@ -408,6 +420,19 @@ impl Menu {
                 pick(["Les héros gardent partout leur modèle des gros plans", "Heroes keep their close-up model everywhere", "Helden behalten überall ihr Nahaufnahme-Modell", "Gli eroi usano sempre il modello dei primi piani", "Los héroes usan siempre el modelo de primer plano"]), true),
             Line::Sensor => (pick(["Infos des ennemis", "Enemy info", "Gegnerinfos", "Info nemici", "Datos del enemigo"]), yes(c.mods.sensor),
                 pick(["Points de vie et faiblesses de l'ennemi visé, sans arme spéciale.", "Target's HP and weaknesses, without a special weapon.", "HP und Schwächen des Ziels, ohne Spezialwaffe.", "PV e debolezze del bersaglio, senza armi speciali.", "PV y debilidades del objetivo, sin arma especial."]), true),
+            Line::Enemies => (pick(["Difficulté des ennemis", "Enemy difficulty", "Gegnerstärke", "Difficoltà nemici", "Dificultad"]), match c.mods.enemies {
+                    50 => pick(["Facile", "Easy", "Leicht", "Facile", "Fácil"]),
+                    150 => pick(["Difficile", "Hard", "Schwer", "Difficile", "Difícil"]),
+                    200 => pick(["Très difficile", "Very hard", "Sehr schwer", "Molto difficile", "Muy difícil"]),
+                    300 => pick(["Extrême", "Extreme", "Extrem", "Estrema", "Extrema"]),
+                    _ => pick(["Origine", "Original", "Original", "Originale", "Original"]) }.into(),
+                pick(["Les ennemis frappent plus fort et résistent mieux.", "Enemies hit harder and withstand more.", "Gegner treffen härter und halten mehr aus.", "I nemici colpiscono più forte e resistono di più.", "Los enemigos pegan más fuerte y resisten más."]), true),
+            Line::Damage => (pick(["Dégâts infligés", "Damage dealt", "Verursachter Schaden", "Danni inflitti", "Daño causado"]), times(c.mods.damage),
+                pick(["Attaques, magies et chimères de l'équipe.", "Attacks, spells and aeons of the party.", "Angriffe, Zauber und Bestia der Gruppe.", "Attacchi, magie ed Eoni della squadra.", "Ataques, magias y eones del equipo."]), true),
+            Line::Defense => (pick(["Défense de l'équipe", "Party defense", "Abwehr der Gruppe", "Difesa della squadra", "Defensa del equipo"]), times(c.mods.defense),
+                pick(["Les dégâts reçus sont divisés d'autant.", "Damage taken is divided by this number.", "Erlittener Schaden wird dadurch geteilt.", "I danni subiti sono divisi per questo numero.", "El daño recibido se divide por este número."]), true),
+            Line::Ap => (pick(["PC gagnés", "AP earned", "Erhaltene AP", "PA ottenuti", "PH ganados"]), times(c.mods.ap),
+                pick(["Points de Compétences multipliés à la fin du combat.", "Ability Points multiplied at the end of a battle.", "Abilitypunkte am Kampfende vervielfacht.", "Punti Abilità moltiplicati a fine scontro.", "Puntos de habilidad multiplicados tras el combate."]), true),
             Line::ApAll => (pick(["PC pour toute l'équipe", "AP for the whole team", "AP für alle", "PA a tutta la squadra", "PH para todo el equipo"]), yes(c.mods.ap_all),
                 pick(["Les absents du combat gagnent aussi les Points de Compétences.", "Those who did not fight earn Ability Points too.", "Auch wer nicht kämpft, erhält Abilitypunkte.", "Anche chi non combatte ottiene i Punti Abilità.", "Quienes no lucharon también ganan los puntos."]), true),
             Line::Skip => (pick(["Passer les cinématiques", "Skip cutscenes", "Sequenzen überspringen", "Salta filmati", "Saltar escenas"]), yes(c.mods.skip_value),

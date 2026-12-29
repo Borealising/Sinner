@@ -146,7 +146,9 @@ impl Slots {
             let atlas = match self.layers.get(&c.key_value) {
                 Some(&n) => n,
                 None => {
-                    let Some(image) = backdrops::decode_layer(ram, c) else { continue };
+                    let Some(mut image) = backdrops::decode_layer(ram, c) else { continue };
+                    // Logos and title screen: crisp outlines when the picture is larger than the original.
+                    if settings::choice().lines_value > 720 && front_screen().is_some() { image = ffx_engine::enlarge::crisp(&image); }
                     let n = self.send_value(image, file);
                     self.layers.insert(c.key_value, n);
                     n
@@ -910,6 +912,8 @@ fn loop_value(received: mpsc::Receiver<Request>, window: Option<Display>, progre
         (post.fsr, filters.fsr) = (choice.fsr, choice.fsr);
         // Painted scenery, film or title screen: 4:3 picture, whose sides are filled to keep a 16:9 screen.
         post.widen = d.choice.wide_value && !choice.wide_value;
+        post.title = match front_screen() { Some(Front::Title) => 1, Some(Front::Logos) => 2, None => 0 };
+        filters.title = post.title;
         let aspect = if choice.wide_value { 16.0 / 9.0 } else { 4.0 / 3.0 };
         if current_value.as_ref().map(|c| c.0) != Some(d.state_value.id_map) {
             let t = std::time::Instant::now();

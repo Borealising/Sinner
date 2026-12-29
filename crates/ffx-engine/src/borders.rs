@@ -1,5 +1,5 @@
 //! Screen always filled in 16:9: images that exist only in 4:3 (painted scenery, films, title screen) get on each side
-//! their own reflection, very blurred and darkened. Everything is done on the GPU, in three tiny images.
+//! their own reflection, very blurred and darkened; the title screen, made of horizontal bands, is really extended. Everything is done on the GPU, in three tiny images.
 use crate::{post::ParametersPost, Engine, FORMAT};
 
 /// Format to hold, and size of the working images: reduction, horizontal blur, vertical blur.
@@ -54,8 +54,8 @@ impl Sides {
     }
 
     /// Working images of `image`, to be made before the pass that calls `draw_value`.
-    pub fn prepare(&mut self, m: &Engine, e: &mut wgpu::CommandEncoder, image: &wgpu::TextureView, (rect, edges): ([f32; 4], [f32; 2]), return_it: bool) {
-        let u = [rect[0], rect[1], rect[2], rect[3], edges[0], edges[1], return_it as u8 as f32, 0.0];
+    pub fn prepare(&mut self, m: &Engine, e: &mut wgpu::CommandEncoder, image: &wgpu::TextureView, (rect, edges): ([f32; 4], [f32; 2]), return_it: bool, title: u8) {
+        let u = [rect[0], rect[1], rect[2], rect[3], edges[0], edges[1], return_it as u8 as f32, title as f32];
         if u != self.sent {
             m.file.write_buffer(&self.frame_value, 0, crate::bytes_value(&u));
             self.sent = u;
@@ -75,7 +75,7 @@ impl Sides {
 
     pub fn draw_value(&self, p: &mut wgpu::RenderPass) {
         p.set_pipeline(&self.tubes[3]);
-        p.set_bind_group(0, &self.links[2], &[]);
+        p.set_bind_group(0, if self.sent[7] != 0.0 { &self.source.as_ref().unwrap().1 } else { &self.links[2] }, &[]);
         p.draw(0..12, 0..1);
     }
 }

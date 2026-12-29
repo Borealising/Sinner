@@ -6,6 +6,7 @@ pub use ffx_packs;
 pub mod battle_lines;
 pub mod battle_ui;
 pub mod effects;
+pub mod enlarge;
 pub mod map_effects;
 pub mod smooth_motion;
 pub mod backdrops;
