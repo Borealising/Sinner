@@ -507,7 +507,7 @@ mod tests {
     const ENTRIES: usize = 500;
 
     /// A tiny disc: file `i` starts at sector 400 + i, one sector filled with `fill`.
-    fn disc(path: &Path, fill: u8) {
+    fn disc(path: &Path, fill: u8, language: Language) {
         let mut bytes = vec![0u8; (400 + ENTRIES + 2) * SECTOR as usize];
         for i in 0..ENTRIES {
             let p = (TABLE_SECTOR * SECTOR) as usize + 4 * i;
@@ -515,7 +515,7 @@ mod tests {
             if i + 1 < ENTRIES { bytes[(400 + i) * 2048..][..2048].fill(fill ^ i as u8); }
         }
         let root = 261 * SECTOR as usize;
-        bytes[root..root + 11].copy_from_slice(b"SCES_504.91");
+        bytes[root..root + 11].copy_from_slice(language.program().as_bytes());
         std::fs::write(path, bytes).unwrap();
     }
 
@@ -524,7 +524,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("ffx_lang_{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let (base, pack) = (dir.join("base.iso"), dir.join("language-german.bin"));
-        disc(&base, 0);
+        disc(&base, 0, Language::French);
         // A pack with the sizes, replacing file 20 by two sectors and emptying file 22.
         let mut p = MAGIC.to_vec();
         for v in [VERSION, 3 | (ENTRIES as u32) << 16, 0x102, 3, 15, 0, 1, 20, 0, 2, 22, 0, 0] { p.extend(v.to_le_bytes()); }
@@ -557,6 +557,22 @@ mod tests {
         assert_eq!(contents(&[20, 21], Language::German), vec![(20, vec![0xaa; 4096])]);
         deactivate();
         assert_eq!(crate::iso::Iso::open_data(&base).unwrap().read_data(20).unwrap(), vec![20; 2048]);
+
+        // A prepared English base has a gap in its virtual file table. Model
+        // lookups use physical numbers and must still reach the same bytes.
+        let english = dir.join("english.iso");
+        disc(&english, 0, Language::English);
+        prepare(&english, &[]).unwrap();
+        let common = ENGLISH_GAP.0 + ENGLISH_GAP.1 + 1;
+        let physical = source_number(common, Language::English).unwrap();
+        let mut raw = crate::iso::Iso::open_raw(&english).unwrap();
+        let mut virt = crate::iso::Iso::open_data(&english).unwrap();
+        let model = raw.read_data(physical).unwrap();
+        assert_eq!(model, vec![physical as u8; 2048]);
+        assert_eq!(virt.read_data(common).unwrap(), model);
+        assert_ne!(virt.read_data(physical).unwrap(), model);
+        deactivate();
+        drop((raw, virt));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

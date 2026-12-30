@@ -49,7 +49,15 @@ pub struct Iso {
 impl Iso {
     /// Opens the image and reads the table (`LSN 280`).
     pub fn open_data(path_value: &Path) -> std::io::Result<Iso> {
-        let mut file_value = DiscValue::open_data(path_value)?;
+        Self::from_disc(DiscValue::open_data(path_value)?)
+    }
+
+    /// Read the physical table for callers that use disc-specific file numbers.
+    pub fn open_raw(path: &Path) -> std::io::Result<Iso> {
+        Self::from_disc(DiscValue::open_raw(path)?)
+    }
+
+    fn from_disc(mut file_value: DiscValue) -> std::io::Result<Iso> {
         file_value.seek(SeekFrom::Start(LSN_TABLE * SECTOR_VALUE))?;
         let mut raw_value = vec![0u8; SECTORS_TABLE * SECTOR_VALUE as usize];
         file_value.read_exact(&mut raw_value)?;

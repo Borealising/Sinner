@@ -4,6 +4,8 @@ An experimental iPadOS port of [OpenFayth](https://github.com/mugigi/OpenFayth) 
 
 **0.0.5 · Development preview** · [Build for iPad](ios/README.md) · [Roadmap](ios/ROADMAP.md) · [0.1 milestone](https://github.com/Borealising/Sinner/milestone/1) · [Bridge benchmarks](ios/benchmarks/README.md) · [Upstream guide](OPENFAYTH.md) · [Credits](CREDITS.md)
 
+**English PAL model fix** · Build from `main` for detailed character models on SCES_504.90. The original 0.0.5 tag can fall back to standard models even with the option enabled. [Update in place](ios/README.md#local-build) using the same signing team and bundle ID.
+
 ## Getting started
 
 You need your own supported European PS2 disc image, an Apple silicon Mac with Xcode, and an iPad. Build the game locally. Keep disc images, generated game sources, signed applications, personal saves and raw logs private. English PAL (Europe/Australia) and French PAL have been tested on a 12.9-inch M2 iPad Pro. See [tested sections](ios/ROADMAP.md#tested-so-far) for the limits of each test.

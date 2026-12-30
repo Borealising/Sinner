@@ -81,6 +81,12 @@ struct Detailed {
 static WANTED: AtomicBool = AtomicBool::new(false);
 static MODELS: OnceLock<Vec<Option<Detailed>>> = OnceLock::new();
 
+fn open_models(path: &std::path::Path) -> std::io::Result<ffx_assets::iso::Iso> {
+    // source_number already accounts for the missing English folder. The
+    // virtual table restores that folder and would shift the lookup twice.
+    ffx_assets::iso::Iso::open_raw(path)
+}
+
 /// Turns the option on or off. The first time, the models are read in the background: the simple ones stay until then.
 pub fn set(on: bool, disc: &str) {
     static STARTED: AtomicBool = AtomicBool::new(false);
@@ -90,7 +96,7 @@ pub fn set(on: bool, disc: &str) {
     let _ = std::thread::Builder::new().name("detailed models".into()).spawn(move || {
         let path = std::path::Path::new(&disc);
         let language = ffx_assets::language_pack::disc_language(path);
-        let models = match (language, ffx_assets::iso::Iso::open_data(path)) {
+        let models = match (language, open_models(path)) {
             (Some(language), Ok(mut iso)) => (0..CHARACTERS).map(|k| {
                 let file = ffx_assets::language_pack::source_number(FIRST_FILE + FILE_STEP * k as u32, language)?;
                 let read = iso.read_data(file).map_err(|e| e.to_string()).and_then(|d| Detailed::new(&d, k as u16 + 1).ok_or_else(|| "unexpected contents".to_string()));
@@ -473,9 +479,14 @@ mod tests {
     #[test]
     fn detailed_models_of_the_disc() {
         let Ok(iso) = std::env::var("FFX_ISO") else { return };
-        let mut iso = ffx_assets::iso::Iso::open_data(std::path::Path::new(&iso)).unwrap();
+        let path = std::path::Path::new(&iso);
+        let language = ffx_assets::language_pack::disc_language(path).unwrap();
+        // Reproduce startup with the English disc's virtual file table active.
+        ffx_assets::language_pack::prepare(path, &[]).unwrap();
+        let mut iso = open_models(path).unwrap();
         for k in 0..CHARACTERS as u32 {
-            let d = Detailed::new(&iso.read_data(FIRST_FILE + FILE_STEP * k).unwrap(), k as u16 + 1).unwrap();
+            let file = ffx_assets::language_pack::source_number(FIRST_FILE + FILE_STEP * k, language).unwrap();
+            let d = Detailed::new(&iso.read_data(file).unwrap(), k as u16 + 1).expect("invalid detailed model");
             assert!(d.plan.os.iter().all(|&b| (b as usize) < d.bones.len()));
             assert_eq!(d.order.len(), d.bones.len());
             assert!(d.textures.iter().all(|t| t.decode().is_some()));
