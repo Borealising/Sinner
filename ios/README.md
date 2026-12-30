@@ -4,7 +4,7 @@ This is an experimental port of mugigi/OpenFayth at 1bf1b9267a8c882ab0ef7dd1a02b
 
 ## Local build
 
-Use a new folder on an Apple silicon Mac with Xcode, a signed-in development team, CMake, Python 3.9 or later and rustup. Keep the checkout in a dedicated parent directory. The scripts use sibling directories SDL, sdlbuild and apple. Run the following in that parent directory.
+Use a new folder on an Apple silicon Mac with Xcode, a signed-in development team, an iPad on iPadOS 17 or later, CMake 3.24 or newer, Python 3.9 or later and rustup. Keep the checkout in a dedicated parent directory. The scripts use sibling directories SDL, sdlbuild and apple. Run the following in that parent directory.
 
 ```sh
 git clone https://github.com/Borealising/Sinner.git
@@ -26,7 +26,7 @@ ios/build.sh
 ios/install.sh
 ```
 
-The app looks for Documents/game.iso. The touch buttons emulate a PS2 pad. Cross confirms and Circle cancels in the French PAL version. Choose Play on the native startup panel. Tap the pause button at the top center to reopen it while playing. Revert discards pending edits. Play or Resume applies them. Game menu opens the original interface for save states and GPU tests. Select still works in the title screen and during a game pause.
+The app looks for Documents/game.iso. The touch buttons emulate a PS2 pad. Cross confirms and Circle cancels in the English and French PAL versions. Choose Play on the native startup panel. Tap the pause button at the top center to reopen it while playing. Revert discards pending edits. Play or Resume applies them. Game menu opens the original interface for save states and GPU tests. Select still works in the title screen and during a game pause.
 
 Resolution selects the target size. FSR 1 renders the 3D scene one resolution step lower. It is available from 480p up. Choose 4:3, 16:10 or 16:9 under Camera view. Expand vertically keeps the wider horizontal field while filling a 4:3 viewport in supported 3D scenes. Scripted shots can expose gaps. Frame rate selects an interpolation target. Some effects and fast-forward can suspend interpolation. The screen's refresh rate also limits what you see. Graphics includes detailed models and shadows. Controls & Display includes touch opacity, button visibility, fonts and a performance counter. Audio & Language and Gameplay contain the volume, language, speed and balance settings.
 

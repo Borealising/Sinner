@@ -2,13 +2,19 @@
 
 An experimental iPadOS port of [OpenFayth](https://github.com/mugigi/OpenFayth) for Final Fantasy X. The codename comes from Sin. The app still appears as **OpenFayth** on the iPad.
 
-[Build for iPad](ios/README.md) · [Bridge benchmarks](ios/benchmarks/README.md) · [Upstream guide](OPENFAYTH.md) · [Credits](CREDITS.md)
+**0.0.5 · Development preview** · [Build for iPad](ios/README.md) · [Roadmap](ios/ROADMAP.md) · [0.1 milestone](https://github.com/Borealising/Sinner/milestone/1) · [Bridge benchmarks](ios/benchmarks/README.md) · [Upstream guide](OPENFAYTH.md) · [Credits](CREDITS.md)
 
 ## Getting started
 
-You need your own supported European PS2 disc image, an Apple silicon Mac with Xcode, and an iPad. Build the game locally. Keep disc images, generated game sources, signed applications, personal saves and raw logs private. The iPad tests used the French PAL edition on a 12.9-inch M2 iPad Pro.
+You need your own supported European PS2 disc image, an Apple silicon Mac with Xcode, and an iPad. Build the game locally. Keep disc images, generated game sources, signed applications, personal saves and raw logs private. English PAL (Europe/Australia) and French PAL have been tested on a 12.9-inch M2 iPad Pro. See [tested sections](ios/ROADMAP.md#tested-so-far) for the limits of each test.
 
 Start with **1440p**, **60 fps**, **16:10** and **Expand vertically**. Turn off FSR 1 to select MetalFX Spatial. Enable Retina output under Controls & Display and detailed character models under Graphics. If a scene slows down, try 1080p or enable Auto resolution. The frame rate setting interpolates motion while preserving game timing.
+
+## What to try in 0.0.5
+
+Fresh settings prefer English when available. Try Original, HD (Cabin) or HD Slim (Barlow Condensed) text. With a replacement font and MetalFX Spatial, **Native text (Beta)** redraws supported interface layers at output resolution. [Language and text setup](ios/README.md#text-and-language-in-005) explains the disc requirements.
+
+The [0.1 goal](ios/ROADMAP.md) is a verified main-story playthrough on iPad with selectable 1× and 2× internal rendering. The [next preview](https://github.com/Borealising/Sinner/issues/8) focuses on saves through Besaid, controls through Luca and performance in the opening battles.
 
 ## Playing and saving
 

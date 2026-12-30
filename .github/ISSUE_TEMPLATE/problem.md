@@ -1,12 +1,14 @@
 ---
-name: Something does not work
-about: Installation, crash, picture or sound problem
+name: Report a test result
+about: Describe a reproducible installation, gameplay, graphics, controls or audio result
 ---
 
-**Never attach anything from the game**: no disc image, generated code, built program, language or voice file, or save state.
+Use text only. Leave out names, personal paths, device identifiers, signing details and raw logs. Do not attach disc data, generated code, apps, screenshots, recordings, language packs or saves.
 
-- What happens, and what you expected:
-- Where in the game (place, scene):
-- Your system and graphics card:
-- Your disc (for example SCES-50491):
-- The log: `setup-log.txt` for an installation, `log_<date>.txt` for the game (written only if you chose to keep logs: line `keep_logs` of `openfayth.ini`) (check that it holds nothing private):
+- Sinner version or commit, device model and OS version
+- Disc edition and language
+- Last scene reached and steps to reproduce
+- Expected and observed behavior
+- Controls, camera, internal resolution, upscaler, text style and detailed models
+- For performance reports, include the target, measured rate, duration, game speed and how frames were counted
+- For save reports, distinguish quick saves from save spheres and describe any interruption or update
