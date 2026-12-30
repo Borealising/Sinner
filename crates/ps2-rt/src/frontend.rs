@@ -380,10 +380,9 @@ struct State {
     prec_t: Option<Instant>,
     /// Start of the rate measurement window.
     win_t: Instant,
-    win_vbl: u64,
-    /// Cumulated totals for the SPEED line (first window ignored: the snapshot
-    /// makes vblank_frames jump from 0 to about 1250). Cumulative average = same
-    /// value as the average of the PLAY lines, without last-window noise.
+    /// Count callbacks, since a snapshot can move the guest clock in either direction.
+    window_ticks: u64,
+    /// Skip startup when computing the cumulative SPEED average.
     cumul_vbl: u64,
     cumul_images: u64,
     cumul_dt: f64,
@@ -425,7 +424,7 @@ fn state_value() -> MutexGuard<'static, State> {
             vbl_t0: None,
             prec_t: None,
             win_t: now,
-            win_vbl: 0,
+            window_ticks: 0,
             cumul_vbl: 0,
             cumul_images: 0,
             cumul_dt: 0.0,
@@ -699,9 +698,10 @@ pub fn on_vblank(c: &mut Ctx) {
     e.stats.gamelog = e.gamelog.clone();
 
     // Rates: vbl/s and FPS measured over a 1 s window.
+    e.window_ticks += 1;
     let dt_win = now.duration_since(e.win_t).as_secs_f64();
     if dt_win >= WINDOW_S {
-        let dvbl = c.vblank_frames.saturating_sub(e.win_vbl);
+        let dvbl = std::mem::take(&mut e.window_ticks);
         let dvimages = e.images.saturating_sub(e.win_images);
         e.stats.vbl_per_s = dvbl as f64 / dt_win;
         e.stats.fps_host = e.stats.vbl_per_s;
@@ -710,8 +710,6 @@ pub fn on_vblank(c: &mut Ctx) {
         e.stats.images_total = e.images;
         e.stats.interpolated = e.interpolated;
         let interpolated_window = e.interpolated.saturating_sub(e.interpolated_win);
-        // The 1st window contains the snapshot jump (vbl=0 -> ~1250): we do not
-        // accumulate it, exactly as the integration script ignores it.
         if e.first_window {
             e.first_window = false;
         } else {
@@ -720,7 +718,6 @@ pub fn on_vblank(c: &mut Ctx) {
             e.cumul_dt += dt_win;
         }
         e.win_t = now;
-        e.win_vbl = c.vblank_frames;
         e.win_images = e.images;
         e.interpolated_win = e.interpolated;
         // Counter requested by the mission: with `FFX_PACE_STATS=1`, one line
