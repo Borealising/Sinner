@@ -2,7 +2,7 @@
 
 Sinner is an experimental iPadOS port of [OpenFayth](https://github.com/mugigi/OpenFayth) for Final Fantasy X. The name comes from Sin.
 
-**0.0.6 · Development branch** · [Set up on iPad](ios/ON_DEVICE.md) · [Build the app](ios/README.md) · [Roadmap](ios/ROADMAP.md) · [Bridge benchmarks](ios/benchmarks/README.md) · [Upstream changes](ios/UPSTREAM.md) · [Credits](CREDITS.md)
+**0.0.6 · iPad preview** · [Test results](ios/TESTING_006.md) · [Set up on iPad](ios/ON_DEVICE.md) · [Build the app](ios/README.md) · [Roadmap](ios/ROADMAP.md) · [Bridge benchmarks](ios/benchmarks/README.md) · [Upstream changes](ios/UPSTREAM.md) · [Credits](CREDITS.md)
 
 ## Getting started
 
@@ -24,7 +24,7 @@ Fresh settings prefer English when available. Try Original, HD (Cabin) or HD Sli
 
 Tap Pause to change graphics, controls, sound or gameplay settings. Quick Save creates a new snapshot. Quick Load can reopen a recent snapshot from startup or during play. Use normal save spheres for long-term progress and keep a separate copy of the card and snapshots outside the app. FFX Recomp snapshots use a different format.
 
-The [0.0.6 test plan](https://github.com/Borealising/Sinner/issues/8) covers saves through Besaid, the required Blitzball match in Luca and the opening battles. See [iPad test results](ios/ROADMAP.md#tested-so-far) for the limits of current testing. This branch is in development. Complete story progression, audio sync and long-session performance remain open.
+On a 12.9-inch M2 iPad Pro, [the 0.0.6 playthrough](ios/TESTING_006.md) reached the **Great Hall in Kilika Temple** from New Game. Saves reopened after in-place updates. Luca, the Blitzball tournament and the rest of the story remain untested. See the [roadmap](ios/ROADMAP.md) for sustained performance and audio tests.
 
 ## Origin
 

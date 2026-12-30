@@ -1,6 +1,6 @@
 # Sinner 0.0.6 for iPad · On-device setup
 
-This experimental build tests [the on-device requirement for 0.1](https://github.com/Borealising/Sinner/issues/9). It is based on [Sinner main after 0.0.5](https://github.com/Borealising/Sinner/commit/1f80610d336a8e36e7fb027f8980b02d3524a521). The preview is separate from that release. The game and shader preparation work on the iPad. Installing the app still requires an appropriate signing and distribution method.
+Sinner can prepare the game and Metal pipelines on the iPad from one English PAL disc revision. You still need a signed app. See the [M2 iPad Pro test results](TESTING_006.md) and [remaining work for 0.1](https://github.com/Borealising/Sinner/issues/9).
 
 ## For players
 
@@ -20,7 +20,7 @@ This approach costs memory and can take longer to boot than the translated build
 
 ## Building the empty app
 
-Use a fresh source tree in its own parent folder. Run `git clone --branch dev https://github.com/Borealising/Sinner.git` and enter the Sinner directory. The [Mac prerequisites](README.md#local-build) still apply to developers preparing the app. Use Python 3.10 or newer and the iOS Rust target. No disc is needed to build this version.
+Use a fresh source tree in its own parent folder. Run `git clone --branch main https://github.com/Borealising/Sinner.git` and enter the Sinner directory. The [Mac prerequisites](README.md#local-build) still apply to developers preparing the app. Use Python 3.10 or newer and the iOS Rust target. No disc is needed to build this version.
 
 For a local, unsigned test package, run the following from the source root.
 
