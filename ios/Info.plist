@@ -16,6 +16,7 @@
 <key>UISceneDelegateClassName</key><string>FaythSceneDelegate</string>
 </dict></array></dict></dict>
 <key>UILaunchScreen</key><dict/>
+<key>UIUserInterfaceStyle</key><string>Dark</string>
 <key>UIApplicationSupportsIndirectInputEvents</key><true/>
 <key>UIFileSharingEnabled</key><true/>
 <key>LSSupportsOpeningDocumentsInPlace</key><true/>
