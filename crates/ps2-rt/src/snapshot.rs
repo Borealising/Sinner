@@ -749,6 +749,10 @@ impl Ctx {
             if let Some(p) = lle.native.as_ref() {
                 put_block(&mut out, b"SONN", &p.save());
                 blocks += 1;
+            } else if let Some(saved) = lle.native_state.as_deref() {
+                // Quick Save can run before the first sound tick after a load.
+                put_block(&mut out, b"SONN", saved);
+                blocks += 1;
             }
         }
 
@@ -1096,6 +1100,15 @@ impl Ctx {
             }
         }
 
+        // The IOP worker was joined above. Start with the same empty IOP as a
+        // cold load. Otherwise the live player (or a failed initialization)
+        // prevents lle_get from consuming SONN, leaving RPCs waiting on a
+        // command counter from the abandoned timeline. Older snapshots can
+        // also omit the IOP and its pending SIF replies altogether.
+        self.iop_lle = None;
+        self.sif_end_deferred = None;
+        self.sif_end_ready.clear();
+
         // ---- SPU2 (optional: absent from old snapshots)
         let mut tag = r.bytes(4)?;
         if tag == b"SPU2" {
@@ -1127,7 +1140,6 @@ impl Ctx {
             };
             self.sif_end_deferred = if c.bool()? { Some(render(&mut c)?) } else { None };
             let k = c.usize()?;
-            self.sif_end_ready.clear();
             for _ in 0..k {
                 let e = render(&mut c)?;
                 self.sif_end_ready.push(e);
