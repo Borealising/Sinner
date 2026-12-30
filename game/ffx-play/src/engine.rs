@@ -873,7 +873,10 @@ fn loop_value(received: mpsc::Receiver<Request>, window: Option<Display>, progre
     let mut backgrounds = (Interface::with_depth(&engine_value), 0);
     let mut texts = (Interface::new_data(&engine_value), 0);
     #[cfg(target_os = "ios")]
-    VideoLayer::prepare(&engine_value);
+    {
+        VideoLayer::prepare(&engine_value);
+        SphereGrid::prepare(&engine_value);
+    }
     eprintln!("ENGINE shaders ready in {} ms", depart_shaders.elapsed().as_millis());
     let mut video: Option<(u32, Option<(Video, VideoLayer, i64)>)> = None;
     let common_value = iso.read_data(effects::COMMON_EFFECTS_FILE).map_err(|e| e.to_string())?;

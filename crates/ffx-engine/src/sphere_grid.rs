@@ -322,8 +322,7 @@ pub struct SphereGrid {
     view_value: wgpu::Buffer,
     link_view: wgpu::BindGroup,
     images: Vec<[wgpu::BindGroup; 4]>,
-    tubes: [wgpu::RenderPipeline; 4],
-    tube_links: wgpu::RenderPipeline,
+    pipelines: Pipelines,
     background: Piece,
     grid: Piece,
     markers: [Piece; 8],
@@ -360,7 +359,63 @@ pub fn fingerprint(e: &State) -> u64 {
     e.links.iter().fold(mix(h, e.type_sphere_grid as u64), |h, l| mix(h, l.a as u64 | (l.b as u64) << 16 | (l.center as u64) << 32))
 }
 
+/// Shared per device. Cloning these wgpu handles keeps the pipelines alive across grid rebuilds.
+#[derive(Clone)]
+pub(super) struct Pipelines {
+    tubes: [wgpu::RenderPipeline; 4],
+    tube_links: wgpu::RenderPipeline,
+}
+
+impl Pipelines {
+    fn get(m: &Engine) -> &Self {
+        m.grid_pipelines.get_or_init(|| Self::new(m))
+    }
+
+    fn new(m: &Engine) -> Self {
+        let d = &m.device;
+        let code = d.create_shader_module(wgpu::include_wgsl!("sphere_grid.wgsl"));
+        let with_image = d.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[&m.plan_view, &m.plan_image], push_constant_ranges: &[] });
+        let without_image = d.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[&m.plan_view], push_constant_ranges: &[] });
+        let per_vertex = wgpu::VertexBufferLayout { array_stride: std::mem::size_of::<VertexValue>() as u64, step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x2, 2 => Unorm8x4] };
+        let per_instance = wgpu::VertexBufferLayout { array_stride: std::mem::size_of::<Instance>() as u64, step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &wgpu::vertex_attr_array![3 => Float32x2, 4 => Float32, 5 => Unorm8x4] };
+        let per_trait = wgpu::VertexBufferLayout { array_stride: std::mem::size_of::<LinkVertex>() as u64, step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Float32, 3 => Uint32, 4 => Uint32] };
+        let tube = |plan: &wgpu::PipelineLayout, vertex_value: &str, fragment: &str, add_value: bool, buffers_value: &[wgpu::VertexBufferLayout]| {
+            use wgpu::{BlendComponent as B, BlendFactor as F, BlendOperation as O};
+            let destination = if add_value { F::One } else { F::OneMinusSrcAlpha };
+            d.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: None, layout: Some(plan),
+                vertex: wgpu::VertexState { module: &code, entry_point: Some(vertex_value), compilation_options: Default::default(), buffers: buffers_value },
+                primitive: Default::default(),
+                // The game draws in order: neither depth test nor depth write.
+                depth_stencil: Some(wgpu::DepthStencilState { format: DEPTH, depth_write_enabled: false,
+                    depth_compare: wgpu::CompareFunction::Always, stencil: Default::default(), bias: Default::default() }),
+                multisample: Default::default(),
+                fragment: Some(wgpu::FragmentState { module: &code, entry_point: Some(fragment), compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState { format: FORMAT, write_mask: wgpu::ColorWrites::ALL, blend: Some(wgpu::BlendState {
+                        color: B { src_factor: F::SrcAlpha, dst_factor: destination, operation: O::Add },
+                        alpha: B { src_factor: F::Zero, dst_factor: F::One, operation: O::Add } }) })] }),
+                multiview: None, cache: None,
+            })
+        };
+        let shapes = [per_vertex.clone(), per_instance.clone()];
+        let tubes = [
+            tube(&with_image, "vertex_v", "fragment_image", false, &shapes),
+            tube(&with_image, "vertex_glow_link", "fragment_grid", true, &[per_trait.clone()]),
+            tube(&without_image, "vertex_v", "fragment_flat_area", false, &shapes),
+            tube(&without_image, "vertex_v", "fragment_flat_area", true, &shapes),
+        ];
+        let tube_links = tube(&without_image, "link_vertex", "fragment_flat_area", false, &[per_trait]);
+        Self { tubes, tube_links }
+    }
+}
+
 impl SphereGrid {
+    /// Compile all five pipelines without opening a plane or loading its images.
+    pub fn prepare(m: &Engine) { Pipelines::get(m); }
+
     pub fn new_value(m: &Engine, ram: &[u8], images: &Images, e: &State) -> SphereGrid {
         let r = Ram(ram);
         let d = &m.device;
@@ -417,51 +472,14 @@ impl SphereGrid {
         };
         let traits = geometry_links(e, images);
 
-        let code = d.create_shader_module(wgpu::include_wgsl!("sphere_grid.wgsl"));
-        let plan_view = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: None, entries: &[wgpu::BindGroupLayoutEntry {
-            binding: 0, visibility: wgpu::ShaderStages::VERTEX_FRAGMENT, count: None,
-            ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None } }] });
-        let with_image = d.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[&plan_view, &m.plan_image], push_constant_ranges: &[] });
-        let without_image = d.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[&plan_view], push_constant_ranges: &[] });
-        let per_vertex = wgpu::VertexBufferLayout { array_stride: std::mem::size_of::<VertexValue>() as u64, step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x2, 2 => Unorm8x4] };
-        let per_instance = wgpu::VertexBufferLayout { array_stride: std::mem::size_of::<Instance>() as u64, step_mode: wgpu::VertexStepMode::Instance,
-            attributes: &wgpu::vertex_attr_array![3 => Float32x2, 4 => Float32, 5 => Unorm8x4] };
-        let per_trait = wgpu::VertexBufferLayout { array_stride: std::mem::size_of::<LinkVertex>() as u64, step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Float32, 3 => Uint32, 4 => Uint32] };
-        let tube = |plan: &wgpu::PipelineLayout, vertex_value: &str, fragment: &str, add_value: bool, buffers_value: &[wgpu::VertexBufferLayout]| {
-            use wgpu::{BlendComponent as B, BlendFactor as F, BlendOperation as O};
-            let destination = if add_value { F::One } else { F::OneMinusSrcAlpha };
-            d.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: None, layout: Some(plan),
-                vertex: wgpu::VertexState { module: &code, entry_point: Some(vertex_value), compilation_options: Default::default(), buffers: buffers_value },
-                primitive: Default::default(),
-                // The game draws in order: neither depth test nor depth write.
-                depth_stencil: Some(wgpu::DepthStencilState { format: DEPTH, depth_write_enabled: false,
-                    depth_compare: wgpu::CompareFunction::Always, stencil: Default::default(), bias: Default::default() }),
-                multisample: Default::default(),
-                fragment: Some(wgpu::FragmentState { module: &code, entry_point: Some(fragment), compilation_options: Default::default(),
-                    targets: &[Some(wgpu::ColorTargetState { format: FORMAT, write_mask: wgpu::ColorWrites::ALL, blend: Some(wgpu::BlendState {
-                        color: B { src_factor: F::SrcAlpha, dst_factor: destination, operation: O::Add },
-                        alpha: B { src_factor: F::Zero, dst_factor: F::One, operation: O::Add } }) })] }),
-                multiview: None, cache: None,
-            })
-        };
-        let shapes = [per_vertex.clone(), per_instance.clone()];
-        let tubes = [
-            tube(&with_image, "vertex_v", "fragment_image", false, &shapes),
-            tube(&with_image, "vertex_glow_link", "fragment_grid", true, &[per_trait.clone()]),
-            tube(&without_image, "vertex_v", "fragment_flat_area", false, &shapes),
-            tube(&without_image, "vertex_v", "fragment_flat_area", true, &shapes),
-        ];
-        let tube_links = tube(&without_image, "link_vertex", "fragment_flat_area", false, &[per_trait.clone()]);
         let view_value = d.create_buffer(&wgpu::BufferDescriptor { label: None, size: std::mem::size_of::<View>() as u64, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
-        let link_view = d.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &plan_view, entries: &[wgpu::BindGroupEntry { binding: 0, resource: view_value.as_entire_binding() }] });
+        let link_view = d.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &m.plan_view, entries: &[wgpu::BindGroupEntry { binding: 0, resource: view_value.as_entire_binding() }] });
         let capacity = 8192u64;
         let instances = d.create_buffer(&wgpu::BufferDescriptor { label: None, size: capacity * std::mem::size_of::<Instance>() as u64, usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         SphereGrid {
             vertices: m.buffer_value(&vertices, wgpu::BufferUsages::VERTEX), links: m.buffer_value(&traits, wgpu::BufferUsages::VERTEX), vertices_links: traits.len() as u32,
-            instances, capacity, view_value, link_view, images: sent, tubes, tube_links, background, grid, markers, actives, inactive,
+            instances, capacity, view_value, link_view, images: sent, pipelines: Pipelines::get(m).clone(),
+            background, grid, markers, actives, inactive,
             cursor, ring_value, halo, dot, plateau, drawings: Vec::new(),
             cases: (0..0x82).map(|i| (icon(&r, i), case_flags(&r, i))).collect(),
             colors, widths: images.widths.clone(), fingerprint: fingerprint(e),
@@ -574,20 +592,20 @@ impl SphereGrid {
         for d in &self.drawings {
             // The lines come after the background and the marks, before everything else.
             if !links_facts && d.piece.vertices.start == self.plateau.vertices.start {
-                p.set_pipeline(&self.tube_links);
+                p.set_pipeline(&self.pipelines.tube_links);
                 p.set_vertex_buffer(0, self.links.slice(..));
                 p.draw(0..self.vertices_links, 0..1);
                 links_facts = true;
                 n += 1;
                 if let Some(i) = self.grid.image {
                     // Two layers (instances 0 and 1), repeated texture.
-                    p.set_pipeline(&self.tubes[Tube::Grid as usize]);
+                    p.set_pipeline(&self.pipelines.tubes[Tube::Grid as usize]);
                     p.set_bind_group(1, &self.images[i][0], &[]);
                     p.draw(0..self.vertices_links, 0..2);
                     n += 1;
                 }
             }
-            let tube = &self.tubes[d.tube as usize];
+            let tube = &self.pipelines.tubes[d.tube as usize];
             match (d.tube, d.piece.image) {
                 (Tube::Image, Some(i)) => {
                     p.set_pipeline(tube);
@@ -693,6 +711,53 @@ mod tests {
             markers: vec![], nodes: vec![], links: vec![], tokens: [Token::default(); 8],
             player: 0, presents: 0, matrix: [[0.0; 4]; 4], scale_value: 1.0, light: [0.0; 2],
             pulsation: 0, sinus: 0.0, image: 12, part: 0.0, fade: 1.0, type_sphere_grid: 0,
+        }
+    }
+
+    #[test]
+    fn warmed_pipelines_draw_and_survive_grid_rebuilds() {
+        use super::{camera, Engine, Image, Images, Link, Node, SphereGrid, FORMAT, NONE};
+        let m = match Engine::new_value(false) {
+            Ok(m) => m,
+            Err(e) if e == "no GPU" => { eprintln!("no GPU: skipped"); return; }
+            Err(e) => panic!("sphere grid test initialization failed: {e}"),
+        };
+        eprintln!("Sphere grid pipeline test on {}", m.name_value);
+        assert!(m.grid_pipelines.get().is_none());
+        SphereGrid::prepare(&m);
+        let cached = m.grid_pipelines.get().unwrap().clone();
+        SphereGrid::prepare(&m);
+
+        let images = Images { textures: Default::default(), sizes: [[16; 2]; 8], widths: vec![16] };
+        let mut state = grid();
+        state.matrix = camera([0.0; 2], 1.0, 0.0);
+        state.nodes = [-128.0, 128.0].map(|x| Node { x, y: 0.0, parameter: 0, active_value: 0 }).to_vec();
+        state.links.push(Link { a: 0, b: 1, center: NONE, traversed: 0 });
+        let target = m.device.create_texture(&wgpu::TextureDescriptor {
+            label: None, size: wgpu::Extent3d { width: 512, height: 416, depth_or_array_layers: 1 },
+            mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format: FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC, view_formats: &[],
+        });
+        let view = target.create_view(&Default::default());
+        let depth = m.depth_value(512, 416);
+        for plane in [0, 2] {
+            state.type_sphere_grid = plane;
+            let mut screen = SphereGrid::new_value(&m, &[], &images, &state);
+            assert_eq!(screen.pipelines.tubes, cached.tubes);
+            assert_eq!(screen.pipelines.tube_links, cached.tube_links);
+
+            // Supply one solid texture and reuse the generated quad for both model passes.
+            screen.images.push(m.send_image(&Image { width_value: 1, height_value: 1, rgba: vec![255, 0, 0, 128],
+                key_value: Default::default(), name_value: None }));
+            screen.plateau = screen.grid.clone();
+            screen.halo = screen.grid.clone();
+            screen.background.image = Some(0);
+            screen.grid.image = Some(0);
+            screen.rule(&m, &state);
+            m.image(&view, &depth, |pass| assert_eq!(screen.draw_value(pass), 5));
+            let pixels = m.reread(&target);
+            assert!(pixels.chunks_exact(4).any(|p| p[0] > 0 && p[1] == 0));
+            assert!(pixels.chunks_exact(4).any(|p| p[1] > 0));
         }
     }
 
