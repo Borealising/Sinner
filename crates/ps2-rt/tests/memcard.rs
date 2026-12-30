@@ -381,3 +381,59 @@ fn memcard_write_middle_truncate_not() {
     assert_eq!(&disc[16..512], &body[16..512], "body intact");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn memcard_rewind_abandons_pending_writes() {
+    use ps2_rt::memcard::{rpc_call, RES_NO_ENTRY};
+    use std::fs;
+    // The runtime owns a process-wide card. Give this test its own card before
+    // the first RPC, without changing the environment of any concurrent tests.
+    let Some(folder) = std::env::var_os("FFX_TEST_REWIND_DIR") else {
+        let dir = root("rewind");
+        fs::create_dir_all(&dir).unwrap();
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "memcard_rewind_abandons_pending_writes"])
+            .env("FFX_TEST_REWIND_DIR", &dir).env("FFX_MC_DIR", &dir)
+            .status().unwrap();
+        let ran = dir.join("quick.ffxsnap").is_file();
+        fs::remove_dir_all(&dir).unwrap();
+        assert!(result.success() && ran);
+        return;
+    };
+    let dir = std::path::PathBuf::from(folder);
+    let target = dir.join("slot");
+    let snapshot = dir.join("quick.ffxsnap");
+    let path = snapshot.to_str().unwrap();
+    let mut ctx = Ctx::new();
+    ctx.vblank_frames = 42;
+    ctx.snapshot_save(path).unwrap();
+    fs::write(&target, b"complete").unwrap();
+
+    let begin = |c: &mut Ctx, data: &[u8]| {
+        name_param(c, 0, 0, O_RDWR | O_CREATE | 0x400, 0, 0, "/slot");
+        let fd = rpc_call(c, NAME, RECV, FNO_OPEN);
+        assert!(fd >= 0);
+        c.mc_wr(DATA, data);
+        desc(c, fd as u32, 0, 0, data.len() as u32, 0, DATA, 0);
+        assert_eq!(rpc_call(c, DESC, RECV, FNO_WRITE), data.len() as i32);
+        fd as u32
+    };
+    let fd = begin(&mut ctx, b"part");
+    ctx.vblank_frames = 84;
+    assert_eq!(ctx.snapshot_save(path).unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
+    assert!(ctx.snapshot_load(dir.join("missing").to_str().unwrap()).is_err());
+    assert!(dir.join("slot.new").exists(), "a failed load leaves the pending write alone");
+
+    ctx.snapshot_load(path).unwrap();
+    assert_eq!(ctx.vblank_frames, 42);
+    desc(&mut ctx, fd, 0, 0, 0, 0, 0, 0);
+    assert_eq!(rpc_call(&mut ctx, DESC, RECV, FNO_CLOSE), RES_NO_ENTRY);
+    assert!(!dir.join("slot.new").exists());
+    assert_eq!(fs::read(&target).unwrap(), b"complete");
+
+    let next = begin(&mut ctx, b"new");
+    assert_ne!(fd, next);
+    desc(&mut ctx, next, 0, 0, 0, 0, 0, 0);
+    assert_eq!(rpc_call(&mut ctx, DESC, RECV, FNO_CLOSE), 0);
+    assert_eq!(fs::read(&target).unwrap(), b"new");
+}

@@ -182,11 +182,14 @@ pub(crate) fn tmp_name(p: &Path) -> PathBuf {
 
 /// Moves `tmp` in place of `target_value` (existing or not, Windows included). Under Windows an antivirus may hold the
 /// file for a moment: a few attempts before giving up.
-pub(crate) fn replace_value(tmp: &Path, target_value: &Path) -> std::io::Result<()> {
+pub(crate) fn replace_value(file: File, tmp: &Path, target_value: &Path) -> std::io::Result<()> {
+    // Surface delayed write failures before replacing either kind of save.
+    synchronise(&file)?;
+    drop(file);
     let mut trial = 0;
     loop {
         match fs::rename(tmp, target_value) {
-            Ok(()) => return Ok(()),
+            Ok(()) => break,
             Err(_) if cfg!(windows) && trial < 10 => {
                 trial += 1;
                 std::thread::sleep(std::time::Duration::from_millis(50));
@@ -194,6 +197,12 @@ pub(crate) fn replace_value(tmp: &Path, target_value: &Path) -> std::io::Result<
             Err(e) => return Err(e),
         }
     }
+    // Persist the rename where the filesystem supports syncing directories.
+    #[cfg(unix)]
+    if let Some(d) = target_value.parent().and_then(|d| File::open(d).ok()) {
+        let _ = d.sync_all();
+    }
+    Ok(())
 }
 
 /// Data actually on disk; some file systems cannot do it, which is not a failure.
@@ -527,18 +536,9 @@ impl Mc {
             let _ = fs::remove_file(&tmp);
             return error_value;
         }
-        let sync = synchronise(&f);
-        drop(f);
-        if let Err(e) = sync.and_then(|_| replace_value(&tmp, &path)) {
+        if let Err(e) = replace_value(f, &tmp, &path) {
             let _ = fs::remove_file(&tmp);
             return failure("record", &path, &e);
-        }
-        // The rename itself on disk (power cut); not applicable under Windows.
-        #[cfg(unix)]
-        {
-            if let Some(d) = path.parent().and_then(|d| File::open(d).ok()) {
-                let _ = d.sync_all();
-            }
         }
         self.trace_line(&format!("close fd={fd} -> saved {}", path.display()));
         RES_OK
@@ -995,8 +995,29 @@ fn glob_match(pat: &str, name: &str) -> bool {
 // ---------------------------------------------------------------------------
 // Global runtime state (used by lib.rs)
 // ---------------------------------------------------------------------------
+static MC: OnceLock<Mutex<Mc>> = OnceLock::new();
+
+// Snapshots contain EE descriptors, but not the host files or their current offsets.
+// Do not create a card just to check a snapshot in another tool.
+pub(crate) fn snapshot_busy() -> bool {
+    MC.get().is_some_and(|mc| !mc.lock().unwrap_or_else(|e| e.into_inner()).files.is_empty())
+}
+
+pub(crate) fn snapshot_loaded() {
+    let Some(mc) = MC.get() else { return };
+    let mut mc = mc.lock().unwrap_or_else(|e| e.into_inner());
+    // A successful rewind must not let a stale descriptor publish a partial save.
+    // Leave next_fd monotonic and never touch the committed card files.
+    mc.abandon(None);
+    mc.cwd = "/".to_string();
+    mc.dir_cursor = 0;
+    mc.dir_key.clear();
+    mc.last_fno = 0;
+    mc.last_cmd = CMD_NONE;
+    mc.last_result = RES_OK;
+}
+
 pub fn global() -> MutexGuard<'static, Mc> {
-    static MC: OnceLock<Mutex<Mc>> = OnceLock::new();
     MC.get_or_init(|| {
         let root = std::env::var("FFX_MC_DIR").unwrap_or_else(|_| "./memcard0".to_string());
         if std::env::var("FFX_MC_TRACE").map(|v| v != "0").unwrap_or(false) {

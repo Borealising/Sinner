@@ -512,6 +512,9 @@ impl Ctx {
     }
 
     fn snapshot_save_impl(&self, path: &str, front: Option<&crate::frontend::StateGsFront>) -> io::Result<()> {
+        if crate::memcard::snapshot_busy() {
+            return Err(io::Error::new(io::ErrorKind::WouldBlock, "memory card in use: finish the operation before saving a snapshot"));
+        }
         if self.iop_task.in_course() {
             return Err(io::Error::other("IOP slice in progress: call lle_join_up before saving"));
         }
@@ -793,7 +796,11 @@ impl Ctx {
         // (the automatic save always rewrites the same two files).
         let target_value = std::path::Path::new(path);
         let tmp = crate::memcard::tmp_name(target_value);
-        if let Err(e) = std::fs::write(&tmp, &out).and_then(|_| crate::memcard::replace_value(&tmp, target_value)) {
+        if let Err(e) = std::fs::File::create(&tmp).and_then(|mut file| {
+            use std::io::Write;
+            file.write_all(&out)?;
+            crate::memcard::replace_value(file, &tmp, target_value)
+        }) {
             let _ = std::fs::remove_file(&tmp);
             return Err(e);
         }
@@ -1230,6 +1237,7 @@ impl Ctx {
             }
             self.maj_tick_fast();
         }
+        crate::memcard::snapshot_loaded();
         eprintln!(
             "SNAPSHOT-LOAD vbl={} pc=0x{:08x} blocks={} {} bytes <- {}",
             self.vblank_frames, self.pc, nblocks, data.len(), path
