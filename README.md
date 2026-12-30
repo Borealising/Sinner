@@ -1,111 +1,21 @@
-# OpenFayth
+# Sinner
 
-Play **Final Fantasy X** (PlayStation 2, European version) as a real program on **Windows, Linux, Linux handhelds and Android**. No emulator.
+An experimental iPadOS port of [OpenFayth](https://github.com/mugigi/OpenFayth) for Final Fantasy X. The codename comes from Sin. The app still appears as **OpenFayth** on the iPad.
 
-**You need your own disc.** Nothing from the game is included here: OpenFayth builds the game on *your* computer, from *your* disc image.
+[Build for iPad](ios/README.md) · [Bridge benchmarks](ios/benchmarks/README.md) · [Upstream guide](OPENFAYTH.md) · [Credits](CREDITS.md)
 
-## Play in 4 steps
+## Getting started
 
-1. **Download OpenFayth Setup** from the [releases page](../../releases): the `windows` file or the `linux` file.
-   *(Windows shows a warning because the program is not signed: click* More info*, then* Run anyway*.)*
-2. **Open it and choose your disc image** (`.iso`).
-3. **Choose where you want to play**: Windows, Linux, Linux handheld or Android.
-4. **Click "Create my game"** and take a break: 20 to 40 minutes, more on a slow computer. Then click **Play**.
+You need your own supported European PS2 disc image, an Apple silicon Mac with Xcode, and an iPad. Build the game locally. Keep disc images, generated game sources, signed applications, personal saves and raw logs private. The iPad tests used the French PAL edition on a 12.9-inch M2 iPad Pro.
 
-That's all. There is nothing else to install.
+Start with **1440p**, **60 fps**, **16:10** and **Expand vertically**. Turn off FSR 1 to select MetalFX Spatial. Enable Retina output under Controls & Display and detailed character models under Graphics. If a scene slows down, try 1080p or enable Auto resolution. The frame rate setting interpolates motion while preserving game timing.
 
-**To play again**, open the `OpenFayth` folder next to the setup program:
+## Playing and saving
 
-| You play on | What to do |
-|---|---|
-| **Windows** | double-click `OpenFayth.exe` |
-| **Linux** | double-click `OpenFayth` |
-| **Android** | copy `OpenFayth.apk` and your disc image to the phone, open the APK, choose the disc image, then **Play** |
-| **Linux handheld** (ARM) | copy the folder to the memory card, start `launch.sh` |
+Tap Pause to change graphics, controls, sound or gameplay settings. Quick Save creates a new snapshot. Quick Load can reopen a recent snapshot from startup or during play. Use normal save spheres for long-term progress and keep a separate copy of the card and snapshots outside the app. FFX Recomp snapshots use a different format.
 
-## In the game
+This is a development preview. Short opening-battle tests do not establish full-game compatibility, audio sync or long-session thermal behavior. Other iPads and physical controllers still need testing.
 
-- Plug in a controller, or use the keyboard: arrows to move, **X** to confirm, **C** to cancel, **Enter** for Start.
-- **F2**, or **Select** while the game is paused, opens the **settings**: picture size, 16:9, smoother motion, language, fonts, speed-up,
-  skipping cutscenes, save states...
-- **HD characters, straight from your disc**: *Mods > Detailed models* gives Tidus, Yuna, Auron, Kimahri, Wakka, Lulu and Rikku the detailed
-  models of the cutscenes everywhere, in exploration and in battle. Nothing to download, off by default.
-- **Easier or harder**: *Mods* also has the enemy difficulty, and multipliers for the damage dealt, the party's defense and the AP
-  earned. All off by default.
-- Save with the game's own save spheres. Save states are handy, but may stop working in a later version.
+## Origin
 
-## Common questions
-
-**Which disc works?** The European version (PAL), in any language: English, French, German, Italian or Spanish. The American, Japanese,
-International and HD Remaster versions do not work as the main disc.
-
-**Can I have the Japanese voices, or another language?** Yes: it is the optional step in OpenFayth Setup. Add your Japanese disc image for the
-voices, and your other European discs for the languages. You can do it later too: choose the same folder again.
-
-**Creating the game stops at the end with an error.** With versions before 1.2.4, a long folder name was enough on Windows: take the latest version. If it still
-fails, open an [issue](../../issues) with the file `setup-log.txt`.
-
-**The game says it cannot find the disc image.** You moved it. Copy it into the game's folder and name it `game.iso`.
-
-**The game does not start on Windows.** Update your graphics driver: the game needs Vulkan.
-
-**Does it use the internet?** Only to see whether a newer version exists: at the start, it reads the number of the latest release on
-GitHub. Nothing about you or the game is sent, and nothing is installed by itself. In the game, *Interface > Check for updates* turns it off
-(on Android, *Settings* in the app).
-
-**Is it finished?** No, it is a beta. Most of the game runs, but nobody has checked it from beginning to end yet. Save often.
-
-**Something is wrong. How can I help?** Open an [issue](../../issues) and say where you were in the game. A log helps: tick the logs box in
-OpenFayth Setup, or write `keep_logs=1` in `openfayth.ini`. Logs are off by default and nothing is ever sent by itself.
-
-**Can someone give me the game?** No. Never share or ask for disc images, or for a game built with OpenFayth.
-
----
-
-# Technical section
-
-*You do not need anything below to play.*
-
-### Maintainers wanted
-
-The author built this in two months of intense work and is now taking a rest. **The project is looking for people to
-carry it on**: fork it, open pull requests, or open an issue to offer to maintain it. Start with [TODO.md](TODO.md) (what is
-left, by priority), [docs/architecture.md](docs/architecture.md) (how it fits together) and
-[CONTRIBUTING.md](CONTRIBUTING.md) (the rules, first of all: nothing from the game). Answers to issues may be slow.
-
-### How it works
-
-The game's program is translated once from your disc into Rust (static recompilation), then compiled with a small runtime. Everything you see is
-drawn by a new Vulkan / OpenGL ES engine that reads the models, textures and maps from the disc image: the console's graphics chip is
-not imitated.
-
-- [docs/technical.md](docs/technical.md): building with your own tools, command lines, variables, every option in detail
-- [docs/architecture.md](docs/architecture.md): how the code is organised
-- [TODO.md](TODO.md): what is left to do, by priority
-
-### State
-
-- The game starts, and exploration, battles, menus, cutscenes and films run with the native engine. The authors compare
-  it scene by scene with an emulator, but **the game has not been verified from beginning to end**. Expect graphical
-  differences, missing effects and possibly crashes. Save often.
-- **Discs**: the five European (PAL) discs can be the base, `SCES_504.90` (English) to `SCES_504.94`: the generator
-  produces the same code from each. Every other version, including the International / HD Remaster releases, is refused.
-- Parts of the runtime (threads, input/output processor interface, some sound calls) still reproduce the console's
-  behaviour.
-- The settings menu follows the language of the game (English, French, German, Italian or Spanish).
-
-| Platform | Graphics | State |
-|---|---|---|
-| Windows x86-64 | Vulkan | played by the authors (cross-compiled from Linux) |
-| Linux x86-64 | Vulkan, OpenGL ES | used for development, mostly with a software graphics driver |
-| Linux handheld (ARM64) | OpenGL ES | played by the authors at the game's normal speed |
-| Android (ARM64) | OpenGL ES, Vulkan | experimental, tried by the authors on one phone, with both OpenGL ES and Vulkan |
-| anything else | | not tested |
-
-### Licence
-
-GPL-3.0-or-later, see [LICENSE](LICENSE). Work by others is listed in [CREDITS.md](CREDITS.md). The licence covers this repository, not
-the game: the code generated from your disc is derived from a copyrighted work. Keep it, and any program built from it, to yourself.
-
-OpenFayth is a fan project. It is not affiliated with, endorsed by or sponsored by Square Enix or Sony. *Final Fantasy* is a trademark of Square
-Enix.
+Based on [mugigi/OpenFayth at 1bf1b92](https://github.com/mugigi/OpenFayth/tree/1bf1b9267a8c882ab0ef7dd1a02b064d3cd37701). The iPad interface takes design cues from [FFX Recomp for iPad](https://github.com/Borealising/ffx-recomp-ios). See the [license](LICENSE) and [third-party notices](LICENSES). This project is unaffiliated with Square Enix and Sony.

@@ -418,6 +418,7 @@ pub(super) fn dress(ram: &[u8], actor: u32, simple: &PlanModel, instance: &mut I
     let m = u32_(ram, actor + ACTOR_MODEL);
     if u16_(ram, m + MODEL_COUNT_BONES) as usize != d.simple_bones { return false; }
     let (model, textures, fingers) = sent.0.entry(id).or_insert_with(|| {
+        #[cfg(target_os="ios")] eprintln!("MODEL detailed actor={id}");
         let mut new_id = || { *last_id += 1; *last_id };
         let model = new_id();
         state.new_models.push((model, d.plan.clone()));

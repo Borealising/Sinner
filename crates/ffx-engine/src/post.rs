@@ -257,6 +257,13 @@ impl InternalTarget {
         InternalTarget::aux_dimensions(m, SCREEN_WIDTH * scale_value.max(1), SCREEN_HEIGHT * scale_value.max(1))
     }
     pub fn aux_dimensions(m: &Engine, width_value: u32, height_value: u32) -> InternalTarget {
+        Self::with_usage(m,width_value,height_value,wgpu::TextureUsages::empty())
+    }
+    #[cfg(target_os="ios")]
+    pub fn spatial_target(m: &Engine, w:u32, h:u32) -> Self {
+        Self::with_usage(m,w,h,wgpu::TextureUsages::STORAGE_BINDING)
+    }
+    fn with_usage(m:&Engine,width_value:u32,height_value:u32,extra:wgpu::TextureUsages) -> Self {
         let texture = m.device.create_texture(&wgpu::TextureDescriptor {
             label: None,
             size: wgpu::Extent3d { width: width_value, height: height_value, depth_or_array_layers: 1 },
@@ -264,7 +271,7 @@ impl InternalTarget {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: FORMAT,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+            usage: extra | wgpu::TextureUsages::RENDER_ATTACHMENT
                 | wgpu::TextureUsages::TEXTURE_BINDING
                 | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
@@ -295,6 +302,7 @@ pub struct Post {
     pub smooth: bool,
     /// Fills the sides of a 4:3 image up to 16:9 (see `sides`).
     pub widen: bool,
+    pub display_filter: u8,
     /// The image to widen: 1 = title screen, 2 = logo on a plain background, 0 = anything else.
     pub title: u8,
     sides: Option<crate::borders::Sides>,
@@ -543,6 +551,7 @@ impl Post {
             plan_frame: (code, plan),
             smooth: false,
             widen: false,
+            display_filter: 0,
             title: 0,
             sides: None,
             tube_full_2d,
@@ -680,6 +689,7 @@ impl Post {
         u.scene_size = [scene.width_value as f32, scene.height_value as f32];
         u.target_size = [target_size[0] as f32, target_size[1] as f32];
         u.strips = parameters.strips;
+        u.plans[3] = self.display_filter as f32;
         if let (Some(weight), true) = (parameters.blur, self.previous.is_some()) {
             u.blur = [weight, 1.0];
         }

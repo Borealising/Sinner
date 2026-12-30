@@ -208,18 +208,23 @@ impl Sdl {
                 "libSDL2.dylib".into(),
             ],
         };
-        let mut last_value = String::new();
-        let mut lib = None;
-        for n in &names_value {
-            match unsafe { Library::new(n) } {
-                Ok(l) => {
-                    lib = Some(l);
-                    break;
+        #[cfg(target_os = "ios")]
+        let lib: Library = libloading::os::unix::Library::this().into();
+        #[cfg(not(target_os = "ios"))]
+        let lib = {
+            let mut last_value = String::new();
+            let mut lib = None;
+            for n in &names_value {
+                match unsafe { Library::new(n) } {
+                    Ok(l) => {
+                        lib = Some(l);
+                        break;
+                    }
+                    Err(e) => last_value = format!("{n}: {e}"),
                 }
-                Err(e) => last_value = format!("{n}: {e}"),
             }
-        }
-        let lib = lib.ok_or_else(|| format!("SDL2 not found ({last_value})"))?;
+            lib.ok_or_else(|| format!("SDL2 not found ({last_value})"))?
+        };
         unsafe {
             let init: FnInit = sym(&lib, b"SDL_Init\0")?;
             let f_err: FnErrStr = sym(&lib, b"SDL_GetError\0")?;
@@ -246,7 +251,7 @@ impl Sdl {
             let title = CString::new("Final Fantasy X").unwrap();
             if engine::gles() { engine::prepare_gles(&lib); }
             let full_value = if std::env::var("FFX_PLAY_FULLSCREEN").map(|v| v == "1").unwrap_or(false) { SDL_WINDOW_FULLSCREEN_DESKTOP } else { 0 };
-            let gl = if engine::gles() { SDL_WINDOW_OPENGL } else if cfg!(target_os = "android") { SDL_WINDOW_VULKAN } else { 0 };
+            let gl = if cfg!(target_os="ios") { 0x20000000 } else if engine::gles() { SDL_WINDOW_OPENGL } else if cfg!(target_os = "android") { SDL_WINDOW_VULKAN } else { 0 };
             // The native engine draws in the window itself; SDL only keeps the events.
             let win = create_window(title.as_ptr(), SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED, ww, wh, SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE | full_value | gl);
             if win.is_null() {
@@ -263,7 +268,7 @@ impl Sdl {
                 }
                 Err(_) => "?".into(),
             };
-            eprintln!("PLAY SDL2 loaded ({}) video driver={driver} window={ww}x{wh}", names_value[0]);
+            eprintln!("PLAY SDL2 loaded ({}) video driver={driver} window={ww}x{wh}", if cfg!(target_os="ios") { "static SDL2" } else { &names_value[0] });
             // Gamepad: first available controller.
             let f_num_joysticks: FnRetI = sym(&lib, b"SDL_NumJoysticks\0")?;
             let f_is_gc: FnIsGc = sym(&lib, b"SDL_IsGameController\0")?;
@@ -385,6 +390,11 @@ impl Sdl {
             }
         }
         let _ = keys;
+        #[cfg(target_os="ios")]
+        unsafe {
+            extern "C" { fn ios_buttons() -> u16; }
+            m |= ios_buttons();
+        }
         m | self.read_pad_gc()
     }
 
@@ -411,6 +421,17 @@ impl Sdl {
     /// Analog sticks (right x, right y, left x, left y) in PS2 format
     /// (0x00..0xff, 0x80 = center), dead zone of about 12%. `None` without a gamepad.
     fn read_sticks(&mut self) -> Option<[u8; 4]> {
+        let raw = self.external_sticks();
+        #[cfg(target_os = "ios")]
+        {
+            extern "C" { fn ios_sticks(bytes: *mut u8) -> bool; }
+            let mut axes = raw.unwrap_or([128; 4]);
+            if unsafe { ios_sticks(axes.as_mut_ptr()) } { return Some(axes); }
+        }
+        raw
+    }
+
+    fn external_sticks(&mut self) -> Option<[u8; 4]> {
         let axis_value = |a: c_int| -> u8 {
             let v = unsafe { (self.f_gc_axis)(self.gc, a) } as i32;
             if v.abs() < 4000 {
@@ -518,6 +539,11 @@ impl Sdl {
         unsafe {
             if (self.f_flags)(self.win) & SDL_WINDOW_MINIMIZED != 0 { return [0, 0]; }
             (self.f_size)(self.win, &mut l, &mut h);
+            #[cfg(target_os = "ios")]
+            {
+                extern "C" { fn of_window(w: *mut i32, h: *mut i32); }
+                of_window(&mut l, &mut h);
+            }
         }
         [l.max(0) as u32, h.max(0) as u32]
     }
@@ -729,6 +755,10 @@ impl App {
                 Err(e) => fatal(format!("SDL2: {e}")),
             }
         };
+        Self::with_window(sdl)
+    }
+
+    fn with_window(sdl: Option<Sdl>) -> Self {
         App {
             sdl,
             presented: 0,
@@ -781,7 +811,7 @@ impl App {
     /// Returns true if the player quits the game.
     fn menu(&mut self, vbl: u64, speed: &str) -> bool {
         let (Some(sdl), Some(engine_value)) = (self.sdl.as_mut(), self.engine_value.as_ref()) else { return false };
-        let computer = self.quit_pad.is_none();
+        let computer = !cfg!(target_os = "ios") && self.quit_pad.is_none();
         let mut menu = menu::Menu::new_value(computer, self.pad | BTN_SELECT | BTN_START, engine::front_screen().is_some());
         let (mut quit_value, mut open_value, mut held, mut size_value) = (false, true, 0u32, [0, 0]);
         // Game picture without the menu, for the thumbnail of a save.
@@ -863,8 +893,25 @@ impl App {
         let mut quit = false;
         let mut toggle = false;
         let mut save = false;
+        #[cfg(target_os = "ios")]
+        let mut preview = None;
         if let Some(sdl) = self.sdl.as_mut() {
             quit = sdl.poll(&mut keys);
+            #[cfg(target_os = "ios")]
+            match settings::ipad_options(|| unsafe { (sdl.f_pump)() }) {
+                2 => self.menu_request = true,
+                3 => { preview = save_states::request_value(save_states::new_value()); save = preview.is_some(); }
+                4 => {
+                    // Unwind generated game calls before replacing CPU, audio and rendering state.
+                    extern "C" { fn of_selected_slot() -> u32; }
+                    let k = unsafe { of_selected_slot() } as usize;
+                    match save_states::choose(&save_states::file_value(k)) {
+                        Ok(()) => { self.quit=true; act.quit=true; return; }
+                        Err(_) => save_states::announce("Quick save unavailable or damaged".to_owned()),
+                    }
+                }
+                _ => {}
+            }
             for sc in &keys {
                 match *sc {
                     SC_F1 => toggle = true,
@@ -872,7 +919,13 @@ impl App {
                     SC_F6 => { save_states::request_value(save_states::new_value()); save = true; }
                     SC_F11 => sdl.full_toggle_screen(),
                     SC_F2 => self.menu_request = true,
+                    #[cfg(not(target_os = "ios"))]
                     SC_ESCAPE => quit = true,
+                    #[cfg(target_os = "ios")]
+                    SC_ESCAPE => {
+                        extern "C" { fn of_pause(); }
+                        unsafe { of_pause(); }
+                    }
                     _ => {}
                 }
             }
@@ -887,7 +940,7 @@ impl App {
         // the game's own button: it skips the logos and leaves the title screen. Cross skips the logos too.
         let front = if engine::active_value() { engine::front_screen() } else { None };
         // Phones and handhelds show or have the buttons themselves.
-        engine::KEYBOARD_ONLY.store(self.quit_pad.is_none() && self.sdl.as_ref().is_some_and(|s| s.gc.is_null()), std::sync::atomic::Ordering::Relaxed);
+        engine::KEYBOARD_ONLY.store(!cfg!(target_os = "ios") && self.quit_pad.is_none() && self.sdl.as_ref().is_some_and(|s| s.gc.is_null()), std::sync::atomic::Ordering::Relaxed);
         let select_free = std::mem::replace(&mut self.select_free, self.pad & BTN_SELECT == 0);
         if self.pad & BTN_SELECT != 0 && select_free && engine::active_value() && !engine::game_in_pause() && (front.is_some() || engine::scene_in_course() != settings::Scene::Player) {
             self.menu_request = true;
@@ -925,6 +978,8 @@ impl App {
             let _ = std::fs::create_dir_all(&self.ppm_dir);
             format!("{}/vbl_{vbl:05}.ppm", self.ppm_dir)
         });
+        #[cfg(target_os = "ios")]
+        let ppm = preview.or(ppm);
         let sdl = self.sdl.as_ref();
         let size_value = sdl.map_or([0, 0], |s| s.window_size());
         // Speed of the game in the title, once per second (F1: title only).
@@ -940,6 +995,12 @@ impl App {
         if s >= 0.5 {
             self.fps = Some((now_value, shown_item, shown_item.saturating_sub(n) as f64 / s));
             self.measurements_value.refresh();
+            #[cfg(target_os = "ios")]
+            {
+                extern "C" { fn of_adjust(height: u16, speed: f64, fps: f64, target: u32); }
+                let c = settings::choice();
+                unsafe { of_adjust(c.lines_value, f.stats.speed_pct as f64, self.fps.unwrap().2, c.pace_smooth()); }
+            }
             if frontend::stats_stdout() { println!("PERF vbl={vbl} fps={:.0} speed={:.0}% gpu={} cpu={:.0}% ram={}MB", self.fps.map_or(0.0, |f| f.2), f.stats.speed_pct, self.measurements_value.gpu.map_or("?".into(), |g| format!("{g}%")), self.measurements_value.cpu, self.measurements_value.ram); }
         }
         let speed = format!("{:.0} FPS  GPU {} %  CPU {:.0} %  RAM {} {}", self.fps.map_or(0.0, |f| f.2), self.measurements_value.gpu.map_or("?".into(), |g| g.to_string()), self.measurements_value.cpu, self.measurements_value.ram, ui_text::megabytes());
@@ -1008,7 +1069,7 @@ fn main() {
         }
     }
     eprintln!("OpenFayth {}", env!("CARGO_PKG_VERSION"));
-    let command: Vec<String> = if cfg!(target_os = "android") { Vec::new() } else { std::env::args().collect() };
+    let command: Vec<String> = if cfg!(any(target_os = "android",target_os="ios")) { Vec::new() } else { std::env::args().collect() };
     if let Some(i) = command.iter().position(|a| a == "--extract-language") {
         let code = match command.get(i + 1) {
             Some(iso) => extract_language(iso),
@@ -1083,7 +1144,7 @@ fn main() {
 
     live_language::want(settings::choice().language);
     // Android asks from its own home screen; trials without a window never go on the internet.
-    if settings::choice().updates && (std::env::var_os("FFX_TEST_UPDATE").is_some() || !cfg!(target_os = "android") && std::env::var_os("FFX_PLAY_MAX_VBL").is_none()) { update::ask(|| ()); }
+    if !cfg!(target_os="ios") && settings::choice().updates && (std::env::var_os("FFX_TEST_UPDATE").is_some() || !cfg!(target_os = "android") && std::env::var_os("FFX_PLAY_MAX_VBL").is_none()) { update::ask(|| ()); }
     *ps2_rt::frontend::EACH_VBLANK.lock().unwrap() = Some(live_language::tick);
     let entry = match std::env::var("FFX_SNAPSHOT_LOAD") {
         Ok(p) => match c.snapshot_load(&p) {
@@ -1115,7 +1176,31 @@ fn main() {
         a.on_frame(f, act);
     });
 
+    #[cfg(not(target_os="ios"))]
     dispatch::call(&mut c, entry);
+    #[cfg(target_os="ios")]
+    {
+        let mut pc=entry;
+        loop {
+            dispatch::call(&mut c,pc);
+            let Some(path)=save_states::take_resume() else { break };
+            // Stop the renderer before overwriting RAM. Keep the SDL window and
+            // the RAM allocation stable for the lifetime of the app.
+            {
+                let mut screen=app.borrow_mut();
+                screen.engine_value=None;
+                *screen=App::with_window(screen.sdl.take());
+            }
+            c.steps_left=u64::MAX/2;
+            ps2_rt::frame_pacing::PASS.store(false,std::sync::atomic::Ordering::Relaxed);
+            if let Err(err)=c.snapshot_load(&path.to_string_lossy()) {
+                fatal(format!("Quick load failed: {err}"));
+            }
+            if let Some(iso)=c.iso.clone() { live_language::state_loaded(&mut c,&mut *iso.borrow_mut()); }
+            pc=c.pc;
+            eprintln!("QUICK restored vbl={} slot={:?}",c.vblank_frames,path.file_name());
+        }
+    }
 
     // Detaches the callback before reading the state: the `Rc` now has only one
     // owner, and the window is only destroyed after the final capture.

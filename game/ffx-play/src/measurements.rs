@@ -20,7 +20,22 @@ impl Measurements {
 }
 
 /// Total computing time and resident bytes.
-#[cfg(not(windows))]
+#[cfg(target_vendor = "apple")]
+fn processus() -> Option<(Duration, u64)> {
+    // SAFETY: the kernel writes to local structures with sizes specified by libc.
+    unsafe {
+        let mut usage: libc::rusage = std::mem::zeroed();
+        let mut info: libc::mach_task_basic_info_data_t = std::mem::zeroed();
+        let mut count = libc::MACH_TASK_BASIC_INFO_COUNT;
+        if libc::getrusage(libc::RUSAGE_SELF, &mut usage) != 0 ||
+            libc::task_info(libc::mach_task_self(), libc::MACH_TASK_BASIC_INFO,
+                std::ptr::addr_of_mut!(info).cast(), &mut count) != libc::KERN_SUCCESS { return None; }
+        let elapsed = |t: libc::timeval| Duration::new(t.tv_sec as u64, t.tv_usec as u32 * 1000);
+        Some((elapsed(usage.ru_utime) + elapsed(usage.ru_stime), info.resident_size))
+    }
+}
+
+#[cfg(not(any(windows, target_vendor = "apple")))]
 fn processus() -> Option<(Duration, u64)> {
     let state_value = std::fs::read_to_string("/proc/self/stat").ok()?;
     // The program name, in parentheses, may contain spaces.

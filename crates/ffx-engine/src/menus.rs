@@ -154,6 +154,10 @@ impl Drawing<'_> {
             5 => (9, if x > 0x200 { 0x1de } else { x.max(0) }, y.clamp(9, 0x197), MAIN_COLOR + 8),
             _ => return,
         };
+        // Target hands track projected actors. Menu hands stay in HUD space.
+        let scale=if mode==0 {1.0} else {crate::vertical()};
+        let x=(256.0+(x as f32-256.0)*scale).round() as i32;
+        let y=(208.0+(y as f32-208.0)*scale).round() as i32;
         self.main_de_menu(id, color_value, x, y);
     }
 

@@ -205,13 +205,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ffx-scenery"
-version = "0.1.0"
-dependencies = [
- "ffx-assets",
-]
-
-[[package]]
 name = "ffx-dispatch"
 version = "0.1.0"
 dependencies = [
@@ -251,6 +244,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "ffx-engine"
+version = "0.1.0"
+dependencies = [
+ "ffx-assets",
+ "ffx-fmv",
+ "ffx-models",
+ "ffx-packs",
+ "ffx-scenery",
+ "fontdue",
+ "wgpu",
+]
+
+[[package]]
 name = "ffx-fmv"
 version = "0.1.0"
 dependencies = [
@@ -258,32 +264,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "ffx-rewritten"
-version = "0.1.0"
-dependencies = [
- "ffx-assets",
- "ffx-engine",
- "ps2-rt",
-]
-
-[[package]]
 name = "ffx-models"
 version = "0.1.0"
 dependencies = [
  "ffx-assets",
-]
-
-[[package]]
-name = "ffx-engine"
-version = "0.1.0"
-dependencies = [
- "ffx-assets",
- "ffx-scenery",
- "ffx-fmv",
- "ffx-models",
- "ffx-packs",
- "fontdue",
- "wgpu",
 ]
 
 [[package]]
@@ -300,18 +284,36 @@ name = "ffx-play"
 version = "0.1.0"
 dependencies = [
  "ffx-assets",
- "ffx-scenery",
  "ffx-dispatch",
+ "ffx-engine",
  "ffx-fmv",
  "ffx-rewritten",
- "ffx-engine",
+ "ffx-scenery",
  "fontdue",
+ "foreign-types",
+ "libc",
  "libloading",
  "p2s-import",
  "png 0.18.1",
  "ps2-elf",
  "ps2-rt",
  "wgpu",
+]
+
+[[package]]
+name = "ffx-rewritten"
+version = "0.1.0"
+dependencies = [
+ "ffx-assets",
+ "ffx-engine",
+ "ps2-rt",
+]
+
+[[package]]
+name = "ffx-scenery"
+version = "0.1.0"
+dependencies = [
+ "ffx-assets",
 ]
 
 [[package]]
@@ -1513,6 +1515,7 @@ dependencies = [
  "arrayvec",
  "ash",
  "bitflags 2.13.2",
+ "block",
  "bytemuck",
  "cfg_aliases",
  "core-graphics-types",

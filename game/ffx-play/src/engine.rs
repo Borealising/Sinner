@@ -109,6 +109,15 @@ pub fn display_value(lib: &libloading::Library, window: *mut std::ffi::c_void) -
             interval: *lib.get(b"SDL_GL_SetSwapInterval\0").ok()?, exchange: *lib.get(b"SDL_GL_SwapWindow\0").ok()?,
             bind: *lib.get(b"SDL_GL_MakeCurrent\0").ok()?, context: std::cell::Cell::new(std::ptr::null_mut()) })) };
     }
+    #[cfg(target_os="ios")]
+    unsafe {
+        // SDL and UIKit run on the main thread. Keep the view alive for the game session.
+        extern "C" { fn ios_view(window: *mut std::ffi::c_void) -> *mut std::ffi::c_void; }
+        let view = std::ptr::NonNull::new(ios_view(window)).expect("SDL Metal view");
+        return Some(Display::System(Handles(RawDisplayHandle::UiKit(wgpu::rwh::UiKitDisplayHandle::new()),
+            RawWindowHandle::UiKit(wgpu::rwh::UiKitWindowHandle::new(view)))));
+    }
+    #[cfg(not(target_os="ios"))]
     handles_sdl(lib, window).map(Display::System)
 }
 
@@ -535,6 +544,12 @@ impl Thread {
     /// Sends the current state of the game with the current settings. Menu open: the game is stopped on a finished picture.
     pub fn redraw(&self, vbl: u64, ppm: Option<String>, window_size: [u32; 2], speed: &str, menu: Option<map::Image>, pump: &dyn Fn()) -> Result<(), String> {
         let mut choice = settings::choice();
+        #[cfg(target_os = "ios")]
+        {
+            extern "C" { fn of_height(height: u16) -> u16; }
+            choice.lines_value = unsafe { of_height(choice.lines_value) };
+            choice.fsr &= choice.lines_value > 416;
+        }
         // The skip picture is 4:3: black sides.
         if ps2_rt::frame_pacing::PASS.load(Ordering::Relaxed) && menu.is_some() { choice.wide_value = false; }
         let state_value = { let s = &mut *self.tracking.borrow_mut(); reading(&mut s.0, &mut s.1, speed, &choice) };
@@ -705,8 +720,8 @@ fn fill_value(scene: &InternalTarget, target_value: &InternalTarget) -> f32 {
 }
 
 /// Internal picture: game screen, stretched to 16:9, at the chosen resolution.
-fn target_value(m: &Engine, wide_value: bool, lines_value: u16) -> InternalTarget {
-    let [l, h] = settings::size_value(wide_value, lines_value);
+fn target_value(m: &Engine, framing: Choice, lines_value: u16) -> InternalTarget {
+    let [l, h] = framing.dimensions(lines_value);
     InternalTarget::aux_dimensions(m, l, h)
 }
 
@@ -807,6 +822,9 @@ fn loop_value(received: mpsc::Receiver<Request>, window: Option<Display>, progre
         Some(m) => (m, None),
         // `FFX_GLES`: OpenGL by default, also under Windows. Otherwise Vulkan, then OpenGL if the Vulkan driver is missing.
         None if std::env::var_os("FFX_GLES").is_some() => open_data(true, handles)?,
+        #[cfg(target_os="ios")]
+        None => open_data(false, handles)?,
+        #[cfg(not(target_os="ios"))]
         None => open_data(false, handles).or_else(|vulkan| {
             eprintln!("ENGINE Vulkan unavailable ({vulkan}): trying OpenGL");
             open_data(true, handles).map_err(|gl| format!("neither Vulkan ({vulkan}) nor OpenGL ({gl}) works"))
@@ -820,14 +838,16 @@ fn loop_value(received: mpsc::Receiver<Request>, window: Option<Display>, progre
         if n >= 300 || matches!(e, wgpu::Error::OutOfMemory { .. }) { panic!("graphics card: {e}"); }
     }));
     let mut choice = Choice { aniso: 1, hd: false, wide_value: false, ..settings::choice() };
-    let mut scene = target_value(&engine_value, false, choice.lines_value);
+    let mut scene = target_value(&engine_value, choice, choice.lines_value);
     // Game filters: applied to the internal picture, before the generics and the messages.
-    let (mut filters, mut filtered) = (Post::new_value(&engine_value, ffx_engine::FORMAT), target_value(&engine_value, false, choice.lines_value));
+    let (mut filters, mut filtered) = (Post::new_value(&engine_value, ffx_engine::FORMAT), target_value(&engine_value, choice, choice.lines_value));
     // Settings menu: its layer and the composed picture, created at the first opening.
     let mut menu_layer: Option<(Interface, InternalTarget)> = None;
     let mut shadows_value: Option<ffx_engine::shadows::Shadows> = None;
     let mut waves = Waves::new_value(&engine_value);
     let mut film = ReaderFilm::default();
+    #[cfg(target_os="ios")]
+    let mut scaler = None;
     let mut post = Post::new_value(&engine_value, screen.as_ref().map_or(ffx_engine::FORMAT, |e| e.format()));
     eprintln!("ENGINE native: {}; scene {}x{}; {}", engine_value.name_value, scene.width_value, scene.height_value, if screen.is_some() || with_sdl { "window" } else { "offscreen" });
     let anime = SceneryAnime::new_value(&engine_value)?;
@@ -857,6 +877,8 @@ fn loop_value(received: mpsc::Receiver<Request>, window: Option<Display>, progre
     let mut last_filtered = false;
     let (mut floors, mut last_floor): (std::collections::HashMap<u32, InternalTarget>, u32) = Default::default();
     let mut displays_rates = 0u32;
+    #[cfg(target_os="ios")]
+    let trace_present=std::env::var_os("OF_PRESENT_TRACE").map(|_| std::time::Instant::now());
     // Last complete scene: redrawn when the game freezes it. True: it is the previous picture.
     let (mut kept, mut scene_before) = (None::<ImageState>, false);
     // Tests: `FFX_ENGINE_WITHOUT` removes layers (f 2D backgrounds, d scenery, p characters, t translucent scenery, e effects, s spells, i interface).
@@ -895,18 +917,22 @@ fn loop_value(received: mpsc::Receiver<Request>, window: Option<Display>, progre
         scene_before = sharp;
         let post_guard = sharp.then(|| d.state_value.post.clone());
         // Settings changed, or a screen that only exists in 4:3. During the fade to the menu, the scene's format stays.
-        let wanted = Choice { wide_value: d.choice.wide_value && (d.state_value.wide_value || freeze.is_some() && choice.wide_value), ..d.choice };
-        if [scene.width_value, scene.height_value] != settings::size_value(wanted.wide_value, wanted.lines_scene()) {
-            scene = target_value(&engine_value, wanted.wide_value, wanted.lines_scene());
+        let wanted = Choice { expand_y: d.choice.expand_y && d.state_value.framing == Framing::Game,
+            wide_value: d.choice.wide_value && (d.state_value.wide_value || freeze.is_some() && choice.wide_value), ..d.choice };
+        if [scene.width_value, scene.height_value] != wanted.dimensions(wanted.lines_scene()) {
+            scene = target_value(&engine_value, wanted, wanted.lines_scene());
             eprintln!("ENGINE scene {}x{} (vbl {})", scene.width_value, scene.height_value, d.vbl);
         }
         // Sharp font: the text is placed on a picture of at least 720 lines.
         let fine = if wanted.font_value > 0 { wanted.lines_value.max(720) } else { wanted.lines_value };
-        if [filtered.width_value, filtered.height_value] != settings::size_value(wanted.wide_value, fine) {
-            filtered = target_value(&engine_value, wanted.wide_value, fine);
+        if [filtered.width_value, filtered.height_value] != wanted.dimensions(fine) {
+            filtered = target_value(&engine_value, wanted, fine);
             last_filtered = false;
         }
-        ffx_engine::rule_wide(wanted.wide_value);
+        if (wanted.wide_value,wanted.wide_ten,wanted.expand_y)!=(choice.wide_value,choice.wide_ten,choice.expand_y) {
+            eprintln!("CAMERA vbl={} aspect={:.4} output={:.4} expanded={} scene={}x{}", d.vbl,wanted.camera_aspect(),wanted.output_aspect(),wanted.expanded(),scene.width_value,scene.height_value);
+        }
+        ffx_engine::set_projection(wanted.camera_aspect(),wanted.expanded());
         if wanted.aniso != choice.aniso {
             engine_value.rule_anisotropy(wanted.aniso);
             REDUCED.store(wanted.aniso != 1, Ordering::Relaxed);
@@ -923,7 +949,7 @@ fn loop_value(received: mpsc::Receiver<Request>, window: Option<Display>, progre
         // FPS: at the edge of the displayed picture, which overflows the interface in 16:9. Removed before keeping the scene: a pause
         // redraws others.
         if let (Some(q), true) = (&mut fps[0], choice.wide_value) {
-            let edge = (ffx_engine::WIDTH_169 as f32 - 512.0) / 2.0 * if q.corners[0][0] < 256.0 { -1.0 } else { 1.0 };
+            let edge = (512.0 / ffx_engine::hud_scale() - 512.0) / 2.0 * if q.corners[0][0] < 256.0 { -1.0 } else { 1.0 };
             for c in &mut q.corners { c[0] += edge; }
         }
         let on_top = fps.iter().flatten().count();
@@ -931,10 +957,10 @@ fn loop_value(received: mpsc::Receiver<Request>, window: Option<Display>, progre
         post.smooth = choice.smooth;
         (post.fsr, filters.fsr) = (choice.fsr, choice.fsr);
         // Painted scenery, film or title screen: 4:3 picture, whose sides are filled to keep a 16:9 screen.
-        post.widen = d.choice.wide_value && !choice.wide_value;
+        post.widen = d.choice.wide_value && !d.choice.expand_y && !choice.wide_value;
         post.title = match front_screen() { Some(Front::Title) => 1, Some(Front::Logos) => 2, None => 0 };
         filters.title = post.title;
-        let aspect = if choice.wide_value { 16.0 / 9.0 } else { 4.0 / 3.0 };
+        let aspect = choice.output_aspect();
         if current_value.as_ref().map(|c| c.0) != Some(d.state_value.id_map) {
             let t = std::time::Instant::now();
             let c = match charge(&mut iso, &mut advance_value, &engine_value, &anime, &common_value, &d.state_value) { Ok(c) => Some(c), Err(e) => { eprintln!("ENGINE map {} vbl {}: {e}", d.state_value.id_map, d.vbl); None } };
@@ -1195,11 +1221,11 @@ fn loop_value(received: mpsc::Receiver<Request>, window: Option<Display>, progre
         if d.between {} else if blur || blur_spells || previous_mist { filters.remember(&engine_value, final_value); } else { filters.previous_forget(); }
         let final_value = if let Some(image) = &d.menu {
             let k = choice.lines_value.max(720);
-            if menu_layer.as_ref().is_some_and(|c| [c.1.width_value, c.1.height_value] != settings::size_value(choice.wide_value, k)) { menu_layer = None; }
+            if menu_layer.as_ref().is_some_and(|c| [c.1.width_value, c.1.height_value] != choice.dimensions(k)) { menu_layer = None; }
             let (layer_value, composed) = menu_layer.get_or_insert_with(|| {
                 let mut i = Interface::new_data(&engine_value);
                 i.add_atlas(&engine_value, image);
-                (i, target_value(&engine_value, choice.wide_value, k))
+                (i, target_value(&engine_value, choice, k))
             });
             layer_value.replace_atlas(&engine_value, 1, image);
             layer_value.prepare(&engine_value, &[ElementInterface { atlas: 1, corners: [[0.0, 0.0], [512.0, 0.0], [0.0, 416.0], [512.0, 416.0]], uv: [0.0, 0.0, 1.0, 1.0], colors: [[128, 128, 128, if image.rgba[3] == 255 { 128 } else { 64 }]; 4],
@@ -1223,8 +1249,24 @@ fn loop_value(received: mpsc::Receiver<Request>, window: Option<Display>, progre
                 match e.image_next(&engine_value.device) {
                     Ok(image) => {
                         let parameters = ParametersPost { aspect, ..Default::default() };
+                        #[cfg(target_os="ios")]
+                        let final_value = {
+                            let mode = if choice.fsr { 0 } else { spatial::filter() };
+                            post.display_filter = if mode<=4 {mode} else {0};
+                            if mode!=0 { post.smooth=false; }
+                            if mode==5 {
+                                scaler.get_or_insert_with(spatial::Scaler::default).apply(&engine_value,final_value,aspect,e.size_value())
+                            } else {
+                                scaler=None;
+                                final_value
+                            }
+                        };
                         post.apply(&engine_value, final_value, &parameters, &Presentation::view_value(&image), e.size_value());
                         image.present();
+                        #[cfg(target_os="ios")]
+                        if let Some(start)=trace_present {
+                            eprintln!("PRESENT {} {} {} {}",start.elapsed().as_micros(),d.vbl,d.state_value.battle as u8,d.between as u8);
+                        }
                     }
                     Err(error_value) => { displays_rates += 1; if displays_rates <= 10 { eprintln!("ENGINE present vbl {}: {error_value}", d.vbl); } }
                 }
@@ -1587,5 +1629,52 @@ pub fn handles_sdl(lib: &libloading::Library, window: *mut std::ffi::c_void) -> 
         6 => Some(Handles(RawDisplayHandle::Wayland(wgpu::rwh::WaylandDisplayHandle::new(pointer(0)?)), RawWindowHandle::Wayland(wgpu::rwh::WaylandWindowHandle::new(pointer(1)?)))),
         9 => Some(Handles(RawDisplayHandle::Android(wgpu::rwh::AndroidDisplayHandle::new()), RawWindowHandle::AndroidNdk(wgpu::rwh::AndroidNdkWindowHandle::new(pointer(0)?)))),
         other_value => { eprintln!("ENGINE SDL video system {other_value} has no direct display: offscreen rendering"); None }
+    }
+}
+
+#[cfg(target_os = "ios")]
+mod spatial {
+    use super::*;
+    use foreign_types::ForeignType;
+    use std::ffi::c_void;
+    extern "C" {
+        fn of_spatial(input: *mut c_void, output: *mut c_void) -> bool;
+        fn of_filter() -> u8;
+    }
+    pub fn filter() -> u8 { unsafe { of_filter() } }
+    #[derive(Default)]
+    pub struct Scaler {
+        target: Option<InternalTarget>,
+        failed: bool,
+    }
+    impl Drop for Scaler {
+        fn drop(&mut self) {
+            unsafe { of_spatial(std::ptr::null_mut(), std::ptr::null_mut()); }
+        }
+    }
+    impl Scaler {
+        pub fn apply<'a>(&'a mut self, m: &Engine, source: &'a InternalTarget, aspect: f32, size: [u32;2]) -> &'a InternalTarget {
+            if self.failed { return source; }
+            let h = size[1].min((size[0] as f32 / aspect).round() as u32);
+            let w = size[0].min((h as f32 * aspect).round() as u32);
+            if w <= source.width_value || h <= source.height_value { return source; }
+            if self.target.as_ref().is_none_or(|t| t.width_value!=w || t.height_value!=h) {
+                self.target=Some(InternalTarget::spatial_target(m,w,h));
+            }
+            let out=self.target.as_ref().unwrap();
+            // wgpu 24 keeps the Metal command queue private. Finish its writes before
+            // handing textures to the MetalFX queue, which completes before we sample.
+            let _ = m.device.poll(wgpu::Maintain::Wait);
+            // SAFETY: both objects stay alive here and MetalFX never owns the handles.
+            let handle = |tex: &wgpu::Texture| unsafe {
+                tex.as_hal::<wgpu::hal::api::Metal, _, _>(|t| t.map(|t| t.raw_handle().as_ptr().cast::<c_void>()))
+            };
+            if let (Some(a),Some(b))=(handle(&source.texture),handle(&out.texture)) {
+                if unsafe { of_spatial(a,b) } { return out; }
+            }
+            self.failed=true;
+            eprintln!("MetalFX failed, using bilinear presentation");
+            source
+        }
     }
 }

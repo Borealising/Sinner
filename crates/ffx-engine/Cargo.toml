@@ -14,4 +14,4 @@ ffx-scenery = { path = "../ffx-scenery" }
 ffx-packs = { path = "../ffx-packs" }
 # Crisp fonts (player option).
 fontdue = "0.9"
-wgpu = { version = "24", default-features = false, features = ["wgsl"] }
+wgpu = { version = "24", default-features = false, features = ["wgsl", "metal"] }

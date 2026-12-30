@@ -592,6 +592,9 @@ struct AudioSpec {
 impl SdlAudio {
     /// Opens an S16 stereo 48 kHz output device (queue).
     pub fn open() -> Result<Self, String> {
+        #[cfg(target_os = "ios")]
+        let lib: libloading::Library = libloading::os::unix::Library::this().into();
+        #[cfg(not(target_os = "ios"))]
         let lib = ["libSDL2-2.0.so.0", "libSDL2.so", "SDL2.dll", "libSDL2.dylib"]
             .iter()
             .find_map(|n| unsafe { libloading::Library::new(n).ok() })

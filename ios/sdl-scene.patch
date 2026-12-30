@@ -1,0 +1,36 @@
+diff --git a/src/video/uikit/SDL_uikitappdelegate.m b/src/video/uikit/SDL_uikitappdelegate.m
+index 31b114a..8191f29 100644
+--- a/src/video/uikit/SDL_uikitappdelegate.m
++++ b/src/video/uikit/SDL_uikitappdelegate.m
+@@ -414,7 +414,7 @@ static UIImage *SDL_LoadLaunchImageNamed(NSString *name, int screenh)
+ {
+     NSBundle *bundle = [NSBundle mainBundle];
+
+-#ifdef SDL_IPHONE_LAUNCHSCREEN
++#if 0 /* UIKit manages the scene launch screen. */
+     /* The normal launch screen is displayed until didFinishLaunching returns,
+      * but SDL_main is called after that happens and there may be a noticeable
+      * delay between the start of SDL_main and when the first real frame is
+@@ -470,7 +470,7 @@ static UIImage *SDL_LoadLaunchImageNamed(NSString *name, int screenh)
+                         SDL_IdleTimerDisabledChanged, NULL);
+
+     SDL_SetMainReady();
+-    [self performSelector:@selector(postFinishLaunch) withObject:nil afterDelay:0.0];
++    /* The scene delegate schedules postFinishLaunch after connection. */
+
+     return YES;
+ }
+diff --git a/src/video/uikit/SDL_uikitwindow.m b/src/video/uikit/SDL_uikitwindow.m
+index 0e0ea05..e22bf6d 100644
+--- a/src/video/uikit/SDL_uikitwindow.m
++++ b/src/video/uikit/SDL_uikitwindow.m
+@@ -207,7 +207,8 @@ int UIKit_CreateWindow(_THIS, SDL_Window *window)
+
+         /* ignore the size user requested, and make a fullscreen window */
+         /* !!! FIXME: can we have a smaller view? */
+-        uiwindow = [[SDL_uikitwindow alloc] initWithFrame:data.uiscreen.bounds];
++        extern UIWindowScene *FaythWindowScene(void);
++        uiwindow = [[SDL_uikitwindow alloc] initWithWindowScene:FaythWindowScene()];
+
+         /* put the window on an external display if appropriate. */
+         if (data.uiscreen != [UIScreen mainScreen]) {

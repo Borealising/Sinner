@@ -222,7 +222,7 @@ impl Interface {
     /// Same, following the edges of a wide image; the last `fixes` elements stay in place.
     pub fn prepare_framed(&mut self, m: &Engine, file: &[ElementInterface], framing: Framing, fixes: usize) {
         self.receive_pack(m);
-        let tighten = crate::tighten();
+        let tighten = crate::hud_scale();
         if self.uniform.1 != tighten {
             self.uniform.1 = tighten;
             m.file.write_buffer(&self.uniform.0, 0, bytes_value(&[SCREEN_LOGICAL[0], SCREEN_LOGICAL[1], tighten, 0.0]));

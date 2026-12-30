@@ -7,7 +7,7 @@ use std::sync::{atomic::{AtomicBool, Ordering::Relaxed}, Mutex};
 
 /// Player choices. `aniso`: 1 = original filter.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Choice { /** Rows of the internal picture: see `RESOLUTIONS`. */ pub lines_value: u16, pub wide_value: bool, pub smooth: bool, pub aniso: u16, /** Textures of the player's pack. */ pub hd: bool, /** Shadows cast by the game's light. */ pub shadows_value: bool, pub shadow: ffx_engine::shadows::Choice, /** Scene computed one notch lower, then enlarged by FSR 1. */ pub fsr: bool, /** FPS corner, 0 = hidden: see `COINS`. */ pub fps: u8, /** Shows during the logos how to open the menu. */ pub menu_hint: bool, /** Ask at the start whether a newer version exists. */ pub updates: bool, /** Text font: 0 = the game's, otherwise `police_nette::NAMES`. */ pub font_value: u8, /** Where that font applies: subtitles, menus, icons and damage. */ pub font_scope: [bool; 3], /** Pictures per second displayed, with in-between pictures; 0 = the game's own. */ pub smooth_value: u16, /** Volumes in percent: master, music, sound effects, voices. */ pub volumes: [u8; 4], /** Japanese voices, if their file is there: see `ffx_assets::language_value`. */ pub japanese_value: bool, /** Text language: 0 = the disc's, else `Language::id` of a pack; applied at once, see `live_language`. */ pub language: u8, /** Mods: see `Mods`. */ pub mods: Mods }
+pub struct Choice { /** Rows of the internal picture: see `RESOLUTIONS`. */ pub lines_value: u16, pub wide_value: bool, pub wide_ten: bool, pub expand_y: bool, pub smooth: bool, pub aniso: u16, /** Textures of the player's pack. */ pub hd: bool, /** Shadows cast by the game's light. */ pub shadows_value: bool, pub shadow: ffx_engine::shadows::Choice, /** Scene computed one notch lower, then enlarged by FSR 1. */ pub fsr: bool, /** FPS corner, 0 = hidden: see `COINS`. */ pub fps: u8, /** Shows during the logos how to open the menu. */ pub menu_hint: bool, /** Ask at the start whether a newer version exists. */ pub updates: bool, /** Text font: 0 = the game's, otherwise `police_nette::NAMES`. */ pub font_value: u8, /** Where that font applies: subtitles, menus, icons and damage. */ pub font_scope: [bool; 3], /** Pictures per second displayed, with in-between pictures; 0 = the game's own. */ pub smooth_value: u16, /** Volumes in percent: master, music, sound effects, voices. */ pub volumes: [u8; 4], /** Japanese voices, if their file is there: see `ffx_assets::language_value`. */ pub japanese_value: bool, /** Text language: 0 = the disc's, else `Language::id` of a pack; applied at once, see `live_language`. */ pub language: u8, /** Mods: see `Mods`. */ pub mods: Mods }
 
 /// Optional aids: they change the game's rules. `encounters` and `speed` in percent.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -74,6 +74,19 @@ pub fn textures_folder() -> std::path::PathBuf {
 }
 
 impl Choice {
+    pub fn camera_aspect(&self) -> f32 {
+        if !self.wide_value { 4.0/3.0 } else if self.wide_ten { 1.6 } else { 16.0/9.0 }
+    }
+    pub fn expanded(&self) -> bool { self.wide_value && self.expand_y }
+    pub fn output_aspect(&self) -> f32 {
+        if self.expanded() { 4.0/3.0 } else { self.camera_aspect() }
+    }
+    pub fn dimensions(&self, rows:u16) -> [u32;2] {
+        if self.wide_value && self.wide_ten && !self.expand_y {
+            [if rows==416 {614} else {rows as u32*8/5},rows as u32]
+        } else { size_value(self.wide_value && !self.expand_y,rows) }
+    }
+
     /// Start: `FFX_NATIVE_SCALE` and `FFX_169`, then the kept choices, which take precedence.
     fn read_data(text_value: &str, mut c: Choice) -> Choice {
         for line_value in text_value.lines() {
@@ -81,6 +94,8 @@ impl Choice {
             let Ok(v) = v.trim().parse::<u32>() else { continue };
             match name_value.trim() {
                 "resolution" => c.lines_value = lines_value(v),
+                "wide_ten" => c.wide_ten = v != 0,
+                "expand_y" => c.expand_y = v != 0,
                 "widescreen" => c.wide_value = v != 0,
                 "antialias" => c.smooth = v != 0,
                 "anisotropy" => c.aniso = [1, 2, 4, 8, 16].into_iter().rfind(|&n| n <= v as u16).unwrap_or(1),
@@ -128,6 +143,7 @@ impl Choice {
         format!("resolution={}\nwidescreen={}\nantialias={}\nanisotropy={}\nhd_textures={}\nshadows={}\nfsr={}\nfps_counter={}\nmenu_hint={}\ncheck_updates={}\nfont={}\nframe_rate={}\njapanese_voices={}\nlanguage={}\n", self.lines_value, self.wide_value as u8, self.smooth as u8, self.aniso, self.hd as u8, self.shadows_value as u8, self.fsr as u8, self.fps, self.menu_hint as u8, self.updates as u8, self.font_value, self.smooth_value, self.japanese_value as u8, self.language) + &std::iter::zip(VOLUMES, self.volumes).map(|(n, v)| format!("{n}={v}\n")).collect::<String>()
             + &format!("shadows_on_characters={}\nshadows_by_characters={}\nshadows_by_scenery={}\nshadow_strength={}\n", self.shadow.on_characters as u8, self.shadow.of_characters as u8, self.shadow.of_scenery as u8, self.shadow.force)
             + &format!("mod_encounters={}\nmod_sensor={}\nmod_ap_all={}\nmod_detailed={}\nmod_skip={}\nmod_speed={}\nmod_buttons={}\nmod_damage={}\nmod_defense={}\nmod_ap={}\nmod_enemies={}\n", m.encounters, m.sensor as u8, m.ap_all as u8, m.detailed as u8, m.skip_value as u8, m.speed, m.buttons_value, m.damage, m.defense, m.ap, m.enemies)
+            + &format!("wide_ten={}\nexpand_y={}\n", self.wide_ten as u8, self.expand_y as u8)
             + &format!("font_subtitles={}\nfont_menus={}\nfont_icons={}\n", self.font_scope[0] as u8, self.font_scope[1] as u8, self.font_scope[2] as u8)
     }
 }
@@ -147,7 +163,7 @@ pub fn languages() -> &'static (Option<Language>, Vec<Language>) {
 /// Choices in force.
 pub fn choice() -> Choice {
     *CHOICE.lock().unwrap().get_or_insert_with(|| {
-        let depart = Choice { lines_value: lines_value(std::env::var("FFX_NATIVE_SCALE").ok().and_then(|v| v.parse().ok()).unwrap_or(1)), wide_value: *ps2_rt::FFX_169, smooth: false, aniso: 1, fps: 0, menu_hint: true, updates: true, font_value: 0, font_scope: [true; 3], smooth_value: 0, volumes: [100; 4], japanese_value: false, language: 0, hd: false, shadows_value: false, shadow: Default::default(), fsr: false, mods: Mods::NONE };
+        let depart = Choice { lines_value: lines_value(std::env::var("FFX_NATIVE_SCALE").ok().and_then(|v| v.parse().ok()).unwrap_or(1)), wide_value: *ps2_rt::FFX_169, wide_ten: false, expand_y: false, smooth: false, aniso: 1, fps: 0, menu_hint: true, updates: true, font_value: 0, font_scope: [true; 3], smooth_value: 0, volumes: [100; 4], japanese_value: false, language: 0, hd: false, shadows_value: false, shadow: Default::default(), fsr: false, mods: Mods::NONE };
         let c = { crate::earlier::carry_over(&file_value(), &crate::save_states::folder()); std::fs::read_to_string(file_value()) }.map_or(depart, |t| Choice::read_data(&t, depart));
         apply(&c);
         c
@@ -297,9 +313,17 @@ mod tests {
 
     #[test]
     fn choice_guards_and_reread() {
-        let d = Choice { lines_value: 416, wide_value: false, smooth: false, aniso: 1, fps: 0, menu_hint: true, updates: true, font_value: 0, font_scope: [true; 3], smooth_value: 0, volumes: [100; 4], japanese_value: false, language: 0, hd: false, shadows_value: false, shadow: Default::default(), fsr: false, mods: Mods::NONE };
-        let c = Choice { lines_value: 1080, wide_value: true, smooth: true, aniso: 8, fps: 4, menu_hint: false, updates: false, font_value: 8, font_scope: [false, true, false], smooth_value: 144, volumes: [0, 50, 100, 10], japanese_value: true, language: 3, hd: true, shadows_value: true, shadow: ffx_engine::shadows::Choice { on_characters: true, of_characters: false, of_scenery: false, force: 2 }, fsr: true, mods: Mods { encounters: 0, sensor: true, ap_all: true, damage: 150, defense: 200, ap: 1000, enemies: 50, detailed: true, skip_value: true, speed: 200, buttons_value: BTN_L3 } };
+        let d = Choice { lines_value: 416, wide_value: false, wide_ten: false, expand_y: false, smooth: false, aniso: 1, fps: 0, menu_hint: true, updates: true, font_value: 0, font_scope: [true; 3], smooth_value: 0, volumes: [100; 4], japanese_value: false, language: 0, hd: false, shadows_value: false, shadow: Default::default(), fsr: false, mods: Mods::NONE };
+        let c = Choice { lines_value: 1080, wide_value: true, wide_ten: true, expand_y: true, smooth: true, aniso: 8, fps: 4, menu_hint: false, updates: false, font_value: 8, font_scope: [false, true, false], smooth_value: 144, volumes: [0, 50, 100, 10], japanese_value: true, language: 3, hd: true, shadows_value: true, shadow: ffx_engine::shadows::Choice { on_characters: true, of_characters: false, of_scenery: false, force: 2 }, fsr: true, mods: Mods { encounters: 0, sensor: true, ap_all: true, damage: 150, defense: 200, ap: 1000, enemies: 50, detailed: true, skip_value: true, speed: 200, buttons_value: BTN_L3 } };
         assert_eq!(Choice::read_data(&c.text_value(), d), c);
+        assert_eq!(c.dimensions(720), [960, 720]);
+        assert_eq!(c.camera_aspect(), 1.6);
+        assert_eq!(c.output_aspect(), 4.0 / 3.0);
+        let wide = Choice { expand_y: false, ..c };
+        assert_eq!(wide.dimensions(720), [1152, 720]);
+        assert_eq!(wide.dimensions(416), [614, 416]);
+        assert_eq!(Choice { wide_ten: false, ..wide }.dimensions(720), [1280, 720]);
+        assert_eq!(Choice { wide_value: false, ..c }.camera_aspect(), 4.0 / 3.0);
         // Damaged file: bounds respected, the rest ignored.
         assert_eq!(Choice::read_data("resolution=99999\nanisotropy=5\nwidescreen=oui\n???", d), Choice { lines_value: 2160, aniso: 4, ..d });
         for (lu, guard_value) in [(1, 416), (2, 720), (4, 1440), (99, 416), (720, 720), (1079, 720)] { assert_eq!(Choice::read_data(&format!("resolution={lu}"), d).lines_value, guard_value); }
@@ -363,4 +387,37 @@ mod tests {
         let only = Mods { buttons_value: BTN_L3, ..m };
         assert_eq!([BTN_L3, BTN_L3, 0, BTN_L3].map(|b| d.turn(b, &only)), [(BTN_L3, true), (BTN_L3, false), (0, false), (BTN_L3, true)]);
     }
+}
+
+// UIKit owns its pending edits. Only the game thread may publish a Choice.
+// Reuse the file parser so both menus use identical bounds and persistence.
+#[cfg(target_os = "ios")]
+pub fn ipad_options(pump: impl Fn()) -> i32 {
+    use std::ffi::{c_char, CStr, CString};
+    extern "C" {
+        fn of_request() -> i32;
+        fn of_present(mode: i32, settings: *const c_char, packs: u32, voices: bool);
+        fn of_result() -> i32;
+        fn of_changes() -> *const c_char;
+    }
+    let mode = unsafe { of_request() };
+    if mode == 0 { return 0; }
+    let original = choice();
+    let text = CString::new(original.text_value()).unwrap();
+    let packs = languages().1.iter().fold(0u32, |bits, l| bits | 1 << l.id());
+    unsafe { of_present(mode, text.as_ptr(), packs, ffx_assets::voices::available()); }
+    let action = loop {
+        let n = unsafe { of_result() };
+        if n != 0 { break n; }
+        pump();
+        std::thread::sleep(std::time::Duration::from_millis(7));
+    };
+    // The Objective-C owner retains this UTF-8 buffer through the next presentation.
+    let changes = unsafe { CStr::from_ptr(of_changes()) }.to_string_lossy();
+    if !changes.is_empty() {
+        let next = Choice::read_data(&changes, original);
+        rule(next);
+        eprintln!("iPad options {}p wide={} fsr={} rate={} aniso={} font={}", next.lines_value, next.wide_value, next.fsr, next.smooth_value, next.aniso, next.font_value);
+    }
+    action
 }

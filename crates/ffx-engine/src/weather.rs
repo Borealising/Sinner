@@ -158,7 +158,7 @@ impl HalosLayer {
         self.batches.clear();
         let mut data_value: Vec<Instance> = Vec::with_capacity(halos.len().min(HALOS_MAX));
         let tighten = crate::tighten();
-        let ndc = |x: f32, y: f32| [(x - crate::CENTER) * 2.0 * tighten / screen[0], -(y - crate::CENTER) * 2.0 / screen[1]];
+        let ndc = |x: f32, y: f32| [(x - crate::CENTER) * 2.0 * tighten / screen[0], -(y - crate::CENTER) * 2.0 * crate::vertical() / screen[1]];
         for h in halos.iter().take(HALOS_MAX) {
             let s = &h.sprite;
             let key_value = s.tex0 & KEY;
@@ -167,10 +167,10 @@ impl HalosLayer {
             let scale_value = [26, 30].map(|d| (1u32 << ((s.tex0 >> d) & 15)) as f32);
             let (source, rect) = h.source.map_or(([0.0; 4], [0.0; 4]), |q| {
                 let [x, y] = ndc(q.x, q.y);
-                ([x, y, q.z, 0.0], [q.l * tighten / screen[0], q.h / screen[1], q.l.min(POINTS_MAX), q.h.min(POINTS_MAX)])
+                ([x, y, q.z, 0.0], [q.l * tighten / screen[0], q.h * crate::vertical() / screen[1], q.l.min(POINTS_MAX), q.h.min(POINTS_MAX)])
             });
             let n = data_value.len() as u32;
-            data_value.push(Instance { corners: s.corners.map(|[x, y, z, w]| [(x - crate::CENTER * w) * 2.0 * tighten / screen[0], -(y - crate::CENTER * w) * 2.0 / screen[1], z / 16_777_216.0, w]),
+            data_value.push(Instance { corners: s.corners.map(|[x, y, z, w]| [(x - crate::CENTER * w) * 2.0 * tighten / screen[0], -(y - crate::CENTER * w) * 2.0 * crate::vertical() / screen[1], z / 16_777_216.0, w]),
                 uv: crate::effects::frame_uv(s, scale_value, *size_value), colors: s.colors, source, rect });
             let mode = match s.blend_value { 0x44 => 1, 0x42 => 2, _ => 0 };
             match self.batches.last_mut() {

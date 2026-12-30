@@ -1,0 +1,66 @@
+#import <UIKit/UIKit.h>
+extern int SDL_UIKitRunApp(int, char **, int (*)(int,char **));
+extern void openfayth_run(void);
+static int play(int argc,char **argv) {
+    @autoreleasepool {
+        NSString *folder = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+        if (chdir(folder.fileSystemRepresentation)) return 1;
+        freopen("session.log","w",stderr);
+        setbuf(stderr,NULL);
+        dup2(fileno(stderr),STDOUT_FILENO); setbuf(stdout,NULL);
+        if(access("game.iso",R_OK)) {fprintf(stderr,"Missing Documents/game.iso\n"); return 2;}
+        setenv("FFX_ISO",[folder stringByAppendingPathComponent:@"game.iso"].fileSystemRepresentation,1);
+        setenv("FFX_PLAY_FULLSCREEN","1",1);
+        setenv("FFX_PLAY_STATS_STDOUT","1",1);
+        // A state reload needs a fresh process. Consume the request only once.
+        NSString *path = [NSString stringWithContentsOfFile:@"resume.txt" encoding:NSUTF8StringEncoding error:NULL];
+        if (path) {
+            unlink("resume.txt");
+            if ([path hasPrefix:@"states/"] && ![path.pathComponents containsObject:@".."] && !access(path.fileSystemRepresentation,R_OK))
+                setenv("FFX_SNAPSHOT_LOAD",path.fileSystemRepresentation,1);
+        }
+        setenv("RUST_BACKTRACE","1",1);
+        openfayth_run();
+        return 0;
+    }
+}
+int main(int argc,char **argv) { return SDL_UIKitRunApp(argc,argv,play); }
+
+extern void *SDL_Metal_CreateView(void *);
+extern void *SDL_Metal_GetLayer(void *);
+static void *metalLayer;
+extern void of_attach(UIView *,UIView *);
+extern UIView *of_pad(CGRect);
+void *ios_layer(void) { return metalLayer; }
+void *ios_view(void *window) {
+    static void *view;
+    if (!view) {
+        view=SDL_Metal_CreateView(window);
+        if (!view) return NULL;
+        metalLayer=SDL_Metal_GetLayer(view);
+        UIView *v=(__bridge UIView *)view;
+        UIView *controls=of_pad(v.bounds);
+        [v addSubview:controls];
+        of_attach(v,controls);
+        fprintf(stderr,"Metal view %.0fx%.0f\n",v.bounds.size.width,v.bounds.size.height);
+    }
+    return view;
+}
+
+static UIWindowScene *currentScene;
+UIWindowScene *FaythWindowScene(void) { return currentScene; }
+
+@interface FaythSceneDelegate : UIResponder<UIWindowSceneDelegate>
+@property(nonatomic, strong) UIWindow *window;
+@end
+@implementation FaythSceneDelegate
+- (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session options:(UISceneConnectionOptions *)options {
+    currentScene = (UIWindowScene *)scene;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        id delegate = UIApplication.sharedApplication.delegate;
+        [delegate performSelector:NSSelectorFromString(@"postFinishLaunch") withObject:nil afterDelay:0];
+    });
+}
+- (void)sceneWillResignActive:(UIScene *)scene { extern void of_pause(void); of_pause(); }
+@end

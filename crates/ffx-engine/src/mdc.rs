@@ -234,7 +234,7 @@ fn outside_drawing(p: &[Homogeneous; 3], bounds: &[[f32; 4]; 3]) -> bool {
     let extent = |k: usize| p.iter().map(|c| c[k] / c[3] - bounds[0][k]).fold((f32::MAX, f32::MIN), |(a, b), v| (a.min(v), b.max(v)));
     let (inside_value, outside, depth_value) = (bounds[1][3].abs(), bounds[2][3].abs(), bounds[0][3].abs());
     let (z0, z1) = extent(2);
-    (0..2).any(|k| { let (a, b) = extent(k); let inside_value = if k == 0 { inside_value / crate::tighten() } else { inside_value }; b < -inside_value || a > inside_value || b > outside || a < -outside }) || z1 < -depth_value || z0 > depth_value
+    (0..2).any(|k| { let (a, b) = extent(k); let inside_value = if k == 0 { inside_value / crate::tighten() } else { inside_value / crate::vertical() }; b < -inside_value || a > inside_value || b > outside || a < -outside }) || z1 < -depth_value || z0 > depth_value
 }
 
 /// Game side, at the entry of one of the two functions. Returns the faces and the return value (end of list unchanged).

@@ -1,0 +1,573 @@
+#import <GameController/GameController.h>
+#import <CoreHaptics/CoreHaptics.h>
+#import <UIKit/UIKit.h>
+
+static UIView *surface, *padView;
+static UIButton *gear;
+static int request, result;
+static uint32_t selectedSlot;
+uint32_t of_selected_slot(void) { return selectedSlot; }
+static NSString *changes;
+extern void of_release_buttons(void);
+static UIColor *aqua(void) { return [UIColor colorWithRed:.35 green:.92 blue:.84 alpha:1]; }
+static UIColor *ink(void) { return [UIColor colorWithRed:.025 green:.10 blue:.16 alpha:1]; }
+static UIButtonConfiguration *style(BOOL primary) {
+    UIButtonConfiguration *c;
+    if (@available(iOS 26.0,*)) {
+        c = primary ? UIButtonConfiguration.prominentGlassButtonConfiguration : UIButtonConfiguration.glassButtonConfiguration;
+    } else {
+        c = primary ? UIButtonConfiguration.filledButtonConfiguration : UIButtonConfiguration.tintedButtonConfiguration;
+    }
+    if (primary) { c.baseBackgroundColor=aqua(); c.baseForegroundColor=ink(); }
+    c.imagePadding=8;
+    c.cornerStyle=UIButtonConfigurationCornerStyleCapsule;
+    return c;
+}
+static UIButton *button(NSString *title,NSString *symbol,BOOL primary,void(^handler)(void)) {
+    UIButtonConfiguration *c=style(primary);
+    c.title=title; c.image=[UIImage systemImageNamed:symbol];
+    UIButton *b=[UIButton buttonWithConfiguration:c primaryAction:[UIAction actionWithHandler:^(UIAction *a){handler();}]];
+    [b.heightAnchor constraintGreaterThanOrEqualToConstant:46].active=YES;
+    return b;
+}
+static UILabel *label(NSString *text,UIFontTextStyle size,UIColor *color) {
+    UILabel *l=[UILabel new]; l.text=text; l.font=[UIFont preferredFontForTextStyle:size];
+    l.textColor=color; l.numberOfLines=0; l.adjustsFontForContentSizeCategory=YES;
+    return l;
+}
+static UIStackView *stack(NSArray *items,BOOL vertical) {
+    UIStackView *s=[[UIStackView alloc] initWithArrangedSubviews:items];
+    s.axis=vertical?UILayoutConstraintAxisVertical:UILayoutConstraintAxisHorizontal;
+    s.spacing=10;
+    if (!vertical) s.alignment=UIStackViewAlignmentCenter;
+    return s;
+}
+static void pin(UIView *v,UILayoutGuide *g,CGFloat inset) {
+    v.translatesAutoresizingMaskIntoConstraints=NO;
+    [NSLayoutConstraint activateConstraints:@[
+        [v.topAnchor constraintEqualToAnchor:g.topAnchor constant:inset],
+        [v.bottomAnchor constraintEqualToAnchor:g.bottomAnchor constant:-inset],
+        [v.leadingAnchor constraintEqualToAnchor:g.leadingAnchor constant:inset],
+        [v.trailingAnchor constraintEqualToAnchor:g.trailingAnchor constant:-inset]]];
+}
+static UIView *group(UIStackView *row) {
+    if (@available(iOS 26.0,*)) {
+        UIGlassContainerEffect *effect=[UIGlassContainerEffect new]; effect.spacing=8;
+        UIVisualEffectView *v=[[UIVisualEffectView alloc] initWithEffect:effect];
+        [v.contentView addSubview:row]; v.contentView.layoutMargins=UIEdgeInsetsZero;
+        v.contentView.insetsLayoutMarginsFromSafeArea=NO;
+        pin(row,v.contentView.layoutMarginsGuide,0);
+        return v;
+    }
+    return row;
+}
+static NSArray *resolutions(void) { return @[@416,@480,@720,@1080,@1440,@2160]; }
+static NSString *sizeLabel(NSInteger h, BOOL wide, BOOL ten) {
+    NSInteger w=h==416?(wide?684:512):(wide?(h==480?854:h*16/9):h*4/3);
+    if (wide && ten) w=h==416?614:h*8/5;
+    return [NSString stringWithFormat:@"%ld × %ld",(long)w,(long)h];
+}
+static NSString *percent(NSNumber *v) { return [v.stringValue stringByAppendingString:@"%"]; }
+extern void of_pad_settings(BOOL sticks,BOOL vibrate);
+#include <stdatomic.h>
+static _Atomic(uint8_t) displayFilter;
+uint8_t of_filter(void) { return atomic_load(&displayFilter); }
+extern bool of_spatial_available(void);
+static NSArray *deviceKeys(void) {
+    return @[@"hideButtons",@"padOpacity",@"showSticks",@"hapticTouch",@"hideGamepad",@"hideKeyboard",@"autoScale",@"displayFilter",@"retinaOutput"];
+}
+static int currentHeight, limit, slow, stable, cooldown;
+static BOOL automatic,retinaOutput;
+// SDL's cached window size may still reflect the portrait launch orientation.
+// Use the active Metal view after layout. Called from the main (game) thread.
+void of_window(int *w,int *h) {
+    if(!surface || !surface.window) return;
+    CGFloat scale=retinaOutput?surface.window.windowScene.screen.scale:1;
+    int width=lround(surface.bounds.size.width*scale),height=lround(surface.bounds.size.height*scale);
+    if(width>0 && height>0) {
+        static int lastW,lastH;
+        if(width!=lastW || height!=lastH) {
+            fprintf(stderr,"View %dx%d (SDL %dx%d)\n",width,height,*w,*h);
+            lastW=width; lastH=height;
+        }
+        *w=width; *h=height;
+    }
+}
+void of_pause(void) {
+    of_release_buttons();
+    if(surface && !gear.hidden && !request) request=2;
+}
+uint16_t of_height(uint16_t height) {
+    return automatic && height==limit && currentHeight ? currentHeight : height;
+}
+// Sampled at the engine's half-second performance interval. Preserve the
+// configured resolution and change only the working render target.
+void of_adjust(uint16_t height,double speed,double fps,uint32_t target) {
+    if(limit!=height || !automatic) {
+        limit=currentHeight=height;
+        slow=stable=cooldown=0;
+    }
+    if(!automatic || speed>110 || speed<1) return;
+    NSProcessInfoThermalState heat=NSProcessInfo.processInfo.thermalState;
+    BOOL hot=heat>=NSProcessInfoThermalStateSerious;
+    BOOL late=speed<94 || (target>=60 && fps>0 && fps<MIN(60,target)*.8);
+    slow=(hot || late)?slow+1:0;
+    stable=(!late && heat==NSProcessInfoThermalStateNominal && speed>=98)?stable+1:0;
+    if(cooldown>0) { cooldown--; return; }
+    int levels[]={416,480,720,1080,1440,2160};
+    int i=0;
+    while(i<5 && levels[i]<currentHeight) i++;
+    if(slow>=(hot?4:12) && i>0) i--;
+    else if(stable>=120 && i<5 && currentHeight<limit) i++;
+    else return;
+    currentHeight=levels[i]; slow=stable=0; cooldown=24;
+    fprintf(stderr,"Auto resolution %dp thermal=%ld\n",currentHeight,(long)heat);
+}
+static UIImage *previewImage(NSString *path) {
+    NSString *file=[path.stringByDeletingPathExtension stringByAppendingPathExtension:@"ppm"];
+    NSDictionary *a=[NSFileManager.defaultManager attributesOfItemAtPath:file error:nil];
+    if(![a.fileType isEqual:NSFileTypeRegular] || a.fileSize>100000) return nil;
+    NSData *data=[NSData dataWithContentsOfFile:file];
+    for(int h=112;h<=150;h+=38) {
+        NSData *header=[[NSString stringWithFormat:@"P6\n200 %d\n255\n",h] dataUsingEncoding:NSASCIIStringEncoding];
+        if(data.length!=header.length+600*h || memcmp(data.bytes,header.bytes,header.length)) continue;
+        NSData *rgb=[data subdataWithRange:NSMakeRange(header.length,600*h)];
+        CGDataProviderRef provider=CGDataProviderCreateWithCFData((__bridge CFDataRef)rgb);
+        CGColorSpaceRef cs=CGColorSpaceCreateDeviceRGB();
+        CGImageRef im=CGImageCreate(200,h,8,24,600,cs,kCGImageAlphaNone,provider,NULL,true,kCGRenderingIntentDefault);
+        UIImage *thumb=im?[UIImage imageWithCGImage:im scale:2 orientation:UIImageOrientationUp]:nil;
+        if(im) CGImageRelease(im);
+        CGColorSpaceRelease(cs); CGDataProviderRelease(provider);
+        return thumb;
+    }
+    return nil;
+}
+static NSString *backupCard(void) {
+    NSFileManager *fm=NSFileManager.defaultManager;
+    NSString *dir=NSProcessInfo.processInfo.environment[@"FFX_MC_DIR"]?:@"memcard0";
+    if(![fm contentsOfDirectoryAtPath:dir error:nil].count) return @"No card saves yet. Save at a sphere first.";
+    NSString *root=[dir.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"Card Backups"];
+    NSDateFormatter *fmt=[NSDateFormatter new]; fmt.locale=[NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+    fmt.dateFormat=@"yyyy-MM-dd HH-mm-ss";
+    NSString *name=[fmt stringFromDate:NSDate.date];
+    NSString *temp=[root stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
+    NSError *err=nil;
+    if([fm createDirectoryAtPath:root withIntermediateDirectories:YES attributes:nil error:&err] &&
+       [fm copyItemAtPath:dir toPath:temp error:&err] &&
+       [fm moveItemAtPath:temp toPath:[root stringByAppendingPathComponent:name] error:&err])
+        return [@"Saved in Files → OpenFayth → Card Backups → " stringByAppendingString:name];
+    [fm removeItemAtPath:temp error:nil];
+    return err.localizedDescription?:@"Could not copy the card.";
+}
+
+static void padPrefs(void) {
+    NSUserDefaults *d=NSUserDefaults.standardUserDefaults;
+    BOOL hidden=[d boolForKey:@"hideButtons"] ||
+        ([d boolForKey:@"hideGamepad"] && GCController.controllers.count>0) ||
+        ([d boolForKey:@"hideKeyboard"] && GCKeyboard.coalescedKeyboard!=nil);
+    padView.hidden=hidden || gear.hidden;
+    of_pad_settings([d boolForKey:@"showSticks"],[d boolForKey:@"hapticTouch"]);
+    NSInteger filter=[d integerForKey:@"displayFilter"];
+    atomic_store(&displayFilter,filter>=0 && filter<=5?filter:0);
+    retinaOutput=[d boolForKey:@"retinaOutput"];
+    automatic=[d boolForKey:@"autoScale"];
+    if(!automatic) limit=0;
+    padView.alpha=[d objectForKey:@"padOpacity"]?[d integerForKey:@"padOpacity"]/100.:1;
+}
+
+@interface FaythOptions : UIViewController
+@property(nonatomic,strong) NSMutableDictionary<NSString*,NSNumber*> *values;
+@property(nonatomic,copy) NSDictionary *initial;
+@property(nonatomic,strong) UIStackView *body;
+@property(nonatomic,strong) UIScrollView *scroll;
+@property int page, mode;
+@property uint32_t packs;
+@property BOOL voices;
+@end
+
+@implementation FaythOptions
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = @[_mode==1?@"OpenFayth":@"Paused",@"Graphics",@"Controls & Display",@"Audio & Language",@"Gameplay",@"Speed buttons",@"Quick Load"][_page];
+    self.view.backgroundColor=UIColor.clearColor;
+    if (@available(iOS 26.0,*)) {} else self.view.backgroundColor=ink();
+    self.view.tintColor=aqua();
+    if (_page) {
+        self.navigationItem.rightBarButtonItem=[[UIBarButtonItem alloc] initWithTitle:@"Done" style:UIBarButtonItemStyleDone target:self action:@selector(done)];
+    } else {
+        self.navigationItem.rightBarButtonItem=[[UIBarButtonItem alloc] initWithTitle:@"Revert" style:UIBarButtonItemStylePlain target:self action:@selector(revert)];
+    }
+    _scroll=[UIScrollView new]; [self.view addSubview:_scroll];
+    pin(_scroll,self.view.safeAreaLayoutGuide,0);
+    _scroll.contentInsetAdjustmentBehavior=UIScrollViewContentInsetAdjustmentNever;
+    _body=stack(@[],YES); _body.spacing=14;
+    [_scroll addSubview:_body]; pin(_body,_scroll.contentLayoutGuide,18);
+    [_body.widthAnchor constraintEqualToAnchor:_scroll.frameLayoutGuide.widthAnchor constant:-36].active=YES;
+    [self render];
+}
+- (BOOL)canBecomeFirstResponder { return YES; }
+- (NSArray<UIKeyCommand *> *)keyCommands {
+    UIKeyCommand *escape=[UIKeyCommand keyCommandWithInput:UIKeyInputEscape modifierFlags:0 action:@selector(done)];
+    escape.wantsPriorityOverSystemBehavior=YES;
+    return @[escape];
+}
+- (void)revert {
+    [_values setDictionary:_initial];
+    [self render];
+}
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    if (!_page) [self render];
+}
+- (void)done {
+    if (_page) [self.navigationController popViewControllerAnimated:YES];
+    else [self finish:1];
+}
+- (void)finish:(int)action {
+    NSMutableString *text=[NSMutableString string];
+    for (NSString *key in _values) {
+        if ([key isEqual:@"camera"] || [_initial[key] isEqual:_values[key]]) continue;
+        if ([deviceKeys() containsObject:key])
+            [NSUserDefaults.standardUserDefaults setObject:_values[key] forKey:key];
+        else [text appendFormat:@"%@=%@\n",key,_values[key]];
+    }
+    changes=[text copy];
+    [self.navigationController dismissViewControllerAnimated:YES completion:^{
+        of_release_buttons(); gear.hidden=NO; padPrefs(); result=action;
+    }];
+}
+- (void)open:(int)page {
+    FaythOptions *p=[FaythOptions new];
+    p.page=page; p.mode=_mode; p.values=_values; p.initial=_initial; p.packs=_packs; p.voices=_voices;
+    [self.navigationController pushViewController:p animated:YES];
+}
+- (UIStackView *)card:(NSString *)heading {
+    UIStackView *s=stack(@[],YES);
+    s.backgroundColor=UIColor.tertiarySystemFillColor;
+    s.layer.cornerCurve=kCACornerCurveContinuous; s.layer.cornerRadius=20;
+    s.layoutMarginsRelativeArrangement=YES; s.directionalLayoutMargins=NSDirectionalEdgeInsetsMake(15,17,15,17);
+    if (heading) {
+        UILabel *l=label(heading,UIFontTextStyleHeadline,UIColor.labelColor);
+        l.accessibilityTraits=UIAccessibilityTraitHeader; [s addArrangedSubview:l];
+    }
+    [_body addArrangedSubview:s]; return s;
+}
+- (void)note:(NSString *)text in:(UIStackView *)s {
+    [s addArrangedSubview:label(text,UIFontTextStyleFootnote,UIColor.secondaryLabelColor)];
+}
+- (void)row:(NSString *)title control:(UIView *)v in:(UIStackView *)s {
+    UILabel *t=label(title,UIFontTextStyleBody,UIColor.labelColor);
+    [t setContentHuggingPriority:240 forAxis:UILayoutConstraintAxisHorizontal];
+    [v setContentCompressionResistancePriority:760 forAxis:UILayoutConstraintAxisHorizontal];
+    UIStackView *row=stack(@[t,v],UIContentSizeCategoryIsAccessibilityCategory(self.traitCollection.preferredContentSizeCategory));
+    [row.heightAnchor constraintGreaterThanOrEqualToConstant:38].active=YES;
+    [s addArrangedSubview:row];
+}
+- (void)change:(NSString *)key to:(NSNumber *)v {
+    _values[key]=v;
+    if ([key isEqual:@"camera"]) {
+        _values[@"widescreen"]=@(v.intValue!=0);
+        if (v.intValue) _values[@"wide_ten"]=@(v.intValue==1);
+    }
+    if ([key isEqual:@"resolution"] && v.intValue==416) _values[@"fsr"]=@0;
+    [self render];
+}
+- (UISwitch *)toggle:(NSString *)key title:(NSString *)title in:(UIStackView *)s {
+    UISwitch *v=[UISwitch new]; v.on=_values[key].boolValue; v.onTintColor=[UIColor colorWithRed:0 green:.65 blue:.56 alpha:1];
+    v.accessibilityIdentifier=key; v.accessibilityLabel=title;
+    __weak typeof(self) weak=self;
+    [v addAction:[UIAction actionWithHandler:^(UIAction *a){ [weak change:key to:@([(UISwitch *)a.sender isOn])]; }] forControlEvents:UIControlEventValueChanged];
+    [self row:title control:v in:s]; return v;
+}
+- (void)segments:(NSString *)key title:(NSString *)title values:(NSArray *)numbers labels:(NSArray *)titles in:(UIStackView *)s {
+    UISegmentedControl *v=[[UISegmentedControl alloc] initWithItems:titles];
+    NSUInteger i=[numbers indexOfObject:_values[key]]; if(i!=NSNotFound) v.selectedSegmentIndex=i;
+    v.accessibilityIdentifier=key; v.accessibilityLabel=title;
+    [v.heightAnchor constraintGreaterThanOrEqualToConstant:42].active=YES;
+    __weak typeof(self) weak=self;
+    [v addAction:[UIAction actionWithHandler:^(UIAction *a){
+        NSInteger n=[(UISegmentedControl*)a.sender selectedSegmentIndex];
+        if(n>=0) [weak change:key to:numbers[n]];
+    }] forControlEvents:UIControlEventValueChanged];
+    [s addArrangedSubview:v];
+}
+- (UIButton *)menu:(NSString *)key title:(NSString *)title values:(NSArray *)numbers labels:(NSArray *)titles in:(UIStackView *)s {
+    NSMutableArray *items=[NSMutableArray array];
+    UIButtonConfiguration *c=style(NO); c.image=[UIImage systemImageNamed:@"chevron.up.chevron.down"];
+    c.imagePlacement=NSDirectionalRectEdgeTrailing; c.buttonSize=UIButtonConfigurationSizeSmall;
+    __weak typeof(self) weak=self;
+    for (NSUInteger i=0;i<numbers.count;i++) {
+        NSNumber *n=numbers[i]; NSString *name=titles?titles[i]:percent(n);
+        UIAction *a=[UIAction actionWithTitle:name image:nil identifier:nil handler:^(UIAction *a){[weak change:key to:n];}];
+        if ([_values[key] isEqual:n]) { a.state=UIMenuElementStateOn; c.title=name; }
+        [items addObject:a];
+    }
+    if(!c.title) c.title=@"Unavailable";
+    UIButton *b=[UIButton buttonWithConfiguration:c primaryAction:nil];
+    b.accessibilityIdentifier=key; b.accessibilityLabel=title; b.accessibilityValue=c.title;
+    b.menu=[UIMenu menuWithChildren:items]; b.showsMenuAsPrimaryAction=YES;
+    [self row:title control:b in:s]; return b;
+}
+- (void)slider:(NSString *)key title:(NSString *)title in:(UIStackView *)s {
+    UISlider *v=[UISlider new]; v.maximumValue=100; v.minimumValue=[key isEqual:@"padOpacity"]?15:0;
+    v.value=_values[key].floatValue; v.accessibilityLabel=title; v.accessibilityIdentifier=key;
+    UILabel *pct=label(percent(_values[key]),UIFontTextStyleSubheadline,aqua());
+    pct.textAlignment=NSTextAlignmentRight; [pct.widthAnchor constraintGreaterThanOrEqualToConstant:52].active=YES;
+    __weak typeof(self) weak=self;
+    [v addAction:[UIAction actionWithHandler:^(UIAction *a){
+        NSNumber *n=@(lroundf([(UISlider*)a.sender value])); weak.values[key]=n; pct.text=percent(n);
+    }] forControlEvents:UIControlEventValueChanged];
+    UILabel *l=label(title,UIFontTextStyleBody,UIColor.labelColor);
+    [l.widthAnchor constraintGreaterThanOrEqualToConstant:105].active=YES;
+    [s addArrangedSubview:stack(@[l,v,pct],NO)];
+}
+- (void)render {
+    if (!_page) self.navigationItem.rightBarButtonItem.enabled=![_initial isEqualToDictionary:_values];
+    for (UIView *v in _body.arrangedSubviews.copy) [v removeFromSuperview];
+    __weak typeof(self) weak=self;
+    UIStackView *s;
+    switch (_page) {
+    case 0: {
+        UIButton *go=button(_mode==1?@"Play":@"Resume",@"play.fill",YES,^{[weak finish:1];});
+        go.accessibilityIdentifier=@"resume";
+        UIButton *legacy=button(@"Game menu",@"list.bullet.rectangle",NO,^{[weak finish:2];});
+        UIStackView *actions=stack(@[go,legacy],NO); actions.distribution=UIStackViewDistributionFillEqually;
+        [_body addArrangedSubview:group(actions)];
+        UIButton *load=button(@"Quick Load",@"clock.arrow.circlepath",NO,^{[weak open:6];});
+        load.accessibilityIdentifier=@"quickLoad";
+        if (_mode==1) [_body addArrangedSubview:load];
+        else {
+            UIButton *save=button(@"Quick Save",@"square.and.arrow.down",NO,^{[weak finish:3];});
+            save.accessibilityIdentifier=@"quickSave";
+            UIStackView *pair=stack(@[save,load],NO);
+            pair.distribution=UIStackViewDistributionFillEqually;
+            [_body addArrangedSubview:group(pair)];
+        }
+        [_body addArrangedSubview:button(@"Back Up Memory Card",@"externaldrive.badge.plus",NO,^{
+            UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"Memory card" message:backupCard() preferredStyle:UIAlertControllerStyleAlert];
+            [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+            [weak presentViewController:alert animated:YES completion:nil];
+        })];
+        s=[self card:@"Internal resolution"];
+        [self segments:@"resolution" title:@"Internal resolution" values:resolutions() labels:@[@"PS2",@"480p",@"720p",@"1080p",@"1440p",@"2160p"] in:s];
+        [self toggle:@"autoScale" title:@"Auto resolution" in:s];
+        if(_values[@"autoScale"].boolValue) [self note:@"The selected resolution is the ceiling. Heat or sustained slowdown lowers detail. A minute of stable play lets it rise again." in:s];
+        NSInteger h=_values[@"resolution"].integerValue;
+        BOOL wide=_values[@"widescreen"].boolValue;
+        BOOL fit=wide && !_values[@"expand_y"].boolValue, ten=_values[@"wide_ten"].boolValue;
+        BOOL fsr=_values[@"fsr"].boolValue && h>416;
+        NSInteger source=fsr?[resolutions()[[resolutions() indexOfObject:@(h)]-1] integerValue]:h;
+        NSString *details=fsr?[NSString stringWithFormat:@"Render %@   →   Output %@",sizeLabel(source,fit,ten),sizeLabel(h,fit,ten)]:[NSString stringWithFormat:@"Render %@",sizeLabel(h,fit,ten)];
+        [s addArrangedSubview:label(details,UIFontTextStyleFootnote,aqua())];
+        if(h>=1440) [self note:@"High resolutions increase memory use and can slow demanding scenes." in:s];
+        [s addArrangedSubview:label(@"Camera view",UIFontTextStyleHeadline,UIColor.labelColor)];
+        [self segments:@"camera" title:@"Camera view" values:@[@0,@1,@2] labels:@[@"Original  4:3",@"16:10",@"16:9"] in:s];
+        if(wide) {
+            [self toggle:@"expand_y" title:@"Expand vertically (Beta)" in:s];
+            [self note:fit?@"Keep the wider field of view and show more above and below on a 4:3 iPad.":@"Expanded 3D view with the original HUD. Some scripted shots may show gaps." in:s];
+        }
+
+        [self menu:@"fsr" title:@"Upscaler" values:@[@0,@1] labels:@[@"Off",@"FSR 1"] in:s].enabled=h>416;
+        [self note:h==416?@"Choose 480p or higher to enable FSR 1.":@"FSR 1 renders the 3D scene one step lower and enlarges it to the selected resolution." in:s];
+        [self menu:@"frame_rate" title:@"Frame rate" values:@[@0,@30,@60,@90,@120,@144,@165,@1000] labels:@[@"Original",@"30 fps",@"60 fps",@"90 fps",@"120 fps",@"144 fps",@"165 fps",@"Unlimited"] in:s];
+        [self note:[NSString stringWithFormat:@"Higher targets interpolate frames without speeding up play. This display supports up to %ld Hz.",(long)surface.window.windowScene.screen.maximumFramesPerSecond] in:s];
+        if(!fsr) {
+            BOOL metal=of_spatial_available();
+            [self menu:@"displayFilter" title:@"Display filter"
+               values:metal?@[@0,@1,@2,@3,@4,@5]:@[@0,@1,@2,@3,@4]
+               labels:metal?@[@"Bilinear",@"Crisp",@"Nearest",@"Bicubic",@"Bicubic + Sharpen",@"MetalFX Spatial"]: @[@"Bilinear",@"Crisp",@"Nearest",@"Bicubic",@"Bicubic + Sharpen"] in:s];
+            if(_values[@"displayFilter"].intValue==5)
+                [self note:@"Experimental. MetalFX enlarges smaller images to fit the display. Larger images use bilinear scaling." in:s];
+        }
+        if(!fsr && !_values[@"displayFilter"].intValue)
+            [self toggle:@"antialias" title:@"Smooth edges" in:s];
+        NSArray *names=@[@"Graphics",@"Controls & Display",@"Audio & Language",@"Gameplay"];
+        NSArray *symbols=@[@"cube",@"gamecontroller",@"speaker.wave.2",@"wand.and.stars"];
+        for (int i=0;i<4;i+=2) {
+            UIStackView *row=stack(@[button(names[i],symbols[i],NO,^{[weak open:i+1];}),button(names[i+1],symbols[i+1],NO,^{[weak open:i+2];})],NO);
+            if (self.view.bounds.size.width<460 || UIContentSizeCategoryIsAccessibilityCategory(self.traitCollection.preferredContentSizeCategory)) { row.axis=UILayoutConstraintAxisVertical; row.alignment=UIStackViewAlignmentFill; }
+            row.distribution=UIStackViewDistributionFillEqually; [_body addArrangedSubview:group(row)];
+        }
+
+        [self note:@"Changes apply on Play or Resume. Game menu includes save states and performance tests." in:_body];
+        break;
+    }
+    case 1:
+        s=[self card:@"Textures"];
+        [self menu:@"anisotropy" title:@"Anisotropic filter" values:@[@1,@2,@4,@8,@16] labels:@[@"Original",@"2×",@"4×",@"8×",@"16×"] in:s];
+        [self toggle:@"hd_textures" title:@"Use texture packs" in:s];
+        [self note:@"Place compatible texture packs in the textures folder in OpenFayth’s Documents." in:s];
+        [self toggle:@"mod_detailed" title:@"Detailed character models" in:s];
+        [self note:@"Use the disc’s cutscene models in exploration and battles." in:s];
+        s=[self card:@"Lighting"];
+        [self toggle:@"shadows" title:@"Realistic shadows" in:s];
+        if(_values[@"shadows"].boolValue){
+            [self toggle:@"shadows_on_characters" title:@"Receive on characters" in:s];
+            [self toggle:@"shadows_by_characters" title:@"Cast by characters" in:s];
+            [self toggle:@"shadows_by_scenery" title:@"Cast by scenery" in:s];
+            [self menu:@"shadow_strength" title:@"Strength" values:@[@0,@1,@2] labels:@[@"Light",@"Normal",@"Strong"] in:s];
+        }
+        break;
+    case 2:
+        s=[self card:@"Touch controls"];
+        [self toggle:@"hideButtons" title:@"Hide touch buttons" in:s];
+        if(!_values[@"hideButtons"].boolValue) [self slider:@"padOpacity" title:@"Opacity" in:s];
+        if(!_values[@"hideButtons"].boolValue) {
+            [self toggle:@"showSticks" title:@"Analog sticks" in:s];
+            [self toggle:@"hideGamepad" title:@"Hide with a gamepad" in:s];
+            [self toggle:@"hideKeyboard" title:@"Hide with a keyboard" in:s];
+            if(CHHapticEngine.capabilitiesForHardware.supportsHaptics)
+                [self toggle:@"hapticTouch" title:@"Button haptics" in:s];
+            [self note:@"Drag L or R to move. Double-tap and hold for L3 or R3." in:s];
+        }
+        [self note:@"Pause stays visible. Disconnect external inputs to restore automatically hidden controls." in:s];
+        s=[self card:@"Keyboard shortcuts"];
+        [self note:@"WASD   Left stick      Arrows   D-pad\nZ X C V   □ × ○ △      Q E   L1 R1      1 3   L2 R2\nReturn   Start      Space   Select      Esc   Pause / Resume" in:s];
+        s=[self card:@"Display"];
+        [self toggle:@"retinaOutput" title:@"Retina output" in:s];
+        [self note:@"Present at full display resolution. This increases GPU load independently of the game resolution." in:s];
+        [self menu:@"fps_counter" title:@"Performance" values:@[@0,@1,@2,@3,@4] labels:@[@"Off",@"Top right",@"Top left",@"Bottom right",@"Bottom left"] in:s];
+        [self toggle:@"menu_hint" title:@"Show menu hint at startup" in:s];
+        s=[self card:@"Text style"];
+        [self menu:@"font" title:@"Typeface" values:@[@0,@1,@2,@3,@4,@5,@6,@7,@8] labels:@[@"Original",@"M PLUS Rounded",@"Chakra Petch",@"Barlow",@"Share Tech",@"Rajdhani",@"Cabin",@"Ubuntu",@"Electrolize"] in:s];
+        if(_values[@"font"].intValue){
+            [self toggle:@"font_subtitles" title:@"Subtitles" in:s];
+            [self toggle:@"font_menus" title:@"Menus" in:s];
+            [self toggle:@"font_icons" title:@"Icons and damage" in:s];
+        }
+        break;
+    case 3: {
+        s=[self card:@"Volume"];
+        [self slider:@"volume" title:@"Master" in:s];
+        [self slider:@"music" title:@"Music" in:s];
+        [self slider:@"effects" title:@"Effects" in:s];
+        [self slider:@"voices" title:@"Voices" in:s];
+        s=[self card:@"Language"];
+        NSArray *names=@[@"Disc language",@"Français",@"English",@"Deutsch",@"Italiano",@"Español"];
+        NSMutableArray *ids=[NSMutableArray arrayWithObject:@0], *titles=[NSMutableArray arrayWithObject:names[0]];
+        for(int i=1;i<=5;i++) if(_packs & (1u<<i)){ [ids addObject:@(i)]; [titles addObject:names[i]]; }
+        [self menu:@"language" title:@"Game text" values:ids labels:titles in:s].enabled=ids.count>1;
+        [self toggle:@"japanese_voices" title:@"Japanese voices" in:s].enabled=_voices;
+        [self note:@"Additional text and voice choices require installed language or voice data." in:s];
+        break;
+    }
+    case 4: {
+        s=[self card:@"Travel"];
+        [self menu:@"mod_encounters" title:@"Random encounters" values:@[@0,@50,@100,@200] labels:nil in:s];
+        [self toggle:@"mod_skip" title:@"Hold × to skip cutscenes" in:s];
+        [self menu:@"mod_speed" title:@"Fast-forward" values:@[@100,@150,@200,@300,@400,@600,@800] labels:@[@"Off",@"1.5×",@"2×",@"3×",@"4×",@"6×",@"8×"] in:s];
+        [_body addArrangedSubview:button(@"Speed buttons",@"gamecontroller",NO,^{[weak open:5];})];
+        s=[self card:@"Battle"];
+        [self toggle:@"mod_sensor" title:@"Sensor" in:s];
+        [self toggle:@"mod_ap_all" title:@"AP for everyone" in:s];
+        [self menu:@"mod_enemies" title:@"Enemy strength" values:@[@50,@100,@150,@200,@300] labels:nil in:s];
+        NSArray *rates=@[@100,@150,@200,@300,@500,@1000];
+        [self menu:@"mod_damage" title:@"Damage dealt" values:rates labels:nil in:s];
+        [self menu:@"mod_defense" title:@"Party defense" values:rates labels:nil in:s];
+        [self menu:@"mod_ap" title:@"AP earned" values:rates labels:nil in:s];
+        [self note:@"100% uses the original game balance." in:s]; break;
+    }
+    case 6: {
+        s=[self card:@"Recent quick saves"];
+        [self note:@"Loading rewinds the session. Your memory card stays unchanged." in:s];
+        NSString *dir=NSProcessInfo.processInfo.environment[@"FFX_STATES"]?:@"states";
+        NSFileManager *fm=NSFileManager.defaultManager;
+        NSMutableArray *slots=[NSMutableArray array];
+        for(NSString *file in [fm contentsOfDirectoryAtPath:dir error:NULL]) {
+            NSInteger n=[file hasPrefix:@"state_"]?[file substringFromIndex:6].integerValue:0;
+            if (![file isEqual:@"quick.ffxsnap"] && !(n>0 && n<UINT32_MAX && [file isEqual:[NSString stringWithFormat:@"state_%ld.ffxsnap",(long)n]])) continue;
+            NSString *path=[dir stringByAppendingPathComponent:file];
+            NSDictionary *info=[fm attributesOfItemAtPath:path error:NULL];
+            if (![info.fileType isEqual:NSFileTypeRegular] || info.fileSize<32*1024*1024) continue;
+            [slots addObject:@{@"slot":@(n),@"date":info.fileModificationDate,@"path":path,@"info":info}];
+        }
+        [slots sortUsingDescriptors:@[[NSSortDescriptor sortDescriptorWithKey:@"date" ascending:NO]]];
+        if(!slots.count) [self note:@"No quick saves yet. Pause during play and tap Quick Save to create one." in:s];
+        for(NSDictionary *item in [slots subarrayWithRange:NSMakeRange(0,MIN(slots.count,20))]) {
+            NSString *date=[NSDateFormatter localizedStringFromDate:item[@"date"] dateStyle:NSDateFormatterMediumStyle timeStyle:NSDateFormatterMediumStyle];
+            NSString *title=[NSString stringWithFormat:@"#%@   %@",item[@"slot"],date];
+            UIButton *pick=button(title,@"clock",NO,^{
+                UIAlertController *confirm=[UIAlertController alertControllerWithTitle:@"Load quick save?" message:[title stringByAppendingString:@"\nUnsaved progress will be lost."] preferredStyle:UIAlertControllerStyleAlert];
+                [confirm addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+                [confirm addAction:[UIAlertAction actionWithTitle:@"Load" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){
+                    NSDictionary *now=[fm attributesOfItemAtPath:item[@"path"] error:NULL], *then=item[@"info"];
+                    if(![now.fileModificationDate isEqual:item[@"date"]] || now.fileSize!=then.fileSize || now.fileSystemFileNumber!=then.fileSystemFileNumber) {
+                        [weak render]; return;
+                    }
+                    selectedSlot=[item[@"slot"] unsignedIntValue];
+                    [weak finish:4];
+                }]];
+                [weak presentViewController:confirm animated:YES completion:nil];
+            });
+            UIImage *preview=previewImage(item[@"path"]);
+            if(preview) {
+                UIButtonConfiguration *c=pick.configuration;
+                c.image=[preview imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal]; c.imagePadding=12;
+                pick.configuration=c;
+            }
+            pick.accessibilityIdentifier=[@"slot-" stringByAppendingString:[item[@"slot"] stringValue]];
+            [s addArrangedSubview:pick];
+        }
+        break;
+    }
+    case 5: {
+        s=[self card:@"Fast-forward shortcut"];
+        [self note:@"Press the selected buttons together to toggle speed. Keep at least one button selected." in:s];
+        NSArray *names=@[@"L3",@"R3",@"L2",@"R2",@"L1",@"R1",@"Triangle",@"Circle",@"Cross",@"Square"];
+        for(int i=0;i<10;i++){
+            int bit=1<<(i<2?i+1:i+6);
+            UISwitch *v=[UISwitch new]; v.on=(_values[@"mod_buttons"].intValue & bit)!=0;
+            v.enabled=_values[@"mod_buttons"].intValue!=bit; v.accessibilityLabel=names[i];
+            [v addAction:[UIAction actionWithHandler:^(UIAction *a){
+                [weak change:@"mod_buttons" to:@(weak.values[@"mod_buttons"].intValue ^ bit)];
+            }] forControlEvents:UIControlEventValueChanged];
+            [self row:names[i] control:v in:s];
+        }
+        break;
+    }
+    }
+}
+@end
+
+void of_attach(UIView *view,UIView *pad) {
+    surface=view; padView=pad;
+    [NSUserDefaults.standardUserDefaults registerDefaults:@{@"showSticks":@YES,@"hideGamepad":@YES,@"padOpacity":@100}];
+    for(NSNotificationName event in @[GCControllerDidConnectNotification,GCControllerDidDisconnectNotification,
+                     GCKeyboardDidConnectNotification,GCKeyboardDidDisconnectNotification])
+        [NSNotificationCenter.defaultCenter addObserverForName:event object:nil queue:NSOperationQueue.mainQueue
+            usingBlock:^(NSNotification *note){ padPrefs(); }];
+    gear=button(nil,@"pause.fill",NO,^{ if (!request) request=2; });
+    gear.accessibilityLabel=@"Pause and settings"; gear.accessibilityIdentifier=@"openSettings";
+    gear.translatesAutoresizingMaskIntoConstraints=NO; gear.overrideUserInterfaceStyle=UIUserInterfaceStyleDark;
+    [view addSubview:gear];
+    [NSLayoutConstraint activateConstraints:@[
+        [gear.centerXAnchor constraintEqualToAnchor:view.centerXAnchor],
+        [gear.topAnchor constraintEqualToAnchor:view.safeAreaLayoutGuide.topAnchor constant:10],
+        [gear.widthAnchor constraintGreaterThanOrEqualToConstant:58]]];
+    padPrefs(); request=1;
+}
+int of_request(void) { return request; }
+int of_result(void) { return result; }
+const char *of_changes(void) { return changes.UTF8String; }
+void of_present(int mode,const char *text,uint32_t packs,bool voices) {
+    request=0; result=0; changes=@"";
+    UIViewController *host=surface.window.rootViewController;
+    if (!host || host.presentedViewController) { request=mode; result=1; return; }
+    of_release_buttons(); gear.hidden=YES; padView.hidden=YES;
+    FaythOptions *vc=[FaythOptions new]; vc.mode=mode; vc.packs=packs; vc.voices=voices;
+    NSMutableDictionary *d=[NSMutableDictionary dictionary];
+    for (NSString *line in [@(text) componentsSeparatedByString:@"\n"]) {
+        NSArray *a=[line componentsSeparatedByString:@"="]; if(a.count==2) d[a[0]]=@([a[1] integerValue]);
+    }
+    NSUserDefaults *defaults=NSUserDefaults.standardUserDefaults;
+    d[@"hideButtons"]=@([defaults boolForKey:@"hideButtons"]);
+    d[@"displayFilter"]=@(of_filter());
+    d[@"padOpacity"]=[defaults objectForKey:@"padOpacity"]?:@100;
+    d[@"camera"]=@(![d[@"widescreen"] boolValue]?0:([d[@"wide_ten"] boolValue]?1:2));
+    vc.values=d; vc.initial=d.copy;
+    UINavigationController *nav=[[UINavigationController alloc] initWithRootViewController:vc];
+    nav.modalPresentationStyle=UIModalPresentationFormSheet; nav.modalInPresentation=YES;
+    nav.preferredContentSize=CGSizeMake(570,824);
+    nav.overrideUserInterfaceStyle=UIUserInterfaceStyleDark; nav.navigationBar.tintColor=aqua();
+    [host presentViewController:nav animated:YES completion:^{fprintf(stderr,"Glass panel ready mode=%d\n",mode);}];
+}

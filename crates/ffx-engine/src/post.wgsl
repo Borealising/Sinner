@@ -43,8 +43,54 @@ struct Output {
 fn alpha_output(a: f32) -> f32 { return max(a, p.fades_b[0].z); }
 
 // Without any effect (presentation on screen): a single read per pixel.
+// Only the presentation pass selects an alternative reconstruction filter.
+fn cubic_weights(f: f32) -> vec4<f32> {
+    let f2=f*f;
+    let f3=f2*f;
+    return vec4<f32>(-0.5*f+f2-0.5*f3,1.0-2.5*f2+1.5*f3,0.5*f+2.0*f2-1.5*f3,0.5*f3-0.5*f2);
+}
+fn display_color(uv: vec2<f32>) -> vec4<f32> {
+    let mode=p.plans.w;
+    let pos=uv*p.scene_size;
+    if(mode==1.0) {
+        let width=min(vec2<f32>(1.0),p.scene_size/(p.target_size*p.rect.zw));
+        let q=floor(pos)+0.5;
+        let offset=sign(pos-q)*max(abs(pos-q)-0.5+width*0.5,vec2<f32>(0.0))/width;
+        return textureSampleLevel(scene,filter_v,(q+offset)/p.scene_size,0.0);
+    }
+    if(mode==2.0) {
+        return textureLoad(scene,clamp(vec2<i32>(pos),vec2<i32>(0),vec2<i32>(p.scene_size)-1),0);
+    }
+    let base=textureSampleLevel(scene,filter_v,uv,0.0);
+    if(mode<3.0) { return base; }
+    let f=fract(pos-0.5);
+    let x=cubic_weights(f.x);
+    let y=cubic_weights(f.y);
+    let mid=vec2<f32>(x.y+x.z,y.y+y.z);
+    let a=floor(pos-0.5)+0.5;
+    let xs=vec3<f32>(a.x-1.0,a.x+x.z/mid.x,a.x+2.0)/p.scene_size.x;
+    let ys=vec3<f32>(a.y-1.0,a.y+y.z/mid.y,a.y+2.0)/p.scene_size.y;
+    let wx=vec3<f32>(x.x,mid.x,x.w);
+    let wy=vec3<f32>(y.x,mid.y,y.w);
+    var color=vec4<f32>(0.0);
+    for(var j=0;j<3;j++) {
+        for(var i=0;i<3;i++) {
+            color+=textureSampleLevel(scene,filter_v,vec2<f32>(xs[i],ys[j]),0.0)*wx[i]*wy[j];
+        }
+    }
+    if(mode==4.0) {
+        let d=1.0/p.scene_size;
+        let dx=vec2<f32>(d.x,0.0);
+        let dy=vec2<f32>(0.0,d.y);
+        let blur=(textureSampleLevel(scene,filter_v,uv+dx,0.0)+textureSampleLevel(scene,filter_v,uv-dx,0.0)
+            +textureSampleLevel(scene,filter_v,uv+dy,0.0)+textureSampleLevel(scene,filter_v,uv-dy,0.0))*0.25;
+        color+=clamp((color-blur)*0.35,vec4<f32>(-0.08),vec4<f32>(0.08));
+    }
+    return color;
+}
+
 @fragment fn fragment_copy(s: Output) -> @location(0) vec4<f32> {
-    let c = textureSampleLevel(scene, filter_v, s.uv_scene, 0.0);
+    let c = display_color(s.uv_scene);
     return vec4<f32>(c.rgb, alpha_output(c.a));
 }
 

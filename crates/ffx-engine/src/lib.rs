@@ -97,19 +97,29 @@ mod trial_place {
 
 /// Format of the following images. In 16:9 the game screen stays in the centre, at its proportions, and the 3D continues on each side.
 pub fn rule_wide(wide_value: bool) {
-    let part = if wide_value { 512.0 / WIDTH_169 as f32 } else { 1.0f32 };
-    TIGHTEN.store(part.to_bits(), std::sync::atomic::Ordering::Relaxed);
+    set_projection(if wide_value {16.0/9.0} else {4.0/3.0},false);
+}
+static VERTICAL: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1.0f32.to_bits());
+pub fn vertical() -> f32 { f32::from_bits(VERTICAL.load(std::sync::atomic::Ordering::Relaxed)) }
+pub fn hud_scale() -> f32 { tighten()/vertical() }
+/// Scale clip coordinates about the optical centre, leaving depth and W alone.
+/// For a full-height iPad view, both axes use the wide horizontal scale.
+pub fn set_projection(aspect:f32, expanded:bool) {
+    let x=(4.0/3.0)/aspect;
+    let y=if expanded { x } else {1.0};
+    VERTICAL.store(y.to_bits(), std::sync::atomic::Ordering::Relaxed);
+    TIGHTEN.store(x.to_bits(), std::sync::atomic::Ordering::Relaxed);
 }
 pub fn tighten() -> f32 { f32::from_bits(TIGHTEN.load(std::sync::atomic::Ordering::Relaxed)) }
 
 /// Game screen -> clip space. The perspective division stays on the GPU; z increases when approaching.
 pub fn clip_matrix(m: &[[f32; 4]; 4], screen: [f32; 2]) -> [[f32; 4]; 4] {
     // Effect floors have their own size: only the screen widens.
-    let tighten = if screen == [512.0, 416.0] { tighten() } else { 1.0 };
+    let (tighten,sy) = if screen == [512.0, 416.0] { (tighten(),vertical()) } else { (1.0,1.0) };
     let mut r = [[0.0; 4]; 4];
     for i in 0..4 {
         let [x, y, z, w] = m[i];
-        r[i] = [(x - CENTER * w) * 2.0 * tighten / screen[0], -(y - CENTER * w) * 2.0 / screen[1], z / 16_777_216.0, w];
+        r[i] = [(x - CENTER * w) * 2.0 * tighten / screen[0], -(y - CENTER * w) * 2.0 * sy / screen[1], z / 16_777_216.0, w];
     }
     r
 }
@@ -244,8 +254,15 @@ impl Engine {
     /// Same engine with a display surface. The handles must designate a window that lives longer than the surface.
     pub fn with_window(gles: bool, window: Option<(wgpu::rwh::RawDisplayHandle, wgpu::rwh::RawWindowHandle)>) -> Result<(Engine, Option<wgpu::Surface<'static>>), String> {
         let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
-            backends: if gles { wgpu::Backends::GL } else { wgpu::Backends::VULKAN }, ..Default::default() });
+            backends: if gles { wgpu::Backends::GL } else if cfg!(target_vendor="apple") { wgpu::Backends::METAL } else { wgpu::Backends::VULKAN }, ..Default::default() });
         let surface = window.map(|(raw_display_handle, raw_window_handle)| unsafe {
+            // The render worker must never query a UIView. UIKit publishes the layer before spawning it.
+            #[cfg(target_os="ios")]
+            {
+                extern "C" { fn ios_layer() -> *mut std::ffi::c_void; }
+                instance.create_surface_unsafe(wgpu::SurfaceTargetUnsafe::CoreAnimationLayer(ios_layer()))
+            }
+            #[cfg(not(target_os="ios"))]
             instance.create_surface_unsafe(wgpu::SurfaceTargetUnsafe::RawHandle { raw_display_handle, raw_window_handle })
         }).transpose().map_err(|e| e.to_string())?;
         let map_value = wait(instance.request_adapter(&wgpu::RequestAdapterOptions {

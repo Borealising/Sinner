@@ -29,7 +29,7 @@ pub fn arguments_game() -> Vec<String> {
 /// To call on the first line of `main()`. May end the process in
 /// three cases: `--help`, closing the interface with Esc, capture mode.
 pub fn start_value() {
-    if cfg!(target_os = "android") {
+    if cfg!(any(target_os = "android", target_os="ios")) {
         // No desktop launcher or configuration window on Android: the Java shell starts the game directly.
         return;
     }

@@ -160,6 +160,9 @@ pub fn suit() {
 
 static RESUME: Mutex<Option<PathBuf>> = Mutex::new(None);
 
+#[cfg(target_os="ios")]
+pub fn take_resume() -> Option<PathBuf> { RESUME.lock().unwrap().take() }
+
 /// State to resume on game exit; a PCSX2 state is converted first.
 pub fn choose(p: &Path) -> Result<(), String> {
     let ready = if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("p2s")) {
@@ -167,6 +170,22 @@ pub fn choose(p: &Path) -> Result<(), String> {
         p2s_import::convert(p, &s)?;
         s
     } else { p.to_path_buf() };
+    #[cfg(target_os = "ios")]
+    {
+        // Reject mismatched or truncated snapshots before leaving the active session.
+        use std::io::Read;
+        let meta = std::fs::symlink_metadata(&ready).map_err(|e| e.to_string())?;
+        if !meta.is_file() || !(32*1024*1024..=256*1024*1024).contains(&meta.len()) {
+            return Err("invalid save file".into());
+        }
+        let mut header = [0; 24];
+        std::fs::File::open(&ready).and_then(|mut f| f.read_exact(&mut header)).map_err(|e| e.to_string())?;
+        if header[..8] != ps2_rt::snapshot::MAGIC || header[8..12] != ps2_rt::snapshot::VERSION.to_le_bytes()
+            || header[16..24] != meta.len().to_le_bytes() {
+            return Err("damaged file".into());
+        }
+    }
+    #[cfg(not(target_os = "ios"))]
     if !std::fs::read(&ready).is_ok_and(|d| d.starts_with(b"FFXSNAP\0") && d.get(16..24).is_some_and(|t| t == (d.len() as u64).to_le_bytes())) { return Err("damaged file".into()); }
     *RESUME.lock().unwrap() = Some(ready);
     Ok(())
@@ -175,7 +194,7 @@ pub fn choose(p: &Path) -> Result<(), String> {
 /// All at the end of the program: relaunches it on the chosen state. Only returns if there is none, or if the relaunch fails.
 pub fn relaunch() {
     let Some(p) = RESUME.lock().unwrap().take() else { return };
-    #[cfg(target_os = "android")]
+    #[cfg(any(target_os = "android", target_os = "ios"))]
     {
         // The launcher activity watches this file and restarts the game on the saved state.
         let dir = std::env::var_os("FFX_DATA_DIR").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
@@ -186,7 +205,7 @@ pub fn relaunch() {
         }
         return;
     }
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {
         let Ok(moi) = std::env::current_exe() else { return };
         eprintln!("STATES: resuming {}", p.display());

@@ -1,6 +1,10 @@
 //! Android entry point: SDLActivity loads libmain.so and calls `SDL_main`.
 include!("main.rs");
 
+#[cfg(target_os="ios")]
+#[no_mangle]
+pub extern "C" fn openfayth_run() { main(); }
+
 /// Android throws stdout and stderr away: keep them in a dated file, which the "Share last log" button sends.
 #[cfg(target_os = "android")]
 fn log_to_file() {

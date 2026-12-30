@@ -184,7 +184,7 @@ pub fn outside_view(view_value: &M4, pos: [f32; 4], reach_value: f32, radius_val
     if reach_value < z || z + radius_value <= 0.0 { return true; }
     let inv = 1.0 / (z + radius_value);
     let tighten = crate::tighten();
-    let (x, y, dx, dy) = (x * inv * tighten, y * inv, radius_value * inv * tighten, height_value * inv);
+    let (x, y, dx, dy) = (x * inv * tighten, y * inv * crate::vertical(), radius_value * inv * tighten, height_value * inv * crate::vertical());
     // All the corners on the same side of an edge.
     x + dx < -0.5 || x - dx >= 0.5 || y + dy < -0.5 || y - dy >= 0.5
 }
@@ -853,7 +853,7 @@ pub(crate) fn outside_drawing(corners: &[Homogeneous; 4], bounds: &[[f32; 4]; 3]
     let extent = |k: usize| corners.iter().map(|c| c[k] / c[3] - bounds[0][k]).fold((f32::MAX, f32::MIN), |(a, b), v| (a.min(v), b.max(v)));
     let (inside_value, outside) = (bounds[1][3].abs(), bounds[2][3].abs());
     let (z0, z1) = extent(2);
-    (0..2).any(|k| { let (a, b) = extent(k); let inside_value = if k == 0 { inside_value / crate::tighten() } else { inside_value }; b < -inside_value || a > inside_value || b > outside || a < -outside })
+    (0..2).any(|k| { let (a, b) = extent(k); let inside_value = if k == 0 { inside_value / crate::tighten() } else { inside_value / crate::vertical() }; b < -inside_value || a > inside_value || b > outside || a < -outside })
         || z1 < -bounds[0][3].abs() || z0 > bounds[0][3].abs()
 }
 
@@ -1593,7 +1593,10 @@ impl Effects {
             else if resume_value { widen_grid(&mut corners, &mut uv, tighten); }
             // Screen copies: the game screen is only the centre of them.
             if [TEX0_SCREEN, TEX0_PREVIOUS, TEX0_PHOTO].contains(&s.tex0) { for c in &mut uv { c[0] = (c[0] - 0.5) * tighten + 0.5; } }
-            let corners = corners.map(|[x, y, z, w]| [(x - center * w) * 2.0 * tighten / screen[0], -(y - center * w) * 2.0 / screen[1], z / 16_777_216.0, w]);
+            // Screen-space transitions cover the whole target. World effects follow the projection.
+            let sy = if resume_value || screen != [512.0,416.0] {1.0} else {crate::vertical()};
+            if [TEX0_SCREEN, TEX0_PREVIOUS, TEX0_PHOTO].contains(&s.tex0) { for c in &mut uv { c[1]=(c[1]-0.5)*sy+0.5; } }
+            let corners = corners.map(|[x, y, z, w]| [(x - center * w) * 2.0 * tighten / screen[0], -(y - center * w) * 2.0 * sy / screen[1], z / 16_777_216.0, w]);
             data_value.push(Instance { corners, uv, colors: s.colors, mist: [s.mist.color_value, s.mist.parts] });
             let (c, k, n) = (key_value(s), match mode(s) { STRONG if clamp_strong => 1, k => k }, n as u32);
             if !self.batches.is_empty() && (other_value && (mist || resume_value) || mist && from_copy >= MISTS_PER_COPY) {
