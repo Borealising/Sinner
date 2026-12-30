@@ -142,6 +142,7 @@ static NSString *readDisc(NSURL *input, NSURL *stage, NSProgress *progress, void
 @property(nonatomic, strong) UIProgressView *bar;
 @property(nonatomic, strong) UIButton *choose;
 @property(nonatomic, strong) UIButton *existing;
+@property(nonatomic, strong) UIButton *recheck;
 @property(nonatomic, strong) UIButton *stop;
 @property(nonatomic, strong) NSProgress *task;
 @property(nonatomic, strong) NSURL *installed;
@@ -219,10 +220,12 @@ static NSString *readDisc(NSURL *input, NSURL *stage, NSProgress *progress, void
     self.choose = [self button:@"Choose ISO in Files" icon:@"folder" action:@selector(pick) primary:YES];
     self.existing = [self button:@"Import existing game.iso" icon:@"opticaldisc" action:@selector(importExisting) primary:NO];
     self.existing.hidden = ![NSFileManager.defaultManager isReadableFileAtPath:previousDisc().path];
+    self.recheck = [self button:@"Recheck installed game" icon:@"arrow.clockwise" action:@selector(recheckInstalled) primary:NO];
+    self.recheck.hidden = YES;
     self.stop = [self button:@"Cancel" icon:@"xmark" action:@selector(cancel) primary:NO];
     self.stop.hidden = YES;
     UIStackView *panel = [[UIStackView alloc] initWithArrangedSubviews:
-        @[icon,tag,title,self.message,self.status,self.bar,self.choose,self.existing,self.stop]];
+        @[icon,tag,title,self.message,self.status,self.bar,self.choose,self.existing,self.recheck,self.stop]];
     panel.axis = UILayoutConstraintAxisVertical;
     panel.spacing = 17;
     [panel setCustomSpacing:9 afterView:icon];
@@ -291,6 +294,10 @@ static NSString *readDisc(NSURL *input, NSURL *stage, NSProgress *progress, void
     self.sky.frame = self.view.bounds;
 }
 
+- (void)recheckInstalled {
+    if (!self.presentedViewController) [self prepare:self.installed importing:NO];
+}
+
 - (void)importExisting {
     if (!self.presentedViewController) [self prepare:previousDisc() importing:YES];
 }
@@ -323,6 +330,7 @@ static NSString *readDisc(NSURL *input, NSURL *stage, NSProgress *progress, void
     self.bar.hidden = NO;
     self.choose.hidden = YES;
     self.existing.hidden = YES;
+    self.recheck.hidden = YES;
     self.stop.hidden = NO;
     self.stop.enabled = YES;
     self.message.text = copy ? @"Copying and checking your disc…" : @"Checking the installed game…";
@@ -358,6 +366,8 @@ static NSString *readDisc(NSURL *input, NSURL *stage, NSProgress *progress, void
             if (problem) {
                 if (stage) unlink(stage.fileSystemRepresentation);
                 self.choose.hidden = NO;
+                // Cancelling verification or a replacement leaves the last installation available.
+                self.recheck.hidden = ![NSFileManager.defaultManager fileExistsAtPath:self.installed.path];
                 self.existing.hidden = ![NSFileManager.defaultManager isReadableFileAtPath:previousDisc().path];
                 self.bar.hidden = YES;
                 self.message.text = problem;
