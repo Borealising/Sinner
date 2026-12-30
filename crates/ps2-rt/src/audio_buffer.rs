@@ -352,6 +352,13 @@ impl AudioBuffer {
         self.config.target_frames
     }
 
+    /// A replacement device has no relationship to the old reserve.
+    pub(crate) fn reset_output(&mut self) {
+        self.reserve.clear();
+        self.priming = self.config.active_value;
+        self.initial_priming = false;
+    }
+
     /// True during a (re-)priming: the incoming blocks are held back.
     pub fn in_priming(&self) -> bool {
         self.priming
@@ -510,6 +517,20 @@ mod tests_buffer {
     /// Block of `frames_value` stereo frames constant at `value`.
     fn constant_block(frames_value: usize, value: i16) -> Vec<i16> {
         vec![value; frames_value * 2]
+    }
+
+    #[test]
+    fn replaced_device_does_not_play_old_reserve() {
+        let mut buffer = AudioBuffer::new(config_small());
+        assert!(buffer.push_with_level(&constant_block(400, -1000), 0.0).is_empty());
+        buffer.reset_output();
+        assert!(buffer.in_priming());
+        assert_eq!(buffer.frames_in_reserve(), 0);
+        assert!(buffer.push_with_level(&constant_block(249, 500), 0.0).is_empty());
+        let fresh = buffer.push_with_level(&constant_block(1, 500), 0.0);
+        assert_eq!(fresh.len(), 2 * 250);
+        assert!(fresh.iter().all(|&v| v >= 0));
+        assert_eq!(fresh.last(), Some(&500));
     }
 
     /// Pre-fill: nothing comes out before PRIME (500), then everything goes into the queue.

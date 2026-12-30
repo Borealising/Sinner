@@ -1,4 +1,5 @@
 #import <UIKit/UIKit.h>
+#import <AVFoundation/AVFoundation.h>
 extern int SDL_UIKitRunApp(int, char **, int (*)(int,char **));
 extern void openfayth_run(void);
 static int play(int argc,char **argv) {
@@ -40,6 +41,39 @@ extern void *SDL_Metal_CreateView(void *);
 extern void *SDL_Metal_GetLayer(void *);
 static void *metalLayer;
 extern void of_attach(UIView *,UIView *);
+extern void of_pause(void);
+extern void sinner_audio_services_reset(void);
+
+// SDL handles AudioQueue interruptions. Stop the game as well, and let the
+// player decide when to resume after losing an output such as headphones.
+static void observeAudioSession(void) {
+    NSNotificationCenter *center=NSNotificationCenter.defaultCenter;
+    void (^pause)(void)=^{ dispatch_async(dispatch_get_main_queue(), ^{ of_pause(); }); };
+    [center addObserverForName:AVAudioSessionRouteChangeNotification object:nil queue:nil usingBlock:^(NSNotification *n){
+        if ([n.userInfo[AVAudioSessionRouteChangeReasonKey] unsignedIntegerValue]==AVAudioSessionRouteChangeReasonOldDeviceUnavailable) pause();
+    }];
+    [center addObserverForName:AVAudioSessionMediaServicesWereLostNotification object:nil queue:nil usingBlock:^(NSNotification *n){
+        pause();
+    }];
+    [center addObserverForName:AVAudioSessionMediaServicesWereResetNotification object:nil queue:nil usingBlock:^(NSNotification *n){
+        sinner_audio_services_reset();
+        pause();
+    }];
+#if __IPHONE_OS_VERSION_MAX_ALLOWED >= 270000
+    if (@available(iOS 27.0,*)) {
+        [center addObserverForName:AVAudioSessionDidBecomeInactiveNotification object:nil queue:nil usingBlock:^(NSNotification *n){
+            AVAudioSessionDeactivationContext *context=n.userInfo[AVAudioSessionDeactivationContextKey];
+            if (context.source==AVAudioSessionDeactivationSourceSystem) pause();
+        }];
+        return;
+    }
+#endif
+#if __IPHONE_OS_VERSION_MIN_REQUIRED < 270000
+    [center addObserverForName:AVAudioSessionInterruptionNotification object:nil queue:nil usingBlock:^(NSNotification *n){
+        if ([n.userInfo[AVAudioSessionInterruptionTypeKey] unsignedIntegerValue]==AVAudioSessionInterruptionTypeBegan) pause();
+    }];
+#endif
+}
 extern UIView *of_pad(CGRect);
 extern void of_pad_geometry_changed(UIWindowScene *);
 void *ios_layer(void) { return metalLayer; }
@@ -53,6 +87,7 @@ void *ios_view(void *window) {
         UIView *controls=of_pad(v.bounds);
         [v addSubview:controls];
         of_attach(v,controls);
+        observeAudioSession();
         SDL_ShowWindow(window);
         fprintf(stderr,"Metal view %.0fx%.0f\n",v.bounds.size.width,v.bounds.size.height);
     }
@@ -87,5 +122,5 @@ UIWindowScene *FaythWindowScene(void) { return currentScene; }
 - (void)windowScene:(UIWindowScene *)scene didUpdateEffectiveGeometry:(UIWindowSceneGeometry *)previous API_AVAILABLE(ios(26.0)) {
     of_pad_geometry_changed(scene);
 }
-- (void)sceneWillResignActive:(UIScene *)scene { extern void of_pause(void); of_pause(); }
+- (void)sceneWillResignActive:(UIScene *)scene { of_pause(); }
 @end

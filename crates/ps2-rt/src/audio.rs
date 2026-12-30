@@ -592,6 +592,10 @@ struct AudioSpec {
 impl SdlAudio {
     /// Opens an S16 stereo 48 kHz output device (queue).
     pub fn open() -> Result<Self, String> {
+        Self::open_output(false)
+    }
+
+    fn open_output(retry_first_device: bool) -> Result<Self, String> {
         #[cfg(target_os = "ios")]
         let lib: libloading::Library = libloading::os::unix::Library::this().into();
         #[cfg(not(target_os = "ios"))]
@@ -612,8 +616,13 @@ impl SdlAudio {
             let put_in_file =
                 *lib.get::<FnPutInFile>(b"SDL_QueueAudio\0").map_err(|e| format!("SDL_QueueAudio: {e}"))?;
             let state_value = lib.get::<unsafe extern "C" fn(u32) -> i32>(b"SDL_GetAudioDeviceStatus\0").ok().map(|f| *f);
-            let dev = Self::open_peripheral(&lib)?;
-            Ok(SdlAudio { lib, dev, file_size, put_in_file, state_value })
+            let mut output = SdlAudio { lib, dev: 0, file_size, put_in_file, state_value };
+            match Self::open_peripheral(&output.lib) {
+                Ok(dev) => output.dev = dev,
+                Err(_) if retry_first_device => eprintln!("FFX_AUDIO: output unavailable, will retry"),
+                Err(e) => return Err(e),
+            }
+            Ok(output)
         }
     }
 
@@ -717,6 +726,17 @@ impl Drop for SdlAudio {
 /// Checks the presence of the sound card, in VBlanks (2 s at 50 Hz).
 const PERIOD_PERIPHERAL: u64 = 100;
 
+// A media-server reset invalidates the underlying AudioQueue even when SDL
+// still reports PLAYING. Only the audio producer may close or reopen it.
+#[cfg(any(target_os = "ios", test))]
+static RESET_OUTPUT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(any(target_os = "ios", test))]
+#[cfg_attr(target_os = "ios", no_mangle)]
+pub extern "C" fn sinner_audio_services_reset() {
+    RESET_OUTPUT.store(true, std::sync::atomic::Ordering::Release);
+}
+
 /// Audio output of the runtime: SDL2 if available, and/or WAV file if
 /// `FFX_AUDIO_WAV=<path>` is set. Never panics.
 pub struct AudioOut {
@@ -781,7 +801,7 @@ impl AudioOut {
                 }
             }
         }
-        match SdlAudio::open() {
+        match SdlAudio::open_output(cfg!(target_os = "ios")) {
             Ok(s) => Self::new_value(Some(s), None, None),
             Err(e) => Self::new_value(
                 None,
@@ -846,12 +866,19 @@ impl AudioOut {
         if crate::frame_pacing::PASS.load(std::sync::atomic::Ordering::Relaxed) { return; }
 
         // Sound card lost: retry every 2 s (outside the normal path, opening blocks).
-        if self.vbl % PERIOD_PERIPHERAL == 0 {
-            if let Some(s) = self.sdl.as_mut() {
-                if s.lost() && s.reopen() {
-                    eprintln!("FFX_AUDIO: sound output reopened");
-                }
+        #[cfg(any(target_os = "ios", test))]
+        let reset = self.sdl.is_some() && RESET_OUTPUT.swap(false, std::sync::atomic::Ordering::AcqRel);
+        #[cfg(not(any(target_os = "ios", test)))]
+        let reset = false;
+        if let Some(s) = self.sdl.as_mut() {
+            if (reset || (self.vbl % PERIOD_PERIPHERAL == 0 && s.lost())) && s.reopen() {
+                // The new device starts with an empty queue. Do not replay old
+                // speech or count the outage as a change in game speed.
+                self.clock.reset();
+                if let Some(t) = &mut self.buffer_value { t.reset_output(); }
+                eprintln!("FFX_AUDIO: sound output reopened");
             }
+            if s.dev == 0 { return; }
         }
 
         // --- 1. Queue level BEFORE this block (frames) -------------------
