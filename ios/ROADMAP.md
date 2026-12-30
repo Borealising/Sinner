@@ -1,6 +1,15 @@
 # Sinner on iPad · Road to 0.1
 
-For **0.1**, a player should be able to finish the main story on a physical iPad and choose a clearer 2× image while keeping the original resolution available. The [0.1 milestone](https://github.com/Borealising/Sinner/milestone/1) carries forward the six release checks from [FFX Recomp for iPad](https://github.com/Borealising/ffx-recomp-ios/blob/ab2e6df45870852f0a29ddd4612b0845dff87703/ios/ROADMAP.md). Sinner uses OpenFayth, so the two projects need separate playthroughs, saves and renderer tests.
+For **0.1**, a player with an iPad and an English Europe/Australia PAL image (SCES_504.90) should be able to install Sinner, build the game and shaders on the iPad, and finish the story. The player needs no Mac, remote builder or developer tools. The [0.1 milestone](https://github.com/Borealising/Sinner/milestone/1) carries forward the six release checks from [FFX Recomp for iPad](https://github.com/Borealising/ffx-recomp-ios/blob/ab2e6df45870852f0a29ddd4612b0845dff87703/ios/ROADMAP.md). Sinner uses OpenFayth, so the two projects need separate playthroughs, saves and renderer tests.
+
+## Building on iPad
+
+[On-device setup](https://github.com/Borealising/Sinner/issues/9) is a release requirement. The current preview still translates the program into Rust and links it on a Mac. The renderer already creates Metal pipelines on the device. Moving the rest of the build onto iPad requires a signed engine that can run the locally prepared data.
+
+1. Install an empty app on a stock iPad. Select an image in Files. Confirm the edition, integrity and space required before committing the import.
+2. Prepare the game and shaders locally with visible progress. Allow cancellation and recovery after an interruption. Preserve the last working installation and all saves.
+3. Start New Game, play through the bridge with detailed models, save, quit and relaunch offline. Verify that updates can rebuild the caches independently of the memory card and snapshots.
+4. Repeat from a clean install on another supported iPad. Publish the minimum OS and hardware, import time, storage use, peak memory and measured frame pacing. Test other editions separately.
 
 ## Preview sequence
 
@@ -11,22 +20,25 @@ For **0.1**, a player should be able to finish the main story on a physical iPad
 | 0.0.7 | Compare 30-minute runs at 1× and 2×. Check sound, heat, memory and frame pacing. Repeat under load with Auto and MetalFX fallback. |
 | 0.0.8 | Continue the same playthrough through the ending. Verify the Sphere Grid, equipment, required minigames and scene transitions. Reproduce blockers from local saves. |
 | 0.0.9 | Test the release candidate from a clean checkout and as an upgrade. Replay fixes and publish the device and disc compatibility table with gaps marked. |
-| **0.1** | Pass all six checks below. A save-loss or progression bug takes priority over the planned order. |
+| **0.1** | Pass all seven checks below on the iPad-built game. A save-loss or progression bug takes priority over the planned order. |
 
 ## Release checks
 
 | Goal | Passing result |
 | --- | --- |
+| [On-device build](https://github.com/Borealising/Sinner/issues/9) | Install, import English PAL, prepare the game and shaders locally, then play and reload offline without a computer. |
 | [Story](https://github.com/Borealising/Sinner/issues/1) | Complete New Game through the ending on one supported disc with normal player controls. |
 | [Rendering](https://github.com/Borealising/Sinner/issues/2) | Remember 1× and 2×, verify both internal dimensions, preserve menus and movie framing, and recover safely to 1×. |
 | [Saves](https://github.com/Borealising/Sinner/issues/3) | Restore the card and quick saves after a cold launch, interruption, backup and in-place update. |
 | [Controls](https://github.com/Borealising/Sinner/issues/4) | Repeat movement and combat with touch and a gamepad. Verify keyboard input, disconnection, rotation and app switching. |
 | [Performance and audio](https://github.com/Borealising/Sinner/issues/5) | Measure each scale for 30 minutes on hardware, tracking frame intervals, audio sync, resident memory and thermal state. |
-| [Installation](https://github.com/Borealising/Sinner/issues/6) | Reproduce the local build and document hardware, OS, edition, render size and last verified section. |
+| [Installation](https://github.com/Borealising/Sinner/issues/6) | Reproduce a clean iPad installation and upgrade. Document hardware, OS, edition, render size and last verified section. |
 
 [Language support](https://github.com/Borealising/Sinner/issues/7) spans releases. Inventory text and voice options by disc, verify glyphs, subtitles and fallback, and keep language packs on the player's device.
 
 ## Tested so far
+
+After the 0.0.5 tag, [the model loader fix](https://github.com/Borealising/Sinner/commit/2565c4485040fc40d55c9d4f1502b7f31c002440) was verified on an M2 iPad Pro. English PAL quick saves reopened at the first bridge battle, the boss and the first sphere. Both detailed actors loaded. These tests still used a Mac-built app.
 
 | Hardware | Edition | Evidence at release |
 | --- | --- | --- |

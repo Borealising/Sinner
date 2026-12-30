@@ -16,7 +16,7 @@ Start with **1440p**, **60 fps**, **16:10** and **Expand vertically**. Turn off 
 
 Fresh settings prefer English when available. Try Original, HD (Cabin) or HD Slim (Barlow Condensed) text. With a replacement font and MetalFX Spatial, **Native text (Beta)** redraws supported interface layers at output resolution. [Language and text setup](ios/README.md#text-and-language-in-005) explains the disc requirements.
 
-The [0.1 goal](ios/ROADMAP.md) is a verified main-story playthrough on iPad with selectable 1× and 2× internal rendering. The [next preview](https://github.com/Borealising/Sinner/issues/8) focuses on saves through Besaid, controls through Luca and performance in the opening battles.
+For [0.1](ios/ROADMAP.md), players should be able to [build the game and shaders entirely on iPad](https://github.com/Borealising/Sinner/issues/9) from their own English Europe/Australia PAL image, then finish the story with selectable 1× and 2× rendering. **0.0.5 still requires a Mac.** The [next preview](https://github.com/Borealising/Sinner/issues/8) focuses on saves through Besaid, controls through Luca and performance in the opening battles.
 
 ## Playing and saving
 
