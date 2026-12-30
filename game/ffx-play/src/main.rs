@@ -51,6 +51,7 @@ const SDL_WINDOW_MINIMIZED: u32 = 0x40;
 const SDL_WINDOWPOS_UNDEFINED: c_int = 0x1FFF_0000;
 const SDL_QUIT: u32 = 0x0000_0100;
 const SDL_KEYDOWN: u32 = 0x0000_0300;
+const SDL_CONTROLLERDEVICEADDED: u32 = 0x653;
 
 // Physical codes (scancodes) of SDL2, stable from one platform to another.
 const SC_A: usize = 4;
@@ -330,8 +331,11 @@ impl Sdl {
                 if ty == SDL_APP_DIDENTERFOREGROUND { engine::BACK_ON_SCREEN.store(true, std::sync::atomic::Ordering::Relaxed); }
                 if ty == SDL_QUIT {
                     quit = true;
-                } else if ty == SDL_KEYDOWN {
-                    // SDL_KeyboardEvent: keysym.scancode at offset 16.
+                } else if ty == SDL_CONTROLLERDEVICEADDED {
+                    self.gc_scan = 0;
+                } else if ty == SDL_KEYDOWN && p[13] == 0 {
+                    // SDL_KeyboardEvent: repeat at 13, keysym.scancode at 16.
+                    // Held movement is sampled separately via SDL_GetKeyboardState.
                     let sc = u32::from_le_bytes([p[16], p[17], p[18], p[19]]) as usize;
                     keys.push(sc);
                 }
@@ -393,15 +397,20 @@ impl Sdl {
             }
         }
         let _ = keys;
+        m |= self.read_pad_gc();
         #[cfg(target_os="ios")]
         unsafe {
-            extern "C" { fn ios_buttons() -> u16; }
+            extern "C" {
+                fn of_gamepad_available(available: bool);
+                fn ios_buttons() -> u16;
+            }
+            of_gamepad_available(!self.gc.is_null());
             m |= ios_buttons();
         }
-        m | self.read_pad_gc()
+        m
     }
 
-    /// Gamepad plugged in after the launch: new try about every 2 s.
+    /// Try on a controller-add event and periodically if no event arrives.
     fn find_pad(&mut self) {
         self.gc_scan = self.gc_scan.wrapping_add(1);
         if self.gc_scan % 100 != 1 {
@@ -477,7 +486,7 @@ impl Sdl {
         }
         if self.gc.is_null() {
             self.find_pad();
-            return 0;
+            if self.gc.is_null() { return 0; }
         }
         let mut m = 0u16;
         unsafe {
@@ -863,7 +872,12 @@ impl App {
                 if let Err(e) = engine_value.redraw(vbl, view_value.take(), size_value, speed, image, &pump) { fatal(format!("the graphics engine stopped: {e}")); }
             }
             // No button of the menu must reach the game: it resumes when everything is released.
-            if !open_value && buttons == 0 { self.pad = 0; return false; }
+            if !open_value && buttons == 0 {
+                self.pad = 0;
+                self.sticks = None;
+                self.passage = Default::default();
+                return false;
+            }
             std::thread::sleep(std::time::Duration::from_millis(16));
         }
     }
@@ -901,7 +915,15 @@ impl App {
         if let Some(sdl) = self.sdl.as_mut() {
             quit = sdl.poll(&mut keys);
             #[cfg(target_os = "ios")]
-            match settings::ipad_options(|| unsafe { (sdl.f_pump)() }) {
+            let action = settings::ipad_options(|| unsafe { (sdl.f_pump)() });
+            #[cfg(target_os = "ios")]
+            if action != 0 {
+                // Don't replay pending shortcuts or count time in UIKit toward a scene skip.
+                keys.clear();
+                self.passage = Default::default();
+            }
+            #[cfg(target_os = "ios")]
+            match action {
                 2 => self.menu_request = true,
                 3 => { preview = save_states::request_value(save_states::new_value()); save = preview.is_some(); }
                 4 => {

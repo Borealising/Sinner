@@ -2,14 +2,15 @@
 #import <GameController/GameController.h>
 #import <CoreHaptics/CoreHaptics.h>
 
-static uint16_t pad;
+// A double-tap on a stick and its separate L3/R3 button can overlap.
+static uint16_t pad, stickClicks;
 static uint8_t axes[4]={128,128,128,128};
 static BOOL active[2], haptics;
 static UIImpactFeedbackGenerator *feedback;
 static void pulse(void) {
     if (haptics) [feedback impactOccurredWithIntensity:0.55];
 }
-uint16_t ios_buttons(void) { return pad; }
+uint16_t ios_buttons(void) { return pad | stickClicks; }
 bool ios_sticks(uint8_t *out) {
     for(int i=0;i<2;i++) if(active[i]) memcpy(out+i*2,axes+i*2,2);
     return active[0] || active[1];
@@ -55,12 +56,12 @@ bool ios_sticks(uint8_t *out) {
     self.owner=nil;
     active[self.tag]=NO;
     axes[self.tag*2]=axes[self.tag*2+1]=128;
-    pad &= ~(1u<<(self.tag?1:2));
+    stickClicks &= ~(1u<<(self.tag?1:2));
     self.knob.center=CGPointMake(CGRectGetMidX(self.bounds),CGRectGetMidY(self.bounds));
 }
 - (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     self.owner=touches.anyObject;
-    if(self.owner.tapCount>=2) pad|=1u<<(self.tag?1:2);
+    if(self.owner.tapCount>=2) stickClicks|=1u<<(self.tag?1:2);
     pulse();
     [self moveTo:[self.owner locationInView:self]];
 }
@@ -72,7 +73,7 @@ bool ios_sticks(uint8_t *out) {
 @end
 static ThumbZone *zones[2];
 void of_release_buttons(void) {
-    pad=0;
+    pad=stickClicks=0;
     for(int i=0;i<2;i++) [zones[i] reset];
 }
 void of_pad_settings(BOOL sticks,BOOL vibrate) {
@@ -82,6 +83,8 @@ void of_pad_settings(BOOL sticks,BOOL vibrate) {
     of_release_buttons();
 }
 @interface PadView : UIView
+@property(nonatomic) CGSize controlSize;
+@property(nonatomic) UIInterfaceOrientation controlOrientation;
 @end
 @implementation PadView
 - (void)press:(UIButton *)b { if(!(pad & (1u<<b.tag))) pulse(); pad |= (1u << b.tag); }
@@ -116,6 +119,13 @@ void of_pad_settings(BOOL sticks,BOOL vibrate) {
 }
 - (void)layoutSubviews {
     [super layoutSubviews];
+    UIInterfaceOrientation orientation=self.window.windowScene.effectiveGeometry.interfaceOrientation;
+    BOOL changed=!CGSizeEqualToSize(self.controlSize,self.bounds.size) || self.controlOrientation!=orientation;
+    if(changed) {
+        self.controlSize=self.bounds.size;
+        self.controlOrientation=orientation;
+        of_release_buttons();
+    }
     CGFloat w=self.bounds.size.width,h=self.bounds.size.height;
     CGFloat d=MIN(64,MIN(w/10,h/7)),x=d*1.85,y=h-2.35*d;
     CGPoint centers[]={{w/2-d,h-d},{x,1.5*d+y},{w-x,1.5*d+y},{w/2+d,h-d},
@@ -128,6 +138,7 @@ void of_pad_settings(BOOL sticks,BOOL vibrate) {
     }
     for (UIButton *b in self.subviews) {
         if (![b isKindOfClass:UIButton.class]) continue;
+        if(changed && b.tracking) [b cancelTrackingWithEvent:nil];
         BOOL compact=b.tag<4 || (b.tag>=8 && b.tag<=11);
         b.bounds=CGRectMake(0,0,compact?1.42*d:d*.95,compact?.57*d:d*.95);
         b.center=centers[b.tag]; b.layer.cornerRadius=b.bounds.size.height/2;

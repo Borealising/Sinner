@@ -120,8 +120,17 @@ void of_window(int *w,int *h) {
         *w=width; *h=height;
     }
 }
+// SDL's UIKit keyboard disconnect only removes its change handler. Clear the
+// held keys as well as shortcuts queued while UIKit was handling the sheet.
+extern void SDL_ResetKeyboard(void);
+extern void SDL_FlushEvent(uint32_t);
+static void resetKeyboard(void) {
+    SDL_ResetKeyboard();
+    SDL_FlushEvent(0x300); // SDL_KEYDOWN
+}
 void of_pause(void) {
     of_release_buttons();
+    if(surface) resetKeyboard();
     if(surface && !gear.hidden && !request) request=2;
 }
 uint16_t of_height(uint16_t height) {
@@ -187,12 +196,24 @@ static NSString *backupCard(void) {
     return err.localizedDescription?:@"Could not copy the card.";
 }
 
-static void padPrefs(void) {
+static bool gamepadAvailable;
+static void updatePadVisibility(void) {
     NSUserDefaults *d=NSUserDefaults.standardUserDefaults;
     BOOL hidden=[d boolForKey:@"hideButtons"] ||
-        ([d boolForKey:@"hideGamepad"] && GCController.controllers.count>0) ||
+        ([d boolForKey:@"hideGamepad"] && gamepadAvailable) ||
         ([d boolForKey:@"hideKeyboard"] && GCKeyboard.coalescedKeyboard!=nil);
+    if (hidden && !padView.hidden) of_release_buttons();
     padView.hidden=hidden || gear.hidden;
+}
+// Only hide touch controls once the game has actually opened a controller.
+void of_gamepad_available(bool available) {
+    if (gamepadAvailable==available) return;
+    gamepadAvailable=available;
+    updatePadVisibility();
+}
+static void padPrefs(void) {
+    NSUserDefaults *d=NSUserDefaults.standardUserDefaults;
+    updatePadVisibility();
     of_pad_settings([d boolForKey:@"showSticks"],[d boolForKey:@"hapticTouch"]);
     NSInteger filter=[d integerForKey:@"displayFilter"];
     atomic_store(&displayFilter,filter>=0 && filter<=5?filter:0);
@@ -261,7 +282,7 @@ static void padPrefs(void) {
     }
     changes=[text copy];
     [self.navigationController dismissViewControllerAnimated:YES completion:^{
-        of_release_buttons(); gear.hidden=NO; padPrefs(); result=action;
+        resetKeyboard(); gear.hidden=NO; padPrefs(); result=action;
     }];
 }
 - (void)open:(int)page {
@@ -583,11 +604,13 @@ static void padPrefs(void) {
 void of_attach(UIView *view,UIView *pad) {
     surface=view; padView=pad;
     [NSUserDefaults.standardUserDefaults registerDefaults:@{@"showSticks":@YES,@"hideGamepad":@YES,@"padOpacity":@100}];
-    for(NSNotificationName event in @[GCControllerDidConnectNotification,GCControllerDidDisconnectNotification,
-                     GCKeyboardDidConnectNotification,GCKeyboardDidDisconnectNotification])
+    for(NSNotificationName event in @[GCKeyboardDidConnectNotification,GCKeyboardDidDisconnectNotification])
         [NSNotificationCenter.defaultCenter addObserverForName:event object:nil queue:NSOperationQueue.mainQueue
-            usingBlock:^(NSNotification *note){ padPrefs(); }];
-    gear=button(nil,@"pause.fill",NO,^{ if (!request) request=2; });
+            usingBlock:^(NSNotification *note){
+                if ([note.name isEqualToString:GCKeyboardDidDisconnectNotification]) resetKeyboard();
+                updatePadVisibility();
+            }];
+    gear=button(nil,@"pause.fill",NO,^{ of_pause(); });
     gear.accessibilityLabel=@"Pause and settings"; gear.accessibilityIdentifier=@"openSettings";
     gear.translatesAutoresizingMaskIntoConstraints=NO; gear.overrideUserInterfaceStyle=UIUserInterfaceStyleDark;
     [view addSubview:gear];
@@ -604,7 +627,7 @@ void of_present(int mode,const char *text,uint32_t packs,bool voices) {
     request=0; result=0; changes=@"";
     UIViewController *host=surface.window.rootViewController;
     if (!host || host.presentedViewController) { request=mode; result=1; return; }
-    of_release_buttons(); gear.hidden=YES; padView.hidden=YES;
+    of_release_buttons(); resetKeyboard(); gear.hidden=YES; padView.hidden=YES;
     FaythOptions *vc=[FaythOptions new]; vc.mode=mode; vc.packs=packs; vc.voices=voices;
     NSMutableDictionary *d=[NSMutableDictionary dictionary];
     for (NSString *line in [@(text) componentsSeparatedByString:@"\n"]) {
