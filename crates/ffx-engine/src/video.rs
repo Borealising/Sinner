@@ -4,7 +4,7 @@ use crate::{Engine, FORMAT, DEPTH};
 use ffx_fmv::{Decoder, StreamVideo, ImageYuv, IsoFmv};
 use std::path::Path;
 use std::sync::mpsc::{sync_channel, Receiver};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 /// Images per second in PAL: the game converts its image numbers to the 30 i/s base of the scripts by
 /// `image * 30 / 25` (MovieGetFrameNoScaled, 0x158958).
@@ -163,6 +163,56 @@ impl Video {
     }
 }
 
+/// Both movie passes use the same shader and layout. Keep the pipelines on
+/// the engine that owns their device, independently of any movie or size.
+pub(super) struct Pipelines {
+    code: wgpu::ShaderModule,
+    plan: wgpu::BindGroupLayout,
+    layout: wgpu::PipelineLayout,
+    fullscreen: OnceLock<wgpu::RenderPipeline>,
+    in_scene: OnceLock<wgpu::RenderPipeline>,
+}
+
+enum Output { Fullscreen, InScene }
+
+impl Pipelines {
+    fn get(m: &Engine) -> &Self {
+        m.video_pipelines.get_or_init(|| Self::new(&m.device))
+    }
+
+    fn new(d: &wgpu::Device) -> Self {
+        let code = d.create_shader_module(wgpu::include_wgsl!("video.wgsl"));
+        let image = |binding| wgpu::BindGroupLayoutEntry { binding, visibility: wgpu::ShaderStages::FRAGMENT, count: None, ty: wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false } };
+        let sampler = |binding| wgpu::BindGroupLayoutEntry { binding, visibility: wgpu::ShaderStages::FRAGMENT, count: None, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering) };
+        let plan = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: None, entries: &[
+            wgpu::BindGroupLayoutEntry { binding: 0, visibility: wgpu::ShaderStages::VERTEX_FRAGMENT, count: None,
+                ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None } },
+            image(1), image(2), image(3), sampler(4), sampler(5), image(6), image(7), image(8)] });
+        let layout = d.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[&plan], push_constant_ranges: &[] });
+        Self { code, plan, layout, fullscreen: OnceLock::new(), in_scene: OnceLock::new() }
+    }
+
+    fn pipeline(&self, d: &wgpu::Device, output: Output) -> &wgpu::RenderPipeline {
+        let (slot, fragment, depth_value) = match output {
+            Output::Fullscreen => (&self.fullscreen, "fragment_video", true),
+            Output::InScene => (&self.in_scene, "fragment_film", false),
+        };
+        slot.get_or_init(|| d.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: None, layout: Some(&self.layout),
+            vertex: wgpu::VertexState { module: &self.code, entry_point: Some("video_vertex"), compilation_options: Default::default(), buffers: &[] },
+            primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleStrip, ..Default::default() },
+            // In the engine's common pass: neither depth test nor depth write.
+            depth_stencil: depth_value.then(|| wgpu::DepthStencilState { format: DEPTH, depth_write_enabled: false, depth_compare: wgpu::CompareFunction::Always,
+                stencil: Default::default(), bias: Default::default() }),
+            multisample: Default::default(),
+            fragment: Some(wgpu::FragmentState { module: &self.code, entry_point: Some(fragment), compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState { format: FORMAT, blend: None, write_mask: wgpu::ColorWrites::ALL })] }),
+            multiview: None, cache: None,
+        }))
+    }
+}
+
 /// GPU layer: three R8 textures filled at each image, and a quad.
 pub struct VideoLayer {
     width_value: u32,
@@ -179,14 +229,22 @@ pub struct VideoLayer {
 }
 
 impl VideoLayer {
+    /// Build the two render pipelines without allocating frame textures.
+    /// Callers that skip warm-up still create each variant only on demand.
+    pub fn prepare(m: &Engine) {
+        let pipelines = Pipelines::get(m);
+        pipelines.pipeline(&m.device, Output::Fullscreen);
+        pipelines.pipeline(&m.device, Output::InScene);
+    }
+
     /// One layer per video size (640x416 or 512x416).
     pub fn new_data(m: &Engine, width_value: u32, height_value: u32) -> VideoLayer {
-        Self::build_value(m, width_value, height_value, "fragment_video", true)
+        Self::build_value(m, width_value, height_value, Output::Fullscreen)
     }
 
     /// Conversion to a map texture (video screens in the scene): 16-bit output, GS alpha, no depth.
     pub fn new_film(m: &Engine, width_value: u32, height_value: u32) -> VideoLayer {
-        Self::build_value(m, width_value, height_value, "fragment_film", false)
+        Self::build_value(m, width_value, height_value, Output::InScene)
     }
 
     /// Separate pass that converts the sent planes into the whole `view_value` texture, the size of the film.
@@ -201,9 +259,10 @@ impl VideoLayer {
         m.file.submit([e.finish()]);
     }
 
-    fn build_value(m: &Engine, width_value: u32, height_value: u32, fragment: &str, depth_value: bool) -> VideoLayer {
+    fn build_value(m: &Engine, width_value: u32, height_value: u32, output: Output) -> VideoLayer {
         let d = &m.device;
-        let code = d.create_shader_module(wgpu::include_wgsl!("video.wgsl"));
+        let pipelines = Pipelines::get(m);
+        let tube = pipelines.pipeline(d, output).clone();
         let texture = |l, h| {
             d.create_texture(&wgpu::TextureDescriptor { label: None, size: wgpu::Extent3d { width: l, height: h, depth_or_array_layers: 1 }, mip_level_count: 1,
                 sample_count: 1, dimension: wgpu::TextureDimension::D2, format: wgpu::TextureFormat::R8Unorm,
@@ -213,16 +272,9 @@ impl VideoLayer {
         let filter_value = |f| d.create_sampler(&wgpu::SamplerDescriptor { mag_filter: f, min_filter: f, ..Default::default() });
         let (near, linear) = (filter_value(wgpu::FilterMode::Nearest), filter_value(wgpu::FilterMode::Linear));
         let frame_value = d.create_buffer(&wgpu::BufferDescriptor { label: None, size: 32, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
-        let image = |binding| wgpu::BindGroupLayoutEntry { binding, visibility: wgpu::ShaderStages::FRAGMENT, count: None, ty: wgpu::BindingType::Texture {
-            sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false } };
-        let sampler = |binding| wgpu::BindGroupLayoutEntry { binding, visibility: wgpu::ShaderStages::FRAGMENT, count: None, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering) };
-        let plan = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: None, entries: &[
-            wgpu::BindGroupLayoutEntry { binding: 0, visibility: wgpu::ShaderStages::VERTEX_FRAGMENT, count: None,
-                ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None } },
-            image(1), image(2), image(3), sampler(4), sampler(5), image(6), image(7), image(8)] });
         let views: [[wgpu::TextureView; 3]; 2] = std::array::from_fn(|j| std::array::from_fn(|i| plans[j][i].create_view(&Default::default())));
         let links = [0, 1].map(|j: usize| [&near, &linear].map(|chroma| {
-            d.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &plan, entries: &[
+            d.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &pipelines.plan, entries: &[
                 wgpu::BindGroupEntry { binding: 0, resource: frame_value.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&views[j][0]) },
                 wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&views[j][1]) },
@@ -233,19 +285,6 @@ impl VideoLayer {
                 wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::TextureView(&views[1 - j][1]) },
                 wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::TextureView(&views[1 - j][2]) }] })
         }));
-        let tubes = d.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[&plan], push_constant_ranges: &[] });
-        let tube = d.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: None, layout: Some(&tubes),
-            vertex: wgpu::VertexState { module: &code, entry_point: Some("video_vertex"), compilation_options: Default::default(), buffers: &[] },
-            primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleStrip, ..Default::default() },
-            // In the engine's common pass: neither depth test nor depth write.
-            depth_stencil: depth_value.then(|| wgpu::DepthStencilState { format: DEPTH, depth_write_enabled: false, depth_compare: wgpu::CompareFunction::Always,
-                stencil: Default::default(), bias: Default::default() }),
-            multisample: Default::default(),
-            fragment: Some(wgpu::FragmentState { module: &code, entry_point: Some(fragment), compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState { format: FORMAT, blend: None, write_mask: wgpu::ColorWrites::ALL })] }),
-            multiview: None, cache: None,
-        });
         VideoLayer { width_value, height_value, tube, frame_value, plans, links, content_value: [-1; 2].into(), current: (0, Recipe::Whole).into() }
     }
 
@@ -295,6 +334,56 @@ impl VideoLayer {
 #[cfg(test)]
 mod trials {
     use super::*;
+
+    #[test]
+    fn warmed_movie_pipelines_render_and_survive_size_changes() {
+        let m = match Engine::new_value(false) {
+            Ok(m) => m,
+            Err(e) if e == "no GPU" => { eprintln!("no GPU: skipped"); return; }
+            Err(e) => panic!("movie test initialization failed: {e}"),
+        };
+        eprintln!("Movie pipeline test on {}", m.name_value);
+        assert!(m.video_pipelines.get().is_none());
+        VideoLayer::prepare(&m);
+        let cache = m.video_pipelines.get().unwrap();
+        let fullscreen = cache.fullscreen.get().unwrap().clone();
+        let in_scene = cache.in_scene.get().unwrap().clone();
+        assert_ne!(fullscreen, in_scene);
+        VideoLayer::prepare(&m);
+
+        for (w, h) in [(640, 416), (128, 64)] {
+            let n = (w * h) as usize;
+            let image = ImageYuv {
+                width_value: w, height_value: h,
+                y: (0..n).map(|i| (16 + i % 220) as u8).collect(),
+                cb: vec![96; n / 4], cr: vec![172; n / 4],
+            };
+            let target = m.device.create_texture(&wgpu::TextureDescriptor {
+                label: None, size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+                mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format: FORMAT,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC, view_formats: &[],
+            });
+            let view = target.create_view(&Default::default());
+            let movie = VideoLayer::new_data(&m, w, h);
+            assert_eq!(movie.tube, fullscreen);
+            movie.send_value(&m, &image);
+            m.image(&view, &m.depth_value(w, h), |pass| {
+                movie.draw_value(&m, pass, [0.0, 0.0, w as f32, h as f32], [w, h]);
+            });
+            let mut expected = image.to_rgba().pixels;
+            assert!(m.reread(&target) == expected, "fullscreen {w}x{h}");
+
+            let film = VideoLayer::new_film(&m, w, h);
+            assert_eq!(film.tube, in_scene);
+            film.send_value(&m, &image);
+            film.convert(&m, &view);
+            for pixel in expected.chunks_exact_mut(4) {
+                for c in &mut pixel[..3] { *c &= 0xf8; }
+                pixel[3] = 128;
+            }
+            assert!(m.reread(&target) == expected, "in-scene {w}x{h}");
+        }
+    }
 
     #[test]
     fn five_disc_images_in_font_six() {

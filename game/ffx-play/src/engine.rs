@@ -868,11 +868,13 @@ fn loop_value(received: mpsc::Receiver<Request>, window: Option<Display>, progre
     post.prepare_sides(&engine_value);
     engine_value.image_with_depth(&scene.view_value, &scene.depth_value, |p| spells_layer.prime(&engine_value, p));
     if let Some(h) = &mut halos_layer { h.prime(&engine_value, &scene.view_value, &scene.depth_value); }
-    eprintln!("ENGINE shaders ready in {} ms", depart_shaders.elapsed().as_millis());
     let mut mist_layer = Effects::new_value(&engine_value);
     let mut characters_value = CharacterGpu::new_value(&engine_value);
     let mut backgrounds = (Interface::with_depth(&engine_value), 0);
     let mut texts = (Interface::new_data(&engine_value), 0);
+    #[cfg(target_os = "ios")]
+    VideoLayer::prepare(&engine_value);
+    eprintln!("ENGINE shaders ready in {} ms", depart_shaders.elapsed().as_millis());
     let mut video: Option<(u32, Option<(Video, VideoLayer, i64)>)> = None;
     let common_value = iso.read_data(effects::COMMON_EFFECTS_FILE).map_err(|e| e.to_string())?;
     let mut current_value: Option<(u32, Option<Scene>)> = None;

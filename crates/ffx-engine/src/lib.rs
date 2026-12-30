@@ -156,6 +156,7 @@ pub struct Engine {
     filters_hd: [wgpu::Sampler; 4],
     /// Anisotropic filter chosen by the player: filters and making of the reduced levels; absent = original image.
     ends: std::sync::Mutex<Option<[wgpu::Sampler; 4]>>,
+    video_pipelines: std::sync::OnceLock<video::Pipelines>,
     /// [blend][fog]
     tubes: [[wgpu::RenderPipeline; 2]; 3],
 }
@@ -351,7 +352,7 @@ impl Engine {
             })
         };
         let tubes = [Blend::Opaque, Blend::Alpha, Blend::Additive].map(|m| [tube(m, false), tube(m, true)]);
-        Ok(Engine { background: Default::default(), current_view: Default::default(), sent_view: [0; 40].into(), adapter: map_value, device, file, name_value, view_value, link_view, plan_view, plan_image, filters, filters_hd, ends: Default::default(), tubes })
+        Ok(Engine { background: Default::default(), current_view: Default::default(), sent_view: [0; 40].into(), adapter: map_value, device, file, name_value, view_value, link_view, plan_view, plan_image, filters, filters_hd, ends: Default::default(), video_pipelines: Default::default(), tubes })
     }
 
     /// GPU buffer filled once.
