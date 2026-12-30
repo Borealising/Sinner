@@ -109,6 +109,11 @@ fn execute_span(c: &mut Ctx, start_data: u32, end_value: u32) {
     while contains_value(pc) {
         if !c.tick_front(pc, 1) { pc = c.u32(31); break; }
         let (next_here, jump_value) = transfer(c, &mut cache, pc, &contains_value);
+        // The PAL sound queue polls after an arithmetic delay. Only batch a
+        // verified countdown that actually branched back to its own entry.
+        if !crate::HAS_TRANSLATION && pc == 0x0025_1940 && next_here == pc {
+            batch_countdown(c, &mut cache, pc, end_value);
+        }
         // The PAL symbol map has gaps. Some native entry points lie in the
         // same span as their caller, so a local jump can still need the
         // root dispatcher's native handling. Overlay hooks stay below.
@@ -123,6 +128,37 @@ fn execute_span(c: &mut Ctx, start_data: u32, end_value: u32) {
     }
     STEP.with(|p| *p.borrow_mut() = cache);
     c.jump = Some(pc);
+}
+
+/// Count the pure ADDIU / BNE delay in one tick. Check RAM on each visit:
+/// patches and restored states can change the loop. Leave its final iteration
+/// and every event boundary to the interpreter, including the interrupt that
+/// services sound. No queue writes, timer changes or synthetic acknowledgments.
+#[inline(never)]
+fn batch_countdown(c: &mut Ctx, cache: &mut [Option<Step>], pc: u32, end: u32) {
+    if !c.tick_fast || ps2_rt::ee_stats::active_value() { return; }
+    let decrement = read_data(c, cache, pc).insn;
+    let reg = decrement.rt as usize;
+    if decrement.mnemonic != "addiu" || decrement.imm != -1 || reg == 0 || decrement.rs != decrement.rt { return; }
+    let mut branch_pc = pc + 4;
+    let branch = loop {
+        if branch_pc + 8 > end { return; }
+        let op = read_data(c, cache, branch_pc).insn;
+        if op.word != 0 { break op; }
+        branch_pc += 4;
+    };
+    if branch.mnemonic != "bne" || branch.rs != decrement.rt || branch.target != pc
+        || read_data(c, cache, branch_pc + 4).insn.word != 0 { return; }
+    let limit = branch.rt as usize;
+    if c.i64(limit) != c.i32(limit) as i64 { return; }
+    let current = c.u32(reg);
+    let mut n = (current.wrapping_sub(c.u32(limit)) as u64).min(c.steps_left);
+    if c.vbl_guard != 0 {
+        n = n.min(c.vbl_guard.saturating_sub(c.vbl_guard_blocks));
+    }
+    if n > 1 && c.tick_front(pc, (n - 1) as u32) {
+        c.set32(reg, current.wrapping_sub((n - 1) as u32));
+    }
 }
 
 /// Modules translated in advance (crate `modules_aot`); the interpreter only handles the blocks without translation.
@@ -151,4 +187,57 @@ pub fn execute_elf(c: &mut Ctx) {
     let pc = c.entry_pc.unwrap_or(0);
     let (a, b) = crate::dispatch::span(pc);
     execute_span(c, a, b);
+}
+#[cfg(test)]
+mod countdown_tests {
+    use super::*;
+
+    // Hand-written test loop at an arbitrary address. Subtract one from t0,
+    // then branch back while t0 differs from t1. No game words needed.
+    const PC: u32 = 0x1000;
+    fn fixture() -> (Ctx, Vec<Option<Step>>) {
+        let mut c = Ctx::new();
+        for (i, word) in [0x2508_ffffu32, 0, 0x1509_fffd, 0].into_iter().enumerate() {
+            c.ww(PC + i as u32 * 4, word);
+        }
+        c.tick_fast = true;
+        c.steps_left = 100;
+        c.vbl_guard = 100;
+        c.set128(8, (7u128 << 64) | 20);
+        c.set32(9, (-2i32) as u32);
+        (c, vec![None; CASES])
+    }
+
+    #[test]
+    fn stops_before_exit_budget_or_vblank() {
+        let (mut c, mut cache) = fixture();
+        c.vbl_guard_blocks = 94;
+        batch_countdown(&mut c, &mut cache, PC, PC + 16);
+        assert_eq!((c.i32(8), c.steps_left, c.vbl_guard_blocks), (15, 95, 99));
+        c.vbl_guard = 0;
+        c.steps_left = 4;
+        batch_countdown(&mut c, &mut cache, PC, PC + 16);
+        assert_eq!((c.i32(8), c.steps_left), (12, 1));
+        c.steps_left = 100;
+        batch_countdown(&mut c, &mut cache, PC, PC + 16);
+        assert_eq!((c.i64(8), c.vec(8) >> 64, c.steps_left), (-1, 7, 87));
+    }
+
+    #[test]
+    fn honors_slow_ticks_and_changes_to_code() {
+        let (mut c, mut cache) = fixture();
+        c.tick_fast = false;
+        batch_countdown(&mut c, &mut cache, PC, PC + 16);
+        assert_eq!(c.steps_left, 100);
+        c.tick_fast = true;
+        batch_countdown(&mut c, &mut cache, PC, PC + 16);
+        assert_eq!(c.steps_left, 79);
+        c.set32(8, 20);
+        for offset in [12, 4] {
+            c.ww(PC + offset, 0x254a_0001); // increment t2
+            batch_countdown(&mut c, &mut cache, PC, PC + 16);
+            assert_eq!((c.i32(8), c.steps_left), (20, 79));
+            c.ww(PC + offset, 0);
+        }
+    }
 }
