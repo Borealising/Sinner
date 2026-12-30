@@ -6,6 +6,7 @@ static UIView *surface, *padView;
 static UIButton *gear;
 static int request, result;
 static uint32_t selectedSlot;
+extern bool of_resolution_fallback(void);
 uint32_t of_selected_slot(void) { return selectedSlot; }
 #if SINNER_PORTABLE
 #define PLAYER_NAME @"Sinner"
@@ -19,7 +20,7 @@ static enum { Preparing, Prepared, GraphicsWarning, GraphicsFailed } launchState
 static NSString *buildStatus(void) {
     switch (launchState) {
         case Preparing: return @"English PAL  ·  Preparing Metal shaders…";
-        case Prepared: return @"English PAL  ·  Game and Metal shaders ready";
+        case Prepared: return of_resolution_fallback()?@"English PAL  ·  Ready with graphics reduced to 1×":@"English PAL  ·  Game and Metal shaders ready";
         case GraphicsWarning: return @"Metal reported a setup error. Check session.log in Files if graphics look wrong.";
         case GraphicsFailed: return @"Graphics setup failed. Close and reopen Sinner. Details are in session.log in Files.";
     }
@@ -449,6 +450,9 @@ static void padPrefs(void) {
             if(adaptive) [self note:@"Heat or sustained slowdown lowers detail. A minute of stable play lets it rise again." in:s];
         } else {
             [self note:@"Fixed internal size. Select Height preset for Auto resolution or FSR 1." in:s];
+        }
+        if (of_resolution_fallback() && [_initial[@"resolution"] isEqual:@(h)]) {
+            [self note:@"The renderer could not allocate the requested textures. It is using 1× without changing your saved choice. Select another size or relaunch to try again." in:s];
         }
         if(h>=1440) [self note:@"High resolutions increase memory use and can slow demanding scenes." in:s];
         [s addArrangedSubview:label(@"Camera view",UIFontTextStyleHeadline,UIColor.labelColor)];

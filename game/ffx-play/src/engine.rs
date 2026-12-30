@@ -3,6 +3,7 @@
 //! the engine thread loads the map from the ISO when it changes and draws everything on the GPU.
 use ffx_engine::{widescreen::Framing, ambience::{self, ChunksMap, SceneryAnime, SceneryCharge, RenderingState}, effects::{self, Effects, Sprite, Textures}, map, backdrops::{self, BackgroundKey}, weather, compose, color_ramps, spells, sphere_grid::{self, SphereGrid}, menus::{self, CallMenu, Textures as TexturesMenu}, interface::{self, ElementInterface, Interface}, minimap, characters::{self, CharactersState, CharacterGpu, TrackingCharacters}, map::MapReady, post::{InternalTarget, ParametersPost, Post}, presenter::{ModePresentation, Presentation}, smooth_motion, video::{VideoLayer, Video, PACE}, ripples::{self, Waves, ParamWaves}, video_scene::{FilmState, ReaderFilm, TrackingFilm}, Ambience, Engine};
 use wgpu::rwh::{RawDisplayHandle, RawWindowHandle};
+mod resolution;
 use crate::settings::{self, Choice};
 use std::sync::{atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering}, mpsc, Arc, Mutex};
 
@@ -12,7 +13,7 @@ const SCREEN: [f32; 2] = [512.0, 416.0];
 /// What the game logic provides for a frame.
 struct ImageState { /** Combat engaged or requested. */ battle: bool, /** Place of the interface in a wide frame. */ framing: Framing, /** Scenery pieces to draw into a texture. */ floors: Vec<spells::FloorEffect>, /** Screenshot requested by an effect; true: the picture shown before this one. */ photo_effects: Option<bool>, /** Freeze this picture for a cross-fade. */ photo: bool, id_map: u32, view_value: Ambience, background: [u8; 3], scenery_value: RenderingState, sprites: Vec<Sprite>, halos: Vec<weather::Halo>, sorts: Vec<Sprite>, /** Textures of the spell module, only when it changes. */ textures_sorts: Option<Textures>, images_sorts: Vec<(u64, map::Image)>, /** Gradient palettes of the spells, applied by the GPU. */ gradients: Vec<color_ramps::Ramp>, /** Textures composed by the effect scripts, layer by layer. */ layers: Vec<compose::Layer>, /** Wakka's reels, just after the 2D drawings of `texts.plateau`. */ rolls: Vec<Sprite>, sphere_grid_value: Option<(sphere_grid::State, Option<Vec<u8>>)>, characters_value: CharactersState, backgrounds: File2d, texts: File2d, video: Option<VideoState>, scene_3d: bool, post: ParametersPost, /** "Hamon" screen ripple. */ waves: Option<ParamWaves>, /** Heat haze. */ mists: Vec<Sprite>, /** Video played in the scene. */ film: Option<FilmState>, /** The picture may be stretched to 16:9: 3D scene, without painted scenery nor full-screen display. */ wide_value: bool, /** On top of everything: FPS display, hint of the logos. */ fps: [Option<ElementInterface>; 3], /** Scene frozen by the game (pause, opening of the menu): opacity and brightness, 128 = full. */ freeze: Option<[u32; 2]> }
 
-struct Image { state_value: ImageState, vbl: u64, ppm: Option<String>, window_size: [u32; 2], choice: Choice, /** Settings menu to overlay on the picture. */ menu: Option<map::Image>, /** In-between picture, not one of the game's. */ between: bool }
+struct Image { state_value: ImageState, vbl: u64, ppm: Option<String>, window_size: [u32; 2], choice: Choice, configured_rows: u16, /** Settings menu to overlay on the picture. */ menu: Option<map::Image>, /** In-between picture, not one of the game's. */ between: bool }
 
 enum Request {
     Draw(Image),
@@ -423,6 +424,7 @@ pub struct Thread { progress: Arc<Progress>, /** Engine late: the game skips pic
 impl Thread {
     /// `window`: None = off-screen rendering (tests).
     pub fn start_value(window: Option<Display>) -> Thread {
+        resolution::reset();
         let _ = ffx_rewritten::main_loop::SCENE_GOES_ON.set(|| scene_in_course() != settings::Scene::Player);
         // One picture ahead: beyond that, the game waits for the GPU instead of accumulating lag.
         let (sending, received) = mpsc::sync_channel(1);
@@ -553,6 +555,7 @@ impl Thread {
     /// Sends the current state of the game with the current settings. Menu open: the game is stopped on a finished picture.
     pub fn redraw(&self, vbl: u64, ppm: Option<String>, window_size: [u32; 2], speed: &str, menu: Option<map::Image>, pump: &dyn Fn()) -> Result<(), String> {
         let mut choice = settings::choice();
+        let configured_rows = choice.lines_value;
         #[cfg(target_os = "ios")]
         {
             choice.lines_value = settings::render_size::active(choice.lines_value);
@@ -564,7 +567,7 @@ impl Thread {
         let Some(mut state_value) = state_value else { return Ok(()) };
         if let (Some(v), Some((f, _))) = (&mut state_value.video, self.film.get()) { if (v.sector_value, v.image) == (f.sector_value, f.image) { *v = f; } }
         self.map_value.set(state_value.id_map);
-        self.send_value(Request::Draw(Image { state_value, vbl, ppm, window_size, choice, menu, between: false }), pump)
+        self.send_value(Request::Draw(Image { state_value, vbl, ppm, window_size, choice, configured_rows, menu, between: false }), pump)
     }
 }
 
@@ -725,12 +728,6 @@ fn write_screen(m: &Engine, filters: &mut Post, image: &InternalTarget, widen: b
 /// Aspect to request so that `scene` covers the whole target: the original picture does not have square pixels, the others do.
 fn fill_value(scene: &InternalTarget, target_value: &InternalTarget) -> f32 {
     if [scene.width_value, scene.height_value] == [target_value.width_value, target_value.height_value] { 0.0 } else { target_value.width_value as f32 / target_value.height_value as f32 }
-}
-
-/// Internal picture: game screen, stretched to 16:9, at the chosen resolution.
-fn target_value(m: &Engine, framing: Choice, lines_value: u16) -> InternalTarget {
-    let [l, h] = framing.dimensions(lines_value);
-    InternalTarget::aux_dimensions(m, l, h)
 }
 
 /// `TkMn2DrawScreenStrips(opacity, brightness)`: the picture of the scene kept by the game before the pause or the main menu.
@@ -902,12 +899,14 @@ fn loop_value(received: mpsc::Receiver<Request>, window: Option<Display>, progre
         if n < 10 { eprintln!("ENGINE GPU ERROR: {e}"); }
         if n >= 300 || matches!(e, wgpu::Error::OutOfMemory { .. }) { panic!("graphics card: {e}"); }
     }));
-    let mut choice = Choice { aniso: 1, hd: false, wide_value: false, ..settings::choice() };
-    let mut scene = target_value(&engine_value, choice, choice.lines_value);
-    // Game filters: applied to the internal picture, before the generics and the messages.
-    let (mut filters, mut filtered) = (Post::new_value(&engine_value, ffx_engine::FORMAT), target_value(&engine_value, choice, choice.lines_value));
-    // Settings menu: its layer and the composed picture, created at the first opening.
-    let mut menu_layer: Option<(Interface, InternalTarget)> = None;
+    let start = Choice { aniso: 1, hd: false, wide_value: false, ..settings::choice() };
+    let allocate = |size: [u32; 2]| engine_value.try_target(size, || InternalTarget::aux_dimensions(&engine_value, size[0], size[1]));
+    let mut targets = resolution::Targets::default();
+    let mut choice = targets.update(start.lines_value, start, false, allocate, || {})?;
+    resolution::publish(targets.fallback());
+    let (scene, _, _) = targets.views();
+    let mut filters = Post::new_value(&engine_value, ffx_engine::FORMAT);
+    let mut menu_layer: Option<Interface> = None;
     let mut waves = Waves::new_value(&engine_value);
     let mut film = ReaderFilm::default();
     #[cfg(target_os="ios")]
@@ -969,6 +968,7 @@ fn loop_value(received: mpsc::Receiver<Request>, window: Option<Display>, progre
     let mut presentation = ModePresentation::Mailbox;
     while let Some(Work { request_value, finished_value }) = next_here.next_value(&received) {
         let _finished: Vec<Finished> = (0..finished_value).map(|_| Finished(progress)).collect();
+        let (scene, filtered, _) = targets.views();
         let mut d = match request_value {
             Request::Draw(d) => d,
             Request::WaitValue(r) => { engine_value.device.poll(wgpu::Maintain::Wait); let _ = r.send((cpu, images)); continue; }
@@ -1001,16 +1001,23 @@ fn loop_value(received: mpsc::Receiver<Request>, window: Option<Display>, progre
         // Settings changed, or a screen that only exists in 4:3. During the fade to the menu, the scene's format stays.
         let wanted = Choice { expand_y: d.choice.expand_y && d.state_value.framing == Framing::Game,
             wide_value: d.choice.wide_value && (d.state_value.wide_value || freeze.is_some() && choice.wide_value), ..d.choice };
-        if [scene.width_value, scene.height_value] != wanted.dimensions(wanted.lines_scene()) {
-            scene = target_value(&engine_value, wanted, wanted.lines_scene());
+        let previous_scene = [scene.width_value, scene.height_value];
+        let previous_output = [filtered.width_value, filtered.height_value];
+        let wanted = targets.update(d.configured_rows, wanted, d.menu.is_some(), allocate, || {
+            #[cfg(target_os = "ios")]
+            { scaler = None; }
+            if let Some(o) = &mut shadows_value { o.release_targets(); }
+            last_filtered = false;
+            filters.release_transients();
+            post.release_transients();
+            engine_value.device.poll(wgpu::Maintain::Wait);
+        })?;
+        resolution::publish(targets.fallback());
+        let (scene, filtered, menu_target) = targets.views();
+        if previous_scene != [scene.width_value, scene.height_value] {
             eprintln!("ENGINE scene {}x{} (vbl {})", scene.width_value, scene.height_value, d.vbl);
         }
-        // Sharp font: the text is placed on a picture of at least 720 lines.
-        let fine = if wanted.font_value > 0 { wanted.lines_value.max(720) } else { wanted.lines_value };
-        if [filtered.width_value, filtered.height_value] != wanted.dimensions(fine) {
-            filtered = target_value(&engine_value, wanted, fine);
-            last_filtered = false;
-        }
+        if previous_output != [filtered.width_value, filtered.height_value] { last_filtered = false; }
         if (wanted.wide_value,wanted.wide_ten,wanted.expand_y)!=(choice.wide_value,choice.wide_ten,choice.expand_y) {
             eprintln!("CAMERA vbl={} aspect={:.4} output={:.4} expanded={} scene={}x{}", d.vbl,wanted.camera_aspect(),wanted.output_aspect(),wanted.expanded(),scene.width_value,scene.height_value);
         }
@@ -1169,7 +1176,7 @@ fn loop_value(received: mpsc::Receiver<Request>, window: Option<Display>, progre
         // On ordinary frames the upper interface can be drawn once on the
         // fitted MetalFX texture. Preserve ordering on fades, films and captures.
         #[cfg(target_os="ios")]
-        let late_ui = !filter_value && !choice.fsr && choice.font_value>0
+        let late_ui = !targets.fallback() && !filter_value && !choice.fsr && choice.font_value>0
             && spatial::native_text() && spatial::filter()==5 && d.menu.is_none()
             && d.ppm.is_none() && !with_video && depart==0 && show_value('i')
             && d.state_value.post.strips==[0.0;2] && d.state_value.post.distort.is_empty()
@@ -1185,6 +1192,7 @@ fn loop_value(received: mpsc::Receiver<Request>, window: Option<Display>, progre
         let with_shadows = choice.shadows_value && supports_shadows && d.state_value.scene_3d && !d.state_value.scenery_value.scenery_off && backgrounds.0.empty_between(0..u32::MAX) && d.state_value.post.fixed_color().is_none() && {
             let o = shadows_value.get_or_insert_with(create_shadows);
             o.prepare(&engine_value, choice.shadow, &d.state_value.view_value, c.map(|c| (&anime, &c.scenery_value, &d.state_value.scenery_value)), &d.state_value.characters_value, &characters_value)
+                && o.prepare_floor(&engine_value, scene)
         };
         characters_value.without_game_shadows = with_shadows && choice.shadow.of_characters;
         // `opaque`: scenery and characters; `rest`: what is drawn over the shadows.
@@ -1312,12 +1320,11 @@ fn loop_value(received: mpsc::Receiver<Request>, window: Option<Display>, progre
         // Only the game's own pictures are kept: an in-between one mixes with the game picture before it.
         if d.between {} else if blur || blur_spells || previous_mist { filters.remember(&engine_value, final_value); } else { filters.previous_forget(); }
         let final_value = if let Some(image) = &d.menu {
-            let k = choice.lines_value.max(720);
-            if menu_layer.as_ref().is_some_and(|c| [c.1.width_value, c.1.height_value] != choice.dimensions(k)) { menu_layer = None; }
-            let (layer_value, composed) = menu_layer.get_or_insert_with(|| {
+            let composed = menu_target.expect("menu target prepared with scene");
+            let layer_value = menu_layer.get_or_insert_with(|| {
                 let mut i = Interface::new_data(&engine_value);
                 i.add_atlas(&engine_value, image);
-                (i, target_value(&engine_value, choice, k))
+                i
             });
             layer_value.replace_atlas(&engine_value, 1, image);
             layer_value.prepare(&engine_value, &[ElementInterface { atlas: 1, corners: [[0.0, 0.0], [512.0, 0.0], [0.0, 416.0], [512.0, 416.0]], uv: [0.0, 0.0, 1.0, 1.0], colors: [[128, 128, 128, if image.rgba[3] == 255 { 128 } else { 64 }]; 4],
@@ -1343,7 +1350,7 @@ fn loop_value(received: mpsc::Receiver<Request>, window: Option<Display>, progre
                         let parameters = ParametersPost { aspect, ..Default::default() };
                         #[cfg(target_os="ios")]
                         let final_value = {
-                            let mode = if choice.fsr { 0 } else { spatial::filter() };
+                            let mode = if choice.fsr || targets.fallback() { 0 } else { spatial::filter() };
                             post.display_filter = if mode<=4 {mode} else {0};
                             if mode!=0 { post.smooth=false; }
                             if mode==5 {
@@ -1637,7 +1644,7 @@ impl<'a> NextValue<'a> {
         a.shown_value = true;
         self.composed = (a.image.vbl, t);
         let i = &mut a.image;
-        Work { request_value: Request::Draw(Image { state_value, vbl: i.vbl, ppm: i.ppm.take(), window_size: i.window_size, choice: i.choice, menu: i.menu.take(), between: t > 0.0 }), finished_value }
+        Work { request_value: Request::Draw(Image { state_value, vbl: i.vbl, ppm: i.ppm.take(), window_size: i.window_size, choice: i.choice, configured_rows: i.configured_rows, menu: i.menu.take(), between: t > 0.0 }), finished_value }
     }
 
     /// A picture has just been shown: more or fewer in-between pictures depending on what the card manages to do.
@@ -1793,7 +1800,15 @@ mod spatial {
             let w = size[0].min((h as f32 * aspect).round() as u32);
             if w <= source.width_value || h <= source.height_value { return source; }
             if self.target.as_ref().is_none_or(|t| t.width_value!=w || t.height_value!=h) {
-                self.target=Some(InternalTarget::spatial_target(m,w,h));
+                self.target = None;
+                match m.try_target([w, h], || InternalTarget::spatial_target(m, w, h)) {
+                    Ok(out) => self.target = Some(out),
+                    Err(e) => {
+                        self.failed = true;
+                        eprintln!("MetalFX target unavailable ({e}), using bilinear presentation");
+                        return source;
+                    }
+                }
             }
             let out=self.target.as_ref().unwrap();
             // wgpu 24 keeps the Metal command queue private. Finish its writes before

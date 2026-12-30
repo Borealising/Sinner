@@ -616,6 +616,14 @@ impl Post {
     /// The blur has stopped: its next image must not reuse an old copy.
     pub fn previous_forget(&mut self) { self.previous = None; }
 
+    /// Drop references to the old resolution before a low-memory retry.
+    pub fn release_transients(&mut self) {
+        self.link_guard = None;
+        self.previous = None;
+        self.photo_effects = None;
+        self.work_value = None;
+    }
+
     /// Game focus, applied to the scene itself: one pass per plane, in
     /// order. The scene must have been drawn by `Engine::image_with_depth`.
     pub fn setting_at_point(&mut self, m: &Engine, scene: &InternalTarget, plans: [u32; 2]) {

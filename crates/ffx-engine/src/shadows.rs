@@ -117,6 +117,7 @@ impl Targets {
 pub struct Shadows {
     side_value: u32,
     targets: Option<Targets>,
+    unavailable: bool,
     /// What the scenery map shows: its frame, its place, and how many pictures ago it was drawn.
     drawn: Option<(Mat4, usize, u32)>,
     tube: wgpu::RenderPipeline,
@@ -151,12 +152,26 @@ impl Shadows {
                     blend: Some(wgpu::BlendState { color: component(wgpu::BlendFactor::Zero, wgpu::BlendFactor::Src), alpha: component(wgpu::BlendFactor::Zero, wgpu::BlendFactor::One) }) })] }),
             multiview: None, cache: None });
         let buffer_value = d.create_buffer(&wgpu::BufferDescriptor { label: None, size: std::mem::size_of::<Setting>() as u64, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
-        Shadows { side_value, targets: None, drawn: None, tube, plan, buffer_value, nearest: d.create_sampler(&Default::default()), direction: None, sliding: false, floors: None }
+        Shadows { side_value, targets: None, unavailable: false, drawn: None, tube, plan, buffer_value, nearest: d.create_sampler(&Default::default()), direction: None, sliding: false, floors: None }
+    }
+
+    pub fn release_targets(&mut self) {
+        self.targets = None;
+        self.floors = None;
+        self.drawn = None;
+    }
+
+    fn unavailable(&mut self, reason: String) -> bool {
+        self.release_targets();
+        self.unavailable = true;
+        eprintln!("ENGINE shadow targets unavailable ({reason}), using game shadows");
+        false
     }
 
     /// Draws the shadow map of this image (after `CharacterGpu::prepare`). False: no light or nobody in the scene, nothing to
     /// apply. Leaves the view `view_value` in place.
     pub fn prepare(&mut self, m: &Engine, choice: Choice, view_value: &Ambience, scenery_value: Option<(&SceneryAnime, &SceneryCharge, &RenderingState)>, state_value: &CharactersState, characters_value: &CharacterGpu) -> bool {
+        if self.unavailable { return false; }
         let scenery_value = scenery_value.filter(|_| choice.of_scenery);
         if scenery_value.is_none() { self.drawn = None; if !choice.of_characters { return false; } }
         let Some((wanted_value, part)) = light(state_value) else { self.direction = None; return false };
@@ -218,7 +233,13 @@ impl Shadows {
             let mid: V = std::array::from_fn(|k| [ax, ay, to_value].iter().enumerate().map(|(n, a)| a[k] * (bounds[0][n] + bounds[1][n]) / 2.0).sum());
             (frame_value(to_value, (ax, ay), mid, radius, above, below, 2.0 * radius / self.side_value as f32), radius, above + below)
         });
-        let targets = self.targets.get_or_insert_with(|| Targets::new(m, self.side_value));
+        if self.targets.is_none() {
+            match m.try_target([self.side_value; 2], || Targets::new(m, self.side_value)) {
+                Ok(t) => self.targets = Some(t),
+                Err(e) => return self.unavailable(e),
+            }
+        }
+        let targets = self.targets.as_ref().unwrap();
         let pass = |map: &wgpu::TextureView, drawings: &mut dyn FnMut(&mut wgpu::RenderPass)| {
             let mut e = m.device.create_command_encoder(&Default::default());
             drawings(&mut e.begin_render_pass(&wgpu::RenderPassDescriptor { label: None,
@@ -263,15 +284,29 @@ impl Shadows {
         true
     }
 
-    /// Darkens the scene already drawn, whose depth has been kept: the whole scenery, and the characters if `Choice::on_characters`.
-    pub fn apply(&mut self, m: &Engine, scene: &InternalTarget, scenery_value: Option<(&SceneryAnime, &SceneryCharge, &RenderingState)>) {
-        let Some(targets) = &self.targets else { return; };
+    /// Allocate the floor before suppressing the game's own shadows.
+    pub fn prepare_floor(&mut self, m: &Engine, scene: &InternalTarget) -> bool {
+        if self.unavailable { return false; }
         let size_value = [scene.width_value, scene.height_value];
         if self.floors.as_ref().is_none_or(|s| s.2 != size_value) {
-            let color_value = m.device.create_texture(&wgpu::TextureDescriptor { label: None, size: wgpu::Extent3d { width: size_value[0], height: size_value[1], depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: 1,
-                dimension: wgpu::TextureDimension::D2, format: FORMAT, usage: wgpu::TextureUsages::RENDER_ATTACHMENT, view_formats: &[] }).create_view(&Default::default());
-            self.floors = Some((color_value, m.depth_value(size_value[0], size_value[1]), size_value));
+            self.floors = None;
+            let floor = m.try_target(size_value, || {
+                let color = m.device.create_texture(&wgpu::TextureDescriptor { label: None, size: wgpu::Extent3d { width: size_value[0], height: size_value[1], depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2, format: FORMAT, usage: wgpu::TextureUsages::RENDER_ATTACHMENT, view_formats: &[] }).create_view(&Default::default());
+                (color, m.depth_value(size_value[0], size_value[1]), size_value)
+            });
+            match floor {
+                Ok(t) => self.floors = Some(t),
+                Err(e) => return self.unavailable(e),
+            }
         }
+        true
+    }
+
+    /// Darkens the scene already drawn, whose depth has been kept: the whole scenery, and the characters if `Choice::on_characters`.
+    pub fn apply(&mut self, m: &Engine, scene: &InternalTarget, scenery_value: Option<(&SceneryAnime, &SceneryCharge, &RenderingState)>) {
+        if self.targets.is_none() || !self.prepare_floor(m, scene) { return; }
+        let targets = self.targets.as_ref().unwrap();
         let Some((color_value, floors, _)) = &self.floors else { return };
         {
             let mut e = m.device.create_command_encoder(&Default::default());

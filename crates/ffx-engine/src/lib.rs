@@ -464,6 +464,23 @@ impl Engine {
         MapGpu { vertices: self.buffer_value(&p.vertices, wgpu::BufferUsages::VERTEX), indices: self.buffer_value(&p.indices, wgpu::BufferUsages::INDEX), images, groups: p.groups.clone() }
     }
 
+    /// Isolate only target allocation, never shader creation or a draw. A failed
+    /// texture can also cause a validation error when its view is created.
+    pub fn try_target<T>(&self, [w, h]: [u32; 2], create: impl FnOnce() -> T) -> Result<T, String> {
+        let limit = self.device.limits().max_texture_dimension_2d;
+        if w == 0 || h == 0 || w.max(h) > limit {
+            return Err(format!("unsupported texture size {w}x{h}, device limit {limit}"));
+        }
+        use wgpu::ErrorFilter::{Internal, OutOfMemory, Validation};
+        let scopes = [Validation, Internal, OutOfMemory];
+        for filter in scopes { self.device.push_error_scope(filter); }
+        let target = create();
+        // Always pop every scope, even when the first one reported an error.
+        let mut error = None;
+        for _ in scopes { error = error.or(wait(self.device.pop_error_scope())); }
+        match error { Some(e) => Err(e.to_string()), None => Ok(target) }
+    }
+
     pub fn depth_value(&self, l: u32, h: u32) -> wgpu::TextureView {
         self.device.create_texture(&wgpu::TextureDescriptor { label: None, size: wgpu::Extent3d { width: l, height: h, depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: 1,
             dimension: wgpu::TextureDimension::D2, format: DEPTH, usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING, view_formats: &[] }).create_view(&Default::default())
