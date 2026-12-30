@@ -106,11 +106,13 @@ static UIView *group(UIStackView *row) {
     }
     return row;
 }
-static NSArray *resolutions(void) { return @[@416,@480,@720,@1080,@1440,@2160]; }
+// The renderer is the authority for pixel aspect, exact scale and FSR input.
+extern uint32_t of_render_width(uint16_t rows,bool wide,bool ten);
+extern uint16_t of_fsr_source(uint16_t rows);
+extern void of_reset_auto(void);
+static NSArray *heights(void) { return @[@480,@720,@1080,@1440,@2160]; }
 static NSString *sizeLabel(NSInteger h, BOOL wide, BOOL ten) {
-    NSInteger w=h==416?(wide?684:512):(wide?(h==480?854:h*16/9):h*4/3);
-    if (wide && ten) w=h==416?614:h*8/5;
-    return [NSString stringWithFormat:@"%ld × %ld",(long)w,(long)h];
+    return [NSString stringWithFormat:@"%u × %ld",of_render_width((uint16_t)h,wide,ten),(long)h];
 }
 static NSString *percent(NSNumber *v) { return [v.stringValue stringByAppendingString:@"%"]; }
 extern void of_pad_settings(BOOL sticks,BOOL vibrate);
@@ -123,7 +125,6 @@ extern bool of_spatial_available(void);
 static NSArray *deviceKeys(void) {
     return @[@"hideButtons",@"padOpacity",@"showSticks",@"hapticTouch",@"hideGamepad",@"hideKeyboard",@"autoScale",@"displayFilter",@"retinaOutput",@"nativeText"];
 }
-static int currentHeight, limit, slow, stable, cooldown;
 static BOOL automatic,retinaOutput;
 // SDL's cached window size may still reflect the portrait launch orientation.
 // Use the active Metal view after layout. Called from the main (game) thread.
@@ -153,31 +154,9 @@ void of_pause(void) {
     if(surface) resetKeyboard();
     if(surface && !gear.hidden && !request) request=2;
 }
-uint16_t of_height(uint16_t height) {
-    return automatic && height==limit && currentHeight ? currentHeight : height;
-}
-// Sampled at the engine's half-second performance interval. Preserve the
-// configured resolution and change only the working render target.
-void of_adjust(uint16_t height,double speed,double fps,uint32_t target) {
-    if(limit!=height || !automatic) {
-        limit=currentHeight=height;
-        slow=stable=cooldown=0;
-    }
-    if(!automatic || speed>110 || speed<1) return;
-    NSProcessInfoThermalState heat=NSProcessInfo.processInfo.thermalState;
-    BOOL hot=heat>=NSProcessInfoThermalStateSerious;
-    BOOL late=speed<94 || (target>=60 && fps>0 && fps<MIN(60,target)*.8);
-    slow=(hot || late)?slow+1:0;
-    stable=(!late && heat==NSProcessInfoThermalStateNominal && speed>=98)?stable+1:0;
-    if(cooldown>0) { cooldown--; return; }
-    int levels[]={416,480,720,1080,1440,2160};
-    int i=0;
-    while(i<5 && levels[i]<currentHeight) i++;
-    if(slow>=(hot?4:12) && i>0) i--;
-    else if(stable>=120 && i<5 && currentHeight<limit) i++;
-    else return;
-    currentHeight=levels[i]; slow=stable=0; cooldown=24;
-    fprintf(stderr,"Auto resolution %dp thermal=%ld\n",currentHeight,(long)heat);
+// A disabled controller must stop using the previous frame's reduced size.
+int32_t of_auto_heat(void) {
+    return automatic ? (int32_t)NSProcessInfo.processInfo.thermalState : -1;
 }
 static UIImage *previewImage(NSString *path) {
     NSString *file=[path.stringByDeletingPathExtension stringByAppendingPathExtension:@"ppm"];
@@ -236,11 +215,12 @@ static void padPrefs(void) {
     updatePadVisibility();
     of_pad_settings([d boolForKey:@"showSticks"],[d boolForKey:@"hapticTouch"]);
     NSInteger filter=[d integerForKey:@"displayFilter"];
+    if (filter==5 && !of_spatial_available()) filter=0;
     atomic_store(&displayFilter,filter>=0 && filter<=5?filter:0);
     atomic_store(&nativeText,[d boolForKey:@"nativeText"]);
     retinaOutput=[d boolForKey:@"retinaOutput"];
     automatic=[d boolForKey:@"autoScale"];
-    if(!automatic) limit=0;
+    if(!automatic) of_reset_auto();
     padView.alpha=[d objectForKey:@"padOpacity"]?[d integerForKey:@"padOpacity"]/100.:1;
 }
 
@@ -250,6 +230,7 @@ static void padPrefs(void) {
 @property(nonatomic,strong) UIStackView *body;
 @property(nonatomic,strong) UIScrollView *scroll;
 @property int page, mode;
+@property(nonatomic,strong) NSNumber *lastHeight;
 @property uint32_t packs;
 @property BOOL voices;
 @end
@@ -282,6 +263,7 @@ static void padPrefs(void) {
 }
 - (void)revert {
     [_values setDictionary:_initial];
+    _lastHeight=nil;
     [self render];
 }
 - (void)viewWillAppear:(BOOL)animated {
@@ -342,7 +324,10 @@ static void padPrefs(void) {
         _values[@"widescreen"]=@(v.intValue!=0);
         if (v.intValue) _values[@"wide_ten"]=@(v.intValue==1);
     }
-    if ([key isEqual:@"resolution"] && v.intValue==416) _values[@"fsr"]=@0;
+    if ([key isEqual:@"resolution"]) {
+        if ([heights() containsObject:v]) _lastHeight=v;
+        else _values[@"fsr"]=@0;
+    }
     [self render];
 }
 - (UISwitch *)toggle:(NSString *)key title:(NSString *)title in:(UIStackView *)s {
@@ -437,16 +422,34 @@ static void padPrefs(void) {
             [weak presentViewController:alert animated:YES completion:nil];
         })];
         s=[self card:@"Internal resolution"];
-        [self segments:@"resolution" title:@"Internal resolution" values:resolutions() labels:@[@"PS2",@"480p",@"720p",@"1080p",@"1440p",@"2160p"] in:s];
-        [self toggle:@"autoScale" title:@"Auto resolution" in:s];
-        if(_values[@"autoScale"].boolValue) [self note:@"The selected resolution is the ceiling. Heat or sustained slowdown lowers detail. A minute of stable play lets it rise again." in:s];
         NSInteger h=_values[@"resolution"].integerValue;
+        BOOL preset=[heights() containsObject:@(h)];
+        NSNumber *height=preset?@(h):(_lastHeight?:_initial[@"resolution"]);
+        if (![heights() containsObject:height]) height=@1080;
+        [self segments:@"resolution" title:@"Render size" values:@[@416,@832,height]
+                labels:@[@"1× Original",@"2×",@"Height preset"] in:s];
+        BOOL adaptive=preset && _values[@"autoScale"].boolValue;
+        if(preset) {
+            UIButton *pixels=[self menu:@"resolution" title:@"Render height" values:heights()
+                                   labels:@[@"480p",@"720p",@"1080p",@"1440p",@"2160p"] in:s];
+            pixels.accessibilityIdentifier=@"resolutionHeight";
+        }
         BOOL wide=_values[@"widescreen"].boolValue;
         BOOL fit=wide && !_values[@"expand_y"].boolValue, ten=_values[@"wide_ten"].boolValue;
-        BOOL fsr=_values[@"fsr"].boolValue && h>416;
-        NSInteger source=fsr?[resolutions()[[resolutions() indexOfObject:@(h)]-1] integerValue]:h;
-        NSString *details=fsr?[NSString stringWithFormat:@"Render %@   →   Output %@",sizeLabel(source,fit,ten),sizeLabel(h,fit,ten)]:[NSString stringWithFormat:@"Render %@",sizeLabel(h,fit,ten)];
-        [s addArrangedSubview:label(details,UIFontTextStyleFootnote,aqua())];
+        BOOL fsr=preset && _values[@"fsr"].boolValue;
+        NSInteger source=fsr?of_fsr_source((uint16_t)h):h;
+        NSString *details=[NSString stringWithFormat:@"%@ %@",
+            adaptive?@"Maximum render size":@"Render size",sizeLabel(source,fit,ten)];
+        if(fsr) details=[details stringByAppendingFormat:@"   →   FSR 1  %@",sizeLabel(h,fit,ten)];
+        UILabel *pixels=label(details,UIFontTextStyleFootnote,aqua());
+        pixels.accessibilityIdentifier=@"renderDimensions";
+        [s addArrangedSubview:pixels];
+        if(preset) {
+            [self toggle:@"autoScale" title:@"Auto resolution" in:s];
+            if(adaptive) [self note:@"Heat or sustained slowdown lowers detail. A minute of stable play lets it rise again." in:s];
+        } else {
+            [self note:@"Fixed internal size. Select Height preset for Auto resolution or FSR 1." in:s];
+        }
         if(h>=1440) [self note:@"High resolutions increase memory use and can slow demanding scenes." in:s];
         [s addArrangedSubview:label(@"Camera view",UIFontTextStyleHeadline,UIColor.labelColor)];
         [self segments:@"camera" title:@"Camera view" values:@[@0,@1,@2] labels:@[@"Original  4:3",@"16:10",@"16:9"] in:s];
@@ -455,8 +458,10 @@ static void padPrefs(void) {
             [self note:fit?@"Keep the wider field of view and show more above and below on a 4:3 iPad.":@"Expanded 3D view with the original HUD. Some scripted shots may show gaps." in:s];
         }
 
-        [self menu:@"fsr" title:@"Upscaler" values:@[@0,@1] labels:@[@"Off",@"FSR 1"] in:s].enabled=h>416;
-        [self note:h==416?@"Choose 480p or higher to enable FSR 1.":@"FSR 1 renders the 3D scene one step lower and enlarges it to the selected resolution." in:s];
+        if(preset) {
+            [self menu:@"fsr" title:@"Upscaler" values:@[@0,@1] labels:@[@"Off",@"FSR 1"] in:s];
+            if(fsr) [self note:@"FSR 1 renders the 3D scene one step lower and enlarges it to the selected resolution." in:s];
+        }
         [self menu:@"frame_rate" title:@"Frame rate" values:@[@0,@30,@60,@90,@120,@144,@165,@1000] labels:@[@"Original",@"30 fps",@"60 fps",@"90 fps",@"120 fps",@"144 fps",@"165 fps",@"Unlimited"] in:s];
         [self note:[NSString stringWithFormat:@"Higher targets interpolate frames without speeding up play. This display supports up to %ld Hz.",(long)surface.window.windowScene.screen.maximumFramesPerSecond] in:s];
         if(!fsr) {

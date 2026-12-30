@@ -30,20 +30,9 @@ impl Mods {
     }
 }
 
-/// Rows of the internal picture; the first is that of the console (512 x 416, non-square pixels), the others those of the
-/// current screens.
-pub const RESOLUTIONS: [u16; 6] = [416, 480, 720, 1080, 1440, 2160];
-
-/// Size of the internal picture for `lines_value`, in 4/3 or in 16/9.
-pub fn size_value(wide_value: bool, lines_value: u16) -> [u32; 2] {
-    let h = lines_value as u32;
-    [match (lines_value, wide_value) { (416, false) => 512, (416, true) => ffx_engine::WIDTH_169, (480, true) => 854, (_, false) => h * 4 / 3, _ => h * 16 / 9 }, h]
-}
-
-/// Recorded resolution, or an old multiple of the original picture (1 to 4).
-fn lines_value(v: u32) -> u16 {
-    match v { 0 | 1 => 416, 2 => 720, 3 => 1080, 4 => 1440, _ => RESOLUTIONS.into_iter().rfind(|&n| n as u32 <= v).unwrap_or(416) }
-}
+pub mod render_size;
+pub use render_size::RESOLUTIONS;
+use render_size::read as lines_value;
 
 /// Places of the FPS display (`speed=` in the file).
 pub fn corners() -> [&'static str; 5] {
@@ -81,10 +70,9 @@ impl Choice {
     pub fn output_aspect(&self) -> f32 {
         if self.expanded() { 4.0/3.0 } else { self.camera_aspect() }
     }
-    pub fn dimensions(&self, rows:u16) -> [u32;2] {
-        if self.wide_value && self.wide_ten && !self.expand_y {
-            [if rows==416 {614} else {rows as u32*8/5},rows as u32]
-        } else { size_value(self.wide_value && !self.expand_y,rows) }
+    pub fn dimensions(&self, rows: u16) -> [u32; 2] {
+        let wide = self.wide_value && !self.expand_y;
+        [render_size::of_render_width(rows, wide, self.wide_ten), u32::from(rows)]
     }
 
     /// Start: `FFX_NATIVE_SCALE` and `FFX_169`, then the kept choices, which take precedence.
@@ -132,10 +120,14 @@ impl Choice {
                 _ => {}
             }
         }
+        // A scale selection wins regardless of the order of fields in a saved file.
+        c.fsr &= c.fsr_available();
         c
     }
-    /// Scene rows: the chosen resolution, or the notch below that FSR enlarges.
-    pub fn lines_scene(&self) -> u16 { if self.fsr { RESOLUTIONS.into_iter().rfind(|&n| n < self.lines_value).unwrap_or(self.lines_value) } else { self.lines_value } }
+    pub fn fsr_available(&self) -> bool { !render_size::fixed(self.lines_value) }
+    pub fn lines_scene(&self) -> u16 {
+        if self.fsr { render_size::of_fsr_source(self.lines_value) } else { self.lines_value }
+    }
     /// Smooth pictures requested; none when the game is accelerated.
     pub fn pace_smooth(&self) -> u32 { if SPEED.load(Relaxed) > 100 { 0 } else { self.smooth_value as u32 } }
     fn text_value(&self) -> String {
@@ -261,7 +253,8 @@ pub fn toggle_speed() -> (String, String) {
 /// Trial choice, never saved.
 pub fn rule_time(c: Choice) { *CHOICE.lock().unwrap() = Some(c); }
 
-pub fn rule(c: Choice) {
+pub fn rule(mut c: Choice) {
+    c.fsr &= c.fsr_available();
     *CHOICE.lock().unwrap() = Some(c);
     apply(&c);
     if let Err(e) = std::fs::write(file_value(), c.text_value()) { eprintln!("settings not saved: {e}"); }
@@ -318,6 +311,16 @@ mod tests {
         let d = Choice { lines_value: 416, wide_value: false, wide_ten: false, expand_y: false, smooth: false, aniso: 1, fps: 0, menu_hint: true, updates: true, font_value: 0, font_scope: [true; 3], smooth_value: 0, volumes: [100; 4], japanese_value: false, language: 0, hd: false, shadows_value: false, shadow: Default::default(), fsr: false, mods: Mods::NONE };
         let c = Choice { lines_value: 1080, wide_value: true, wide_ten: true, expand_y: true, smooth: true, aniso: 8, fps: 4, menu_hint: false, updates: false, font_value: 8, font_scope: [false, true, false], smooth_value: 144, volumes: [0, 50, 100, 10], japanese_value: true, language: 3, hd: true, shadows_value: true, shadow: ffx_engine::shadows::Choice { on_characters: true, of_characters: false, of_scenery: false, force: 2 }, fsr: true, mods: Mods { encounters: 0, sensor: true, ap_all: true, damage: 150, defense: 200, ap: 1000, enemies: 50, detailed: true, skip_value: true, speed: 200, buttons_value: BTN_L3 } };
         assert_eq!(Choice::read_data(&c.text_value(), d), c);
+        for framing in [d, c, Choice { expand_y: false, ..c },
+                        Choice { wide_ten: false, ..c }, Choice { wide_ten: false, expand_y: false, ..c }] {
+            let a = Choice::read_data("resolution=416\nfsr=1", framing);
+            let b = Choice::read_data("fsr=1\nresolution=832", framing);
+            assert_eq!(a.dimensions(a.lines_scene()).map(|n| n * 2), b.dimensions(b.lines_scene()));
+            assert!(!a.fsr && !b.fsr);
+            assert_eq!(Choice::read_data(&b.text_value(), d), b);
+            assert_eq!(Choice::read_data(&a.text_value(), c), a);
+            assert_eq!(a.output_aspect(), b.output_aspect());
+        }
         assert_eq!(c.dimensions(720), [960, 720]);
         assert_eq!(c.camera_aspect(), 1.6);
         assert_eq!(c.output_aspect(), 4.0 / 3.0);
@@ -333,7 +336,7 @@ mod tests {
         // Damaged file: bounds respected, the rest ignored.
         assert_eq!(Choice::read_data("resolution=99999\nanisotropy=5\nwidescreen=oui\n???", d), Choice { lines_value: 2160, aniso: 4, ..d });
         for (lu, guard_value) in [(1, 416), (2, 720), (4, 1440), (99, 416), (720, 720), (1079, 720)] { assert_eq!(Choice::read_data(&format!("resolution={lu}"), d).lines_value, guard_value); }
-        assert_eq!([(false, 416), (true, 416), (false, 480), (true, 480), (false, 1080), (true, 720), (true, 1080), (true, 2160)].map(|(g, l)| size_value(g, l)),
+        assert_eq!([(false, 416), (true, 416), (false, 480), (true, 480), (false, 1080), (true, 720), (true, 1080), (true, 2160)].map(|(g, l)| Choice { wide_value: g, ..d }.dimensions(l)),
             [[512, 416], [684, 416], [640, 480], [854, 480], [1440, 1080], [1280, 720], [1920, 1080], [3840, 2160]]);
         assert_eq!(Choice::read_data("mod_speed=0\nmod_damage=7\nmod_enemies=1000\nmod_encounters=7\nmod_buttons=9", d), d);
         assert_eq!([(720, false), (720, true), (1080, true), (416, true)].map(|(lines_value, fsr)| Choice { lines_value, fsr, ..d }.lines_scene()), [720, 480, 720, 416]);

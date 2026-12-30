@@ -1,7 +1,7 @@
 //! Player menu (START then SELECT, SELECT alone where pausing is impossible, or F2): tabs on the
 //! left, lines on the right. The game is stopped while it is open; the engine redraws the same
 //! scene behind it at each change.
-use crate::{save_states, launcher::font, settings::{self, choice, corners, rule, size_value, Mods, FRAME_RATES, RESOLUTIONS}, ui_text::{self, pick}};
+use crate::{save_states, launcher::font, settings::{self, choice, corners, rule, Mods, FRAME_RATES, RESOLUTIONS}, ui_text::{self, pick}};
 use ffx_assets::voices;
 use ffx_engine::{map::Image, sharp_font::{self, NAMES}};
 use ps2_rt::frontend::{BTN_BOTTOM, BTN_CROSS, BTN_RIGHT, BTN_LEFT, BTN_TOP, BTN_L1, BTN_R1, BTN_ROUND, BTN_SELECT, BTN_START};
@@ -231,7 +231,7 @@ impl Menu {
         match &lines_value[here_value] {
             Line::Resolution => {
                 // Console: its screen is 720 lines high, more would not be visible.
-                let n = if self.window { RESOLUTIONS.len() } else { 3 };
+                let n = if self.window || cfg!(target_os = "ios") { RESOLUTIONS.len() } else { 3 };
                 c.lines_value = RESOLUTIONS[notch(RESOLUTIONS.iter().position(|&l| l == c.lines_value).unwrap_or(0).min(n - 1), n)];
             }
             Line::Format => c.wide_value = !c.wide_value,
@@ -243,7 +243,7 @@ impl Menu {
             Line::ShadowsCharacters => c.shadow.of_characters ^= true,
             Line::ShadowsScenery => c.shadow.of_scenery ^= true,
             Line::ShadowsForce => c.shadow.force = notch(c.shadow.force as usize, 3) as u8,
-            Line::Fsr => c.fsr ^= true,
+            Line::Fsr => c.fsr = c.fsr_available() && !c.fsr,
             Line::Smooth => c.smooth_value = FRAME_RATES[notch(FRAME_RATES.iter().position(|&n| n == c.smooth_value).unwrap_or(0), FRAME_RATES.len())],
             Line::FontValue => c.font_value = notch(c.font_value as usize, NAMES.len()) as u8,
             Line::FontScope(i) => c.font_scope[*i] ^= true,
@@ -348,9 +348,14 @@ impl Menu {
             Line::Pcsx2(p) => return (p.file_stem().unwrap_or_default().to_string_lossy().into_owned(), load().into(),
                 pick(["État de PCSX2 (fichier .p2s du dossier « states »).", "PCSX2 state (.p2s file in the \"states\" folder).", "PCSX2-Stand (.p2s-Datei im Ordner „states“).", "Stato di PCSX2 (file .p2s nella cartella «states»).", "Estado de PCSX2 (archivo .p2s en «states»)."]), false),
             Line::Resolution => (pick(["Résolution", "Resolution", "Auflösung", "Risoluzione", "Resolución"]),
-                { let [l, h] = size_value(c.wide_value, c.lines_value); format!("{l} x {h}{}", if h == 416 { format!(" ({})", original()) } else { String::new() }) },
+                { let [l, h] = c.dimensions(c.lines_value);
+                  match h {
+                      416 => format!("1x ({l} x {h})"),
+                      832 => format!("2x ({l} x {h})"),
+                      _ => format!("{l} x {h}"),
+                  } },
                 pick(["Plus haute : image plus fine, plus de travail pour la carte graphique.", "Higher: sharper picture, more work for the graphics card.", "Höher: schärferes Bild, mehr Arbeit für die Grafikkarte.", "Più alta: immagine più nitida, più lavoro per la GPU.", "Más alta: imagen más nítida, más trabajo para la GPU."]), true),
-            Line::Format => (pick(["Format de l'image", "Aspect ratio", "Bildformat", "Formato immagine", "Formato de imagen"]), if c.wide_value { "16/9".into() } else { format!("4/3 ({})", original()) },
+            Line::Format => (pick(["Format de l'image", "Aspect ratio", "Bildformat", "Formato immagine", "Formato de imagen"]), if c.wide_value { if c.wide_ten { "16/10" } else { "16/9" }.into() } else { format!("4/3 ({})", original()) },
                 pick(["En 16/9, on voit davantage de décor sur les côtés.", "In 16/9, you see more scenery on the sides.", "In 16/9 sieht man an den Seiten mehr Umgebung.", "In 16/9 si vede più scenario ai lati.", "En 16/9 se ve más escenario a los lados."]), true),
             Line::Outlines => (pick(["Anticrénelage", "Anti-aliasing", "Kantenglättung", "Antialiasing", "Suavizado"]), yes(c.smooth),
                 pick(["Adoucit les bords en escalier.", "Smooths jagged edges.", "Glättet Treppenkanten.", "Ammorbidisce i bordi seghettati.", "Suaviza los bordes dentados."]), true),
@@ -367,8 +372,9 @@ impl Menu {
             Line::ShadowsForce => (pick(["  Intensité", "  Strength", "  Stärke", "  Intensità", "  Intensidad"]),
                 [pick(["Légère", "Light", "Leicht", "Leggera", "Suave"]), pick(["Normale", "Normal", "Normal", "Normale", "Normal"]), pick(["Forte", "Strong", "Stark", "Forte", "Fuerte"])][c.shadow.force as usize].into(),
                 pick(["Noirceur des ombres réalistes.", "How dark the realistic shadows are.", "Wie dunkel die echten Schatten sind.", "Quanto sono scure le ombre realistiche.", "Oscuridad de las sombras realistas."]), true),
-            Line::Fsr => ("FSR", if !c.fsr { no().into() } else if c.lines_scene() == c.lines_value { pick(["Déjà au minimum", "Already at minimum", "Schon am Minimum", "Già al minimo", "Ya al mínimo"]).into() } else { format!("{} ({} → {})", yes(true), c.lines_scene(), c.lines_value) },
-                if crate::engine::gles() { pick(["Déconseillé sur cette console : le 720p direct y est plus rapide.", "Not advised on this console: plain 720p is faster.", "Hier nicht ratsam: direktes 720p ist schneller.", "Sconsigliato qui: il 720p diretto è più veloce.", "No recomendado aquí: 720p directo es más rápido."]) }
+            Line::Fsr => ("FSR", if !c.fsr_available() { "--".into() } else if !c.fsr { no().into() } else { format!("{} ({} → {})", yes(true), c.lines_scene(), c.lines_value) },
+                if !c.fsr_available() { pick(["Choisir une hauteur pour activer FSR.", "Select a height preset to enable FSR.", "Für FSR eine Bildhöhe wählen.", "Scegli un'altezza per attivare FSR.", "Elige una altura para activar FSR."]) }
+                else if crate::engine::gles() { pick(["Déconseillé sur cette console : le 720p direct y est plus rapide.", "Not advised on this console: plain 720p is faster.", "Hier nicht ratsam: direktes 720p ist schneller.", "Sconsigliato qui: il 720p diretto è più veloce.", "No recomendado aquí: 720p directo es más rápido."]) }
                 else { pick(["Plus rapide : image plus petite, agrandie proprement.", "Faster: smaller picture, cleanly upscaled.", "Schneller: kleineres Bild, sauber vergrößert.", "Più veloce: immagine ridotta, ben ingrandita.", "Más rápido: imagen menor, bien ampliada."]) }, true),
             Line::Pack => (pick(["Textures HD", "HD textures", "HD-Texturen", "Texture HD", "Texturas HD"]), yes(c.hd),
                 pick(["Pack PCSX2 à placer dans le dossier « textures ». PC seulement.", "PCSX2 pack in the \"textures\" folder. PC only.", "PCSX2-Paket in den Ordner „textures“. Nur PC.", "Pacchetto PCSX2 nella cartella «textures». Solo PC.", "Pack de PCSX2 en la carpeta «textures». Solo PC."]), true),

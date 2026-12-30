@@ -1022,9 +1022,8 @@ impl App {
             self.measurements_value.refresh();
             #[cfg(target_os = "ios")]
             {
-                extern "C" { fn of_adjust(height: u16, speed: f64, fps: f64, target: u32); }
                 let c = settings::choice();
-                unsafe { of_adjust(c.lines_value, f.stats.speed_pct as f64, self.fps.unwrap().2, c.pace_smooth()); }
+                settings::render_size::adjust(c.lines_value, f.stats.speed_pct as f64, self.fps.unwrap().2, c.pace_smooth());
             }
             if frontend::stats_stdout() { println!("PERF vbl={vbl} fps={:.0} speed={:.0}% gpu={} cpu={:.0}% ram={}MB", self.fps.map_or(0.0, |f| f.2), f.stats.speed_pct, self.measurements_value.gpu.map_or("?".into(), |g| format!("{g}%")), self.measurements_value.cpu, self.measurements_value.ram); }
         }

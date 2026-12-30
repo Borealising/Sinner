@@ -555,9 +555,8 @@ impl Thread {
         let mut choice = settings::choice();
         #[cfg(target_os = "ios")]
         {
-            extern "C" { fn of_height(height: u16) -> u16; }
-            choice.lines_value = unsafe { of_height(choice.lines_value) };
-            choice.fsr &= choice.lines_value > 416;
+            choice.lines_value = settings::render_size::active(choice.lines_value);
+            choice.fsr &= choice.fsr_available();
         }
         // The skip picture is 4:3: black sides.
         if ps2_rt::frame_pacing::PASS.load(Ordering::Relaxed) && menu.is_some() { choice.wide_value = false; }
