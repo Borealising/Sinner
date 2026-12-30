@@ -112,15 +112,47 @@ fn stop_film(c: &mut Ctx) -> bool {
     true
 }
 
-/// Skipped scene: cuts the voice being heard with the game's own routine; the script goes on when it hears it stopped.
-fn stop_voice(c: &mut Ctx) {
+/// Advance past speech in a skipped scene. Return true while the game still needs
+/// to keep the voice and its delayed caption on the same timeline.
+fn wait_for_caption(c: &mut Ctx) -> bool {
     // g_SndStreamBusyFlags, g_SndShoutStreamBusy, then SndStopStream.
     const BUSY: [u32; 2] = [0x0078_ba08, 0x0078_ba0c];
     const STOP: u32 = 0x002d_7908;
     // The sound processor needs a few pictures to answer: no need to ask each time.
     static TURN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-    if BUSY.iter().all(|&a| c.lw(a) == 0) { return TURN.store(0, std::sync::atomic::Ordering::Relaxed); }
+    // Ending a voice before a delayed field caption appears can run the close event
+    // before the open event, leaving the caption visible after the next battle.
+    let speaking = BUSY.iter().any(|&a| c.lw(a) != 0);
+    if !speaking || !ffx_engine::interface_text::dialogue_page_ready(&c.ram) {
+        TURN.store(0, std::sync::atomic::Ordering::Relaxed);
+        return speaking;
+    }
     if TURN.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % 8 == 0 { call(c, STOP); }
+    false
+}
+
+// At field handoff g_AtelCtrlWorks clears bit 7 before the current effect
+// finishes. The game advances its teardown between pictures. Another batch
+// here can reach the effect sync check before that work has run.
+fn effect_needs_frame(c: &Ctx) -> bool {
+    const FIELD_FLAGS: u32 = 0x0058_d450;
+    const EFFECT_STATE: u32 = 0x0066_2618;
+    c.lw(FIELD_FLAGS) & 0x80 == 0 && c.lw(EFFECT_STATE) != 0
+}
+
+#[cfg(test)]
+#[test]
+fn skip_yields_only_during_an_effect_handoff() {
+    let mut c = Ctx::new();
+    c.ww(0x0058_d450, 0x89);
+    c.ww(0x0066_2618, 5);
+    assert!(!effect_needs_frame(&c));
+    c.ww(0x0058_d450, 0x09);
+    assert!(effect_needs_frame(&c));
+    c.ww(0x0066_2618, 6);
+    assert!(effect_needs_frame(&c));
+    c.ww(0x0066_2618, 0);
+    assert!(!effect_needs_frame(&c));
 }
 
 /// `FFX_SKIP_LOG` (tests): what the game is doing, each time it changes, with the time and the number of steps.
@@ -228,11 +260,11 @@ pub fn logical_of_count_step(c: &mut Ctx) {
     if ps2_rt::frame_pacing::PASS.load(std::sync::atomic::Ordering::Relaxed) {
         let goes_on = SCENE_GOES_ON.get().is_some_and(|f| f());
         let film = stop_film(c);
-        stop_voice(c);
+        let waiting = goes_on && wait_for_caption(c);
         if *SKIP_LOG { log_skip(c, goes_on, film); }
         // The script asked for a menu (g_SgMenuPendingId): the game only opens it between two pictures, before the steps.
         let menu = c.lw(0x0058_08b8) != u32::MAX;
-        return return_value_value(c, if goes_on && !film && !menu { *SKIP_STEPS } else { 1 });
+        return return_value_value(c, if goes_on && !film && !menu && !waiting && !effect_needs_frame(c) { *SKIP_STEPS } else { 1 });
     }
     call(c, FN_READ_FLAG_STEP_UNIQUE);
     let unique_step = c.u32(V0);

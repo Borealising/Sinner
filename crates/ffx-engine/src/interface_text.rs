@@ -199,6 +199,21 @@ fn line_width(ram: &[u8], font_value: &FontValue, mut a: usize, style: Style) ->
     l
 }
 
+/// A voice can start before its caption. During a scene skip, wait until the game has
+/// finished displaying a page before asking it to stop the voice. A choice needs input.
+pub fn dialogue_page_ready(ram: &[u8]) -> bool {
+    let mut ready = false;
+    for i in 0..WINDOWS_COUNT {
+        let w = u32_(ram, WINDOWS + 4 * i) as usize & 0x1ff_ffff;
+        if w == 0 || w + 0x2e > ram.len() || u16_(ram, w) == 0 || u16_(ram, w + 2) != 0 {
+            continue;
+        }
+        if u16_(ram, w + 0x1e) == 1 { return false; }
+        ready |= u16_(ram, w + 0x2c) == 2;
+    }
+    ready
+}
+
 /// Adds the text of the open message windows. Returns the number of codes not handled (macros,
 /// extended fonts, button icons).
 pub fn messages_from_ram(ram: &[u8], font_value: &FontValue, file: &mut Vec<ElementInterface>) -> usize {
@@ -269,4 +284,35 @@ pub fn messages_from_ram(ram: &[u8], font_value: &FontValue, file: &mut Vec<Elem
         }
     }
     ignores
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{dialogue_page_ready, WINDOWS};
+
+    #[test]
+    fn voice_cut_waits_for_the_caption_and_respects_choices() {
+        let mut ram = vec![0u8; WINDOWS + 32];
+        let w = 0x100;
+        ram[WINDOWS..WINDOWS + 4].copy_from_slice(&(w as u32).to_le_bytes());
+        assert!(!dialogue_page_ready(&ram));
+        ram[w] = 1;
+        ram[w + 0x2c] = 1; // Text is still appearing.
+        assert!(!dialogue_page_ready(&ram));
+        ram[w + 0x2c] = 2;
+        assert!(dialogue_page_ready(&ram));
+        ram[w + 2] = 1;
+        assert!(!dialogue_page_ready(&ram));
+        ram[w + 2] = 0;
+        ram[WINDOWS + 4..WINDOWS + 8].copy_from_slice(&0x200u32.to_le_bytes());
+        ram[0x200] = 1;
+        ram[0x21e] = 1;
+        assert!(!dialogue_page_ready(&ram));
+        ram[0x200] = 0;
+        ram[w + 0x2c] = 4; // Closing.
+        assert!(!dialogue_page_ready(&ram));
+        ram[w] = 0;
+        ram[w + 0x2c] = 2;
+        assert!(!dialogue_page_ready(&ram));
+    }
 }
