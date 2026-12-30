@@ -1,6 +1,10 @@
-# OpenFayth changes in Sinner 0.0.6 development
+# OpenFayth changes in Sinner for iPad
 
 Sinner keeps its [OpenFayth 1.2.5 base](https://github.com/mugigi/OpenFayth/tree/1bf1b9267a8c882ab0ef7dd1a02b064d3cd37701). We reviewed [upstream through 1.3.5](https://github.com/mugigi/OpenFayth/compare/1bf1b9267a8c882ab0ef7dd1a02b064d3cd37701...b8d544b8605458ee1d3952013a83a6a511fcadf4) and adapted the following changes from mugigi/OpenFayth under GPL-3.0-or-later.
+
+## What 0.0.6 and 0.0.7 share
+
+On 30 December 2026, OpenFayth’s main branch was ten commits ahead of the common base. Sinner [adapted six sets of changes](https://github.com/Borealising/Sinner/commit/8914a14760f3776c805fd84f4e697a199125f41a) for its iPad runtime. The [two commits after 1.3.5](https://github.com/mugigi/OpenFayth/compare/73e294a9e8d76878c7bc1a886b308cf2eae2c66b...b8d544b8605458ee1d3952013a83a6a511fcadf4) update the dependency lockfile, Mac build runner and desktop setup packer. Neither changes gameplay on iPad.
 
 | Upstream | Changes included |
 | --- | --- |
@@ -13,14 +17,21 @@ Sinner keeps its [OpenFayth 1.2.5 base](https://github.com/mugigi/OpenFayth/tree
 
 The default budgets for decoded character textures and texture arrays are 32 MiB each. A texture pack raises the decoded budget to 256 MiB. Recently used textures may exceed these budgets. Check actual memory on the iPad during long scenes.
 
-The desktop updater, separate dynamically loaded game library, inactive game rewrites and desktop menus remain outside this port. Sinner retains its Metal surface, aspect ratios, Files importer and [English PAL model loader](https://github.com/Borealising/Sinner/commit/2565c4485040fc40d55c9d4f1502b7f31c002440). We left out the upstream cheat that makes Wakka's Blitzball prizes easier to win so testing in Luca uses the original reward rules.
+The upstream save importer, desktop updater, separate dynamically loaded game library, inactive game rewrites and desktop menus remain outside this port. Sinner uses its own memory cards and quick saves. Sinner retains its Metal surface, aspect ratios, Files importer and [English PAL model loader](https://github.com/Borealising/Sinner/commit/2565c4485040fc40d55c9d4f1502b7f31c002440). We left out the upstream cheat that makes Wakka's Blitzball prizes easier to win so testing in Luca uses the original reward rules.
+
+## Additional 0.0.7 checks
+
+Sinner 0.0.6 already kept the programmed loop address in its default mixer. The [same upstream fix](https://github.com/mugigi/OpenFayth/commit/f233acd3dfe12cea80e0991f7eba1524ca61b978) now covers the fallback SPU2 mixer. A regression test exercises playback beyond the first block and checks that a later loop marker overrides the register. The iPad benchmarks use the default mixer.
+
+The iPad also retains its own overlay layout and language selection. Several upstream features, including title smoothing, renamed voice pack detection and separate enemy HP scaling, remain outside this preview.
 
 ## Reproduce the host checks
 
-From the repository root, run the engine and sound tests. The second command needs a GPU.
+From the repository root, run the engine and sound tests. The last command needs a GPU.
 
 ```sh
 cargo test --locked -p ffx-engine -p ffx-sound
+cargo test --locked -p ps2-rt --lib iop::spu2::
 cargo test --locked -p ffx-engine --lib -- weather::trials:: --ignored --test-threads=1
 ```
 

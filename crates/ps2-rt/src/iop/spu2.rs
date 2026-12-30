@@ -147,8 +147,8 @@ impl Voice {
     }
 
     fn key_on(&mut self, ram: &[u8]) {
+        // The loop address written before the note is kept, as on the console.
         self.nax = self.ssa;
-        self.loop_start = self.ssa;
         self.vag = VagState::default();
         self.counter = 0;
         self.last = 0;
@@ -828,6 +828,25 @@ impl Spu2 {
 mod tests {
     use super::*;
     use crate::audio::{encode_block, FLAG_LOOP_END};
+
+    #[test]
+    fn voice_keeps_programmed_loop_until_a_block_sets_one() {
+        let mut ram = [0u8; 64];
+        ram[17] = 0x03; // End and repeat after one block.
+        ram[49] = 0x04; // An explicit loop marker supersedes the register.
+        let mut voice = Voice { ssa: 16, loop_start: 32, ..Voice::default() };
+        voice.key_on(&ram);
+        assert_eq!(voice.loop_start, 32);
+        let mut ended = false;
+        for _ in 0..=SAMPLES_PER_BLOCK {
+            voice.advance(&ram, &mut ended);
+        }
+        assert!(ended && voice.active);
+        assert_eq!(voice.nax, 32);
+        voice.ssa = 48;
+        voice.key_on(&ram);
+        assert_eq!(voice.loop_start, 48);
+    }
 
     #[test]
     fn voice_plays_and_stops_without_loop() {
