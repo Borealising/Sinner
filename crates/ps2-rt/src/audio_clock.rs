@@ -23,6 +23,16 @@
 
 use std::time::Instant;
 
+// UIKit publishes the preference. Only the audio producer updates its clock.
+#[cfg(target_os = "ios")]
+static EXTRA_BUFFER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(target_os = "ios")]
+#[no_mangle]
+pub extern "C" fn sinner_extra_audio_buffer(extra: bool) {
+    EXTRA_BUFFER.store(extra, std::sync::atomic::Ordering::Relaxed);
+}
+
 use crate::audio::OUT_RATE;
 
 // ---------------------------------------------------------------------------
@@ -327,6 +337,8 @@ pub struct ClockAudio {
     stretcher: StretcherWsola,
     /// Level aimed at (queue alone, or reserve + queue with a buffer), in frames.
     target_value: f64,
+    /// Optional iPad queue target in frames. The configured target stays the ceiling.
+    adaptive_target: Option<f64>,
     /// True if a buffer absorbs the jitter downstream (`*_TAMPON` settings).
     buffer_value: bool,
     /// Smoothed estimate of the permanent factor, from the ratio between the consumer
@@ -353,6 +365,7 @@ impl Default for ClockAudio {
         Self {
             stretcher: StretcherWsola::default(),
             target_value: TARGET_FRAMES as f64,
+            adaptive_target: None,
             buffer_value: false,
             bias: 1.0,
             factor_stretching: 1.0,
@@ -372,12 +385,43 @@ impl ClockAudio {
 
     /// Regulator with a buffer: aims at `target_frames` in total (reserve + queue).
     pub fn with_buffer(target_frames: usize) -> Self {
-        Self { target_value: target_frames as f64, buffer_value: true, ..Self::default() }
+        let target_value = target_frames as f64;
+        Self {
+            target_value,
+            adaptive_target: Self::adaptive_enabled().then_some(target_value),
+            buffer_value: true,
+            ..Self::default()
+        }
     }
 
-    /// Inverts the regulator (useful for the tests).
+    fn adaptive_enabled() -> bool {
+        #[cfg(target_os = "ios")]
+        {
+            !EXTRA_BUFFER.load(std::sync::atomic::Ordering::Relaxed)
+                && std::env::var_os("FFX_AUDIO_BUFFER_TARGET_MS").is_none()
+        }
+        #[cfg(not(target_os = "ios"))]
+        { false }
+    }
+
+    #[cfg(any(target_os = "ios", test))]
+    fn set_adaptive(&mut self, enabled: bool) {
+        if enabled && self.buffer_value {
+            self.adaptive_target.get_or_insert(self.target_value);
+        } else {
+            self.adaptive_target = None;
+        }
+    }
+
+    /// Clear the previous playback history and restore the startup target.
     pub fn reset(&mut self) {
-        *self = Self { target_value: self.target_value, buffer_value: self.buffer_value, ..Self::default() };
+        // A new route needs the same initial headroom as a cold start.
+        *self = Self {
+            target_value: self.target_value,
+            adaptive_target: self.adaptive_target.map(|_| self.target_value),
+            buffer_value: self.buffer_value,
+            ..Self::default()
+        };
     }
 
     /// Level of the simulated queue in WAV mode, in frames, from the wall clock:
@@ -424,11 +468,30 @@ impl ClockAudio {
     /// `origin`: audio1 mission, target 2 blocks (~40 ms), PI trim bounded to ±5%.
     fn adjust(&mut self, frames_level: f64, frames_block: usize, dt: f64) {
         let ms_level = frames_level * 1000.0 / OUT_RATE as f64;
+        let mut target = self.target_value;
+        let mut smoothing = ALPHA_STREAM_BUFFER;
+        if let Some(current) = &mut self.adaptive_target {
+            // Budget the last producer interval plus three PAL blocks of headroom.
+            // Raise the goal promptly under pressure. Ease back by 4 ms per second
+            // of source audio, down to 100 ms. Only the normal PI trim changes the
+            // queue, so no buffered speech is discarded to reach the lower goal.
+            let block = FRAMES_PER_BLOCK as f64;
+            let required = if frames_level < 1.5 * block {
+                self.target_value
+            } else {
+                (dt * OUT_RATE as f64 + 3.0 * block).max(5.0 * block)
+            };
+            *current = (*current - frames_block as f64 * 0.004).max(required).min(self.target_value);
+            target = *current;
+            // Stable PAL alternates short and long intervals. Average over about
+            // 20 blocks except when the queue is low or game speed has changed.
+            smoothing = if frames_level < 3.0 * block || (self.bias - 1.0).abs() > 0.15 { 0.4 } else { 0.05 };
+        }
         let mut gap_relative =
-            ((self.target_value - frames_level) / TARGET_FRAMES as f64).clamp(-GAP_MAX, GAP_MAX);
+            ((target - frames_level) / TARGET_FRAMES as f64).clamp(-GAP_MAX, GAP_MAX);
         let (alpha, zone, estimate_min) = if self.buffer_value {
             gap_relative -= gap_relative.clamp(-REPOS_LEVEL_BUFFER, REPOS_LEVEL_BUFFER);
-            (ALPHA_STREAM_BUFFER, ZONE_NEUTRAL_BUFFER, ESTIMATE_MIN_BUFFER)
+            (smoothing, ZONE_NEUTRAL_BUFFER, ESTIMATE_MIN_BUFFER)
         } else {
             (ALPHA_STREAM, 0.0, STRETCHING_MIN)
         };
@@ -473,6 +536,8 @@ impl ClockAudio {
     /// but do not interpret the time spent in the menu as a slow VBlank.
     #[cfg(any(target_os = "ios", test))]
     pub(crate) fn resume_after_menu(&mut self) {
+        #[cfg(target_os = "ios")]
+        self.set_adaptive(Self::adaptive_enabled());
         self.last_instant = None;
     }
 
@@ -526,9 +591,12 @@ impl ClockAudio {
 
         // Same number of frames emitted, but more input read: the delay is absorbed without changing the pitch.
         let wait_value = self.stretcher.available_frames().saturating_sub(frames_block);
+        // The queue measurement excludes WSOLA input. Leave a full 20 ms
+        // window plus its 10 ms overlap before applying the existing catch-up.
+        let waiting_limit = if self.adaptive_target.is_some() { WINDOW + OVERLAP } else { REPOS_INPUT };
         let catch_up = match wait_value {
             a if a > 8 * REPOS_INPUT => 0.8,
-            a if a > REPOS_INPUT => 0.94,
+            a if a > waiting_limit => 0.94,
             _ => 1.0,
         };
         let mut output = Vec::with_capacity(wanted.max(0) as usize * SLICE * 2);
@@ -559,6 +627,94 @@ mod tests_wsola {
         assert_eq!(clock.statistics.frames_inputs, inputs);
         clock.push_value(&pcm, 8640.0);
         assert!((clock.statistics.stretching - 1.0).abs() < 1e-6);
+    }
+
+    fn adaptive_clock() -> ClockAudio {
+        let mut clock = ClockAudio::with_buffer(8640);
+        clock.set_adaptive(true);
+        clock
+    }
+
+    #[test]
+    fn changing_buffer_preference_preserves_speech_and_clock_history() {
+        let mut clock = adaptive_clock();
+        for _ in 0..300 { clock.push_with_dt(&[7; 1920], 6600.0, 0.020); }
+        let level = clock.adaptive_target.unwrap();
+        assert!(level < 8640.0);
+        let waiting = clock.stretcher.available_frames();
+        let inputs = clock.statistics.frames_inputs;
+        clock.set_adaptive(true);
+        assert_eq!(clock.adaptive_target, Some(level));
+        clock.set_adaptive(false);
+        assert_eq!(clock.adaptive_target, None);
+        clock.set_adaptive(true);
+        assert_eq!(clock.adaptive_target, Some(8640.0));
+        assert_eq!(clock.stretcher.available_frames(), waiting);
+        assert_eq!(clock.statistics.frames_inputs, inputs);
+        let mut unbuffered = ClockAudio::new();
+        unbuffered.set_adaptive(true);
+        assert_eq!(unbuffered.adaptive_target, None);
+    }
+
+    #[test]
+    fn adaptive_resume_keeps_audio_but_a_route_reset_starts_cold() {
+        let mut clock = adaptive_clock();
+        let block = [7i16; 1920];
+        for _ in 0..1500 { clock.push_with_dt(&block, 4800.0, 0.020); }
+        assert_eq!(clock.adaptive_target, Some(4800.0));
+        let waiting = clock.stretcher.available_frames();
+        clock.last_instant = Instant::now().checked_sub(std::time::Duration::from_secs(5));
+        clock.resume_after_menu();
+        assert_eq!(clock.stretcher.available_frames(), waiting);
+        clock.push_value(&block, 4800.0);
+        assert_eq!(clock.adaptive_target, Some(4800.0));
+        assert_eq!(clock.statistics.stretching, 1.0);
+
+        clock.reset();
+        assert_eq!(clock.adaptive_target, Some(8640.0));
+        assert_eq!(clock.stretcher.available_frames(), 0);
+        assert!(clock.stretcher.queue_output.is_empty());
+        let mut cold = adaptive_clock();
+        for i in 0..12 {
+            let level = (i * 720) as f64;
+            assert_eq!(clock.push_with_dt(&[0; 1920], level, 0.020), cold.push_with_dt(&[0; 1920], level, 0.020));
+        }
+    }
+
+    #[test]
+    fn adaptive_queue_handles_producer_jitter_and_short_slowdowns() {
+        use crate::audio_buffer::{AudioBuffer, ConfigurationBuffer};
+        let mut clock = adaptive_clock();
+        let mut buffer = AudioBuffer::new(ConfigurationBuffer::with_thresholds_ms(180.0, 240.0, 180.0, 360.0));
+        let (mut queued, mut due, mut started) = (0usize, 0usize, false);
+        for i in 0..4200 {
+            // Each iteration produces 960 frames and the simulated output
+            // consumes whole 1024-frame callbacks, including across a stall.
+            let ms = match i {
+                1600 => 80,
+                1601..=1603 => 1,
+                2300..=2324 => 40,
+                2800..=2849 => 10,
+                _ if i % 2 == 0 => 12,
+                _ => 28,
+            };
+            due += ms * 48;
+            while due >= 1024 {
+                if started { assert!(queued >= 1024, "short callback at block {i}"); }
+                queued = queued.saturating_sub(1024);
+                due -= 1024;
+            }
+            let level = queued + buffer.frames_in_reserve();
+            let output = clock.push_with_dt(&[0; 1920], level as f64, ms as f64 / 1000.0);
+            queued += buffer.push_with_level(&output, queued as f64).len() / 2;
+            started |= queued != 0;
+            if i == 1500 { assert_eq!(clock.adaptive_target, Some(4800.0)); }
+            if i == 1600 { assert!(clock.adaptive_target.unwrap() >= 6720.0); }
+        }
+        assert_eq!(clock.adaptive_target, Some(4800.0));
+        assert_eq!(buffer.statistics.reprimings, 0);
+        assert_eq!(buffer.statistics.removals_frames, 0);
+        assert!(queued + buffer.frames_in_reserve() < 48 * 150);
     }
 
     /// Original direct computation, witness of `best_depalage`.
@@ -808,7 +964,16 @@ mod tests_wsola {
     /// despite the jitter of the VBlanks and the ripple of the level read.
     #[test]
     fn exact_copy_back_normal_speed() {
-        let mut clock = ClockAudio::with_buffer(8640);
+        // Simulate ripple at the current equilibrium. Holding the measured
+        // queue at 180 ms after the target falls tests correction instead.
+        for target in [None, Some(4800.0)] {
+            let mut clock = ClockAudio::with_buffer(8640);
+            clock.adaptive_target = target;
+            check_neutral_copy(clock, target.unwrap_or(8640.0));
+        }
+    }
+
+    fn check_neutral_copy(mut clock: ClockAudio, target: f64) {
         let mut seed_value = 7u32;
         let (mut input, mut output): (Vec<i16>, Vec<i16>) = (Vec::new(), Vec::new());
         for k in 0..500 {
@@ -820,7 +985,7 @@ mod tests_wsola {
                 .collect();
             input.extend_from_slice(&block_value);
             let dt = if k % 2 == 0 { 0.0195 } else { 0.0205 };
-            output.extend(clock.push_with_dt(&block_value, 8640.0 + if k % 3 == 0 { 500.0 } else { -500.0 }, dt));
+            output.extend(clock.push_with_dt(&block_value, target + if k % 3 == 0 { 500.0 } else { -500.0 }, dt));
         }
         assert_eq!(clock.statistics.joins, 0);
         assert!(input.len() - output.len() <= WINDOW * 2 * 2, "late {}", (input.len() - output.len()) / 2);

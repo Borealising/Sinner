@@ -117,6 +117,7 @@ static NSString *sizeLabel(NSInteger h, BOOL wide, BOOL ten) {
 }
 static NSString *percent(NSNumber *v) { return [v.stringValue stringByAppendingString:@"%"]; }
 extern void of_pad_settings(BOOL sticks,BOOL vibrate);
+extern void sinner_extra_audio_buffer(bool extra);
 #include <stdatomic.h>
 static _Atomic(bool) nativeText;
 bool of_native_text(void) { return atomic_load(&nativeText); }
@@ -124,7 +125,7 @@ static _Atomic(uint8_t) displayFilter;
 uint8_t of_filter(void) { return atomic_load(&displayFilter); }
 extern bool of_spatial_available(void);
 static NSArray *deviceKeys(void) {
-    return @[@"hideButtons",@"padOpacity",@"showSticks",@"hapticTouch",@"hideGamepad",@"hideKeyboard",@"autoScale",@"displayFilter",@"retinaOutput",@"nativeText"];
+    return @[@"hideButtons",@"padOpacity",@"showSticks",@"hapticTouch",@"hideGamepad",@"hideKeyboard",@"autoScale",@"displayFilter",@"retinaOutput",@"nativeText",@"extraAudioBuffer"];
 }
 static BOOL automatic,retinaOutput;
 // SDL's cached window size may still reflect the portrait launch orientation.
@@ -220,6 +221,7 @@ static void padPrefs(void) {
     atomic_store(&displayFilter,filter>=0 && filter<=5?filter:0);
     atomic_store(&nativeText,[d boolForKey:@"nativeText"]);
     retinaOutput=[d boolForKey:@"retinaOutput"];
+    sinner_extra_audio_buffer([d boolForKey:@"extraAudioBuffer"]);
     automatic=[d boolForKey:@"autoScale"];
     if(!automatic) of_reset_auto();
     padView.alpha=[d objectForKey:@"padOpacity"]?[d integerForKey:@"padOpacity"]/100.:1;
@@ -547,6 +549,9 @@ static void padPrefs(void) {
         [self slider:@"music" title:@"Music" in:s];
         [self slider:@"effects" title:@"Effects" in:s];
         [self slider:@"voices" title:@"Voices" in:s];
+        s=[self card:@"Playback"];
+        [self toggle:@"extraAudioBuffer" title:@"Extra audio buffering" in:s];
+        [self note:@"Turn this on if sound cuts out. Sinner keeps more audio ready, which can delay speech slightly." in:s];
         s=[self card:@"Language"];
         NSArray *names=@[@"Disc language",@"Français",@"English",@"Deutsch",@"Italiano",@"Español"];
         NSUInteger disc=(_packs>>8)&7;
