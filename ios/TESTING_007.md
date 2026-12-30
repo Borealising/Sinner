@@ -99,12 +99,31 @@ We repeated the fight at 1080p with 60 fps selected, detailed models on and norm
 
 The gap between the last submission before the load and the first afterward was 142 ms. The sound driver resumed twice and reported no stalled commands. All 7,718 audio requests were filled. One gap between callbacks on the first pass reached 134 ms. The app was muted during the test, so an audible interruption remains possible. Use save spheres for long-term progress and keep backups.
 
+## Sustained play
+
+The iPad ran one session with **34 minutes 46 seconds of measured play**. Each of four rounds covered Besaid, the bridge fight, Kilika, an underwater battle and the Sending. We used 1× Original (512 × 416), expanded 16:10, bilinear filtering, detailed characters, a 60 fps target and normal game speed. Quick Load time and a short margin at each end of each scene are excluded from frame rates.
+
+| Part of the route | Shown fps | p95 / p99 interval | PAL speed |
+| --- | ---: | ---: | ---: |
+| Active bridge combat | 59.45 | 20.85 / 20.85 ms | 99.94% |
+| Active underwater combat | 59.63 | 20.85 / 20.85 ms | 99.98% |
+| Full-screen movie | 50.00 | 33.35 / 33.35 ms | 100.02% |
+| Whole route including movies and transitions | 56.63 | 29.18 / 33.35 ms | 99.98% |
+
+The four bridge fights ranged from 59.39 to 59.53 fps. The whole route averaged 56.64 fps in the first round and 56.62 in the fourth. All 34 display gaps over 100 ms occurred during or immediately after field transitions. The longest was 354 ms in Kilika. The iPad reported nominal thermal state throughout. Sampled resident memory peaked at 355 MiB and averaged about 300 MiB in each of the last two rounds.
+
+All 19 Quick Loads completed. The median time from a load request to the first displayed frame was 163 ms. All 99,114 audio callbacks received their requested frames. Outside the deliberate pauses for Quick Load, the longest gap between callbacks was 28.84 ms. The run was muted, so listening quality remains unverified.
+
+After returning to the regular signed 0.0.7 app, the installed disc opened and the Metal pipelines prepared successfully. The eight quick saves and three memory card files matched their pre-update backups byte for byte.
+
 ## Build and release checks
 
 The [tested source](https://github.com/Borealising/Sinner/commit/af659d76ea303abcdc653444c3aed15abd9fbe77) passed the Linux workspace and portable checks with 763 Rust passes, 22 ignored and no failures. The Mac suites reported 503 passes, 19 ignored and no failures, including two additional Metal checks. These totals include repeated targets. Both hosts also passed two portable generation tests. The unsigned preview contained the executable and two metadata files. All 13 code and constant sections checked against the signed build matched byte for byte. Source and package scans found no personal files, game images, saves or signing material.
 
 The [public 0.0.7 prerelease](https://github.com/Borealising/Sinner/releases/tag/v0.0.7) adds a plain-text license file to the unsigned package. Its executable, Info.plist and PkgInfo match the verified package byte for byte. We downloaded the IPA and its [SHA-256 checksum](https://github.com/Borealising/Sinner/releases/download/v0.0.7/Sinner-0.0.7-iPadOS.ipa.sha256) again and confirmed both matched the local files. An ad hoc signature on a separate copy passed local verification. Installation with AltStore Classic still needs a device test.
 
+The public download contains only the executable, Info.plist, PkgInfo and Notices.txt. A second check covered the ZIP headers, metadata, embedded text and license notices. The public project name and third-party attribution are visible. We found no private build paths, device identifiers or personal signing details. A private copy signed with the existing development profile passed local signature verification.
+
 ## Still to verify
 
-The sustained 1× and 2× runs, final 60/90/120 fps comparison and extended upscaler tests are still in progress. Physical sleep and wake, real headphone changes, listening tests, other devices and the rest of the story remain open.
+The sustained 2× run stopped early and is excluded. The final 60/90/120 fps comparison and extended MetalFX and FSR 1 runs were deferred. Physical sleep and wake, real headphone changes, listening tests, other devices and the rest of the story remain open.

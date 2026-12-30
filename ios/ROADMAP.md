@@ -42,9 +42,9 @@ After the 0.0.5 tag, [the model loader fix](https://github.com/Borealising/Sinne
 
 | Hardware | Edition | Evidence at release |
 | --- | --- | --- |
-| 12.9-inch M2 iPad Pro | English PAL (SCES_504.90) | [0.0.7](TESTING_007.md) verified fixed scales, graphics recovery, short 60 fps comparisons, audio timing and app switching. |
+| 12.9-inch M2 iPad Pro | English PAL (SCES_504.90) | [0.0.7](TESTING_007.md) verified fixed scales, graphics recovery, audio timing, app switching and save integrity. [Sustained 1× play](TESTING_007.md#sustained-play) averaged 59.45 fps in bridge combat. |
 | 12.9-inch M2 iPad Pro | English PAL (SCES_504.90) | [0.0.6](TESTING_006.md) imported locally and reached Kilika Temple. Tested checkpoint recovery and landscape changes. |
 | 12.9-inch M2 iPad Pro | English PAL (SCES_504.90) | 0.0.5 booted in English. New Game reached Sphere Grid selection and the opening scene. |
 | 12.9-inch M2 iPad Pro | French PAL (SCES_504.91) | Earlier builds reached the bridge and first save sphere. Card and snapshot tests used disposable progress. [0.0.4 measurements](benchmarks/README.md) cover short battles only. |
 
-Other devices, a full playthrough and sustained thermal behavior remain unverified. [Report a result](https://github.com/Borealising/Sinner/issues/new?template=problem.md) in text. Keep game content, logs, saves, personal paths and device identifiers private.
+Other devices, a full playthrough and sustained performance at 2× and higher remain unverified. [Report a result](https://github.com/Borealising/Sinner/issues/new?template=problem.md) in text. Keep game content, logs, saves, personal paths and device identifiers private.
