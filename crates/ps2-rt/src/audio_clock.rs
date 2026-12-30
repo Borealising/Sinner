@@ -469,6 +469,13 @@ impl ClockAudio {
         }
     }
 
+    /// A menu stops the producer. Keep the pending audio and the speed estimate,
+    /// but do not interpret the time spent in the menu as a slow VBlank.
+    #[cfg(any(target_os = "ios", test))]
+    pub(crate) fn resume_after_menu(&mut self) {
+        self.last_instant = None;
+    }
+
     /// Pushes a stereo block (time step taken from the wall clock).
     /// Used by `AudioOut::push`; the tests use `push_with_dt`.
     pub fn push_value(&mut self, block_value: &[i16], frames_level: f64) -> Vec<i16> {
@@ -538,6 +545,21 @@ impl ClockAudio {
 #[cfg(test)]
 mod tests_wsola {
     use super::*;
+
+    #[test]
+    fn menu_time_does_not_stretch_the_next_block() {
+        let mut clock = ClockAudio::with_buffer(8640);
+        let pcm = [7i16; 1920];
+        for _ in 0..20 { clock.push_with_dt(&pcm, 8640.0, 0.020); }
+        let pending = clock.stretcher.available_frames();
+        let inputs = clock.statistics.frames_inputs;
+        clock.last_instant = Instant::now().checked_sub(std::time::Duration::from_secs(1));
+        clock.resume_after_menu();
+        assert_eq!(clock.stretcher.available_frames(), pending);
+        assert_eq!(clock.statistics.frames_inputs, inputs);
+        clock.push_value(&pcm, 8640.0);
+        assert!((clock.statistics.stretching - 1.0).abs() < 1e-6);
+    }
 
     /// Original direct computation, witness of `best_depalage`.
     fn witness(

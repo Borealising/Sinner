@@ -823,6 +823,8 @@ impl App {
     /// Returns true if the player quits the game.
     fn menu(&mut self, vbl: u64, speed: &str) -> bool {
         let (Some(sdl), Some(engine_value)) = (self.sdl.as_mut(), self.engine_value.as_ref()) else { return false };
+        #[cfg(target_os = "ios")]
+        let _audio_pause = ps2_rt::sound::pause_for_menu();
         let computer = !cfg!(target_os = "ios") && self.quit_pad.is_none();
         let mut menu = menu::Menu::new_value(computer, self.pad | BTN_SELECT | BTN_START, engine::front_screen().is_some());
         let (mut quit_value, mut open_value, mut held, mut size_value) = (false, true, 0u32, [0, 0]);

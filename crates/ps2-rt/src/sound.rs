@@ -282,6 +282,23 @@ pub fn frames_per_vbl_for(hz: f64) -> usize {
 /// Output shared by all the VBlanks; created on the first call.
 static OUT: Mutex<Option<audio::AudioOut>> = Mutex::new(None);
 
+/// Pause the app's output during a blocking UI menu. Never hold the mixer
+/// mutex across a UIKit event pump, and resume on every return path.
+#[cfg(any(target_os = "ios", test))]
+#[must_use]
+pub fn pause_for_menu() -> impl Drop {
+    fn set(paused: bool) {
+        let mut out = OUT.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(out) = out.as_mut() { out.pause_for_menu(paused); }
+    }
+    struct Resume;
+    impl Drop for Resume {
+        fn drop(&mut self) { set(false); }
+    }
+    set(true);
+    Resume
+}
+
 /// Mixes `frames` stereo frames and pushes them to `out`.
 pub fn mix_into(out: &mut audio::AudioOut, frames: usize) {
     let mut buf = vec![0i16; frames * 2];

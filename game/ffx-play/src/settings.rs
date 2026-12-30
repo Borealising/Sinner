@@ -411,6 +411,7 @@ pub fn ipad_options(pump: impl Fn()) -> i32 {
     }
     let mode = unsafe { of_request() };
     if mode == 0 { return 0; }
+    let _audio_pause = ps2_rt::sound::pause_for_menu();
     let original = choice();
     let text = CString::new(original.text_value()).unwrap();
     let packs = languages().1.iter().fold(languages().0.map_or(0, |l| (l.id() as u32) << 8), |bits, l| bits | 1 << l.id());

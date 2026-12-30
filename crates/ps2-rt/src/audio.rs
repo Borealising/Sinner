@@ -811,6 +811,22 @@ impl AudioOut {
         self.sdl.is_some() || self.wav.is_some()
     }
 
+    /// Only pause the app's SDL device. The queued frames and software reserve
+    /// stay in sequence while the emulation thread waits for menu input.
+    #[cfg(any(target_os = "ios", test))]
+    pub(crate) fn pause_for_menu(&mut self, paused: bool) {
+        if let Some(sdl) = &self.sdl {
+            if sdl.dev != 0 {
+                unsafe {
+                    if let Ok(set) = sdl.lib.get::<unsafe extern "C" fn(u32, i32)>(b"SDL_PauseAudioDevice\0") {
+                        set(sdl.dev, i32::from(paused));
+                    }
+                }
+            }
+            if !paused { self.clock.resume_after_menu(); }
+        }
+    }
+
     /// Pushes an interleaved stereo block to the active output.
     ///
     /// Order of the stages: (1) measure of the level of the destination queue,
