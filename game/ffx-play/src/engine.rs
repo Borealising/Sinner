@@ -1467,6 +1467,36 @@ struct NextValue<'a> {
     alone: (&'static str, &'static str, u32),
 }
 
+// Longer waits can wake several milliseconds late on iPad. At 60 fps leave
+// a short final wait. Both waits can receive work and use the same deadline.
+#[cfg(any(target_os = "ios", test))]
+fn ios_render_wait(remaining: f64, requested: u32, effective: u32) -> f64 {
+    const FINAL_WAIT: f64 = 0.004;
+    if requested == 60 && effective == 60 && remaining > FINAL_WAIT + 0.001 {
+        remaining - FINAL_WAIT
+    } else {
+        remaining
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn ios_render_wait_keeps_one_deadline() {
+    for (requested, effective) in [(0, 0), (60, 0), (60, 30), (90, 60), (90, 90), (120, 60), (120, 120)] {
+        assert_eq!(ios_render_wait(0.016, requested, effective), 0.016);
+    }
+    for remaining in [0.0001, 0.004, 0.005] {
+        assert_eq!(ios_render_wait(remaining, 60, 60), remaining);
+    }
+    let first = ios_render_wait(0.016, 60, 60);
+    assert_eq!(first, 0.012);
+    // A request after 3 ms starts another wait against the original deadline.
+    let after_request = ios_render_wait(0.013, 60, 60);
+    assert!((after_request - 0.009).abs() < 1e-12);
+    let last = ios_render_wait(0.013 - after_request, 60, 60);
+    assert!((last - 0.004).abs() < 1e-12);
+}
+
 impl<'a> NextValue<'a> {
     /// `ceiling`: pictures per second the screen can show.
     fn new_data(progress: &'a Progress, ceiling: u32) -> NextValue<'a> {
@@ -1499,7 +1529,10 @@ impl<'a> NextValue<'a> {
             if self.steps_value.len() == 1 { return Some(self.compose(0.0)); }
             let now_value = self.now_value();
             if now_value < self.next_data {
-                match received.recv_timeout(std::time::Duration::from_secs_f64(self.next_data - now_value)) {
+                let remaining = self.next_data - now_value;
+                #[cfg(target_os = "ios")]
+                let remaining = ios_render_wait(remaining, self.pace, self.level_step.pace());
+                match received.recv_timeout(std::time::Duration::from_secs_f64(remaining)) {
                     Ok(d) => self.receive(d),
                     Err(RecvTimeoutError::Timeout) => {}
                     Err(RecvTimeoutError::Disconnected) => self.close_value = true,
