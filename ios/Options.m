@@ -70,11 +70,13 @@ static NSString *sizeLabel(NSInteger h, BOOL wide, BOOL ten) {
 static NSString *percent(NSNumber *v) { return [v.stringValue stringByAppendingString:@"%"]; }
 extern void of_pad_settings(BOOL sticks,BOOL vibrate);
 #include <stdatomic.h>
+static _Atomic(bool) nativeText;
+bool of_native_text(void) { return atomic_load(&nativeText); }
 static _Atomic(uint8_t) displayFilter;
 uint8_t of_filter(void) { return atomic_load(&displayFilter); }
 extern bool of_spatial_available(void);
 static NSArray *deviceKeys(void) {
-    return @[@"hideButtons",@"padOpacity",@"showSticks",@"hapticTouch",@"hideGamepad",@"hideKeyboard",@"autoScale",@"displayFilter",@"retinaOutput"];
+    return @[@"hideButtons",@"padOpacity",@"showSticks",@"hapticTouch",@"hideGamepad",@"hideKeyboard",@"autoScale",@"displayFilter",@"retinaOutput",@"nativeText"];
 }
 static int currentHeight, limit, slow, stable, cooldown;
 static BOOL automatic,retinaOutput;
@@ -169,6 +171,7 @@ static void padPrefs(void) {
     of_pad_settings([d boolForKey:@"showSticks"],[d boolForKey:@"hapticTouch"]);
     NSInteger filter=[d integerForKey:@"displayFilter"];
     atomic_store(&displayFilter,filter>=0 && filter<=5?filter:0);
+    atomic_store(&nativeText,[d boolForKey:@"nativeText"]);
     retinaOutput=[d boolForKey:@"retinaOutput"];
     automatic=[d boolForKey:@"autoScale"];
     if(!automatic) limit=0;
@@ -381,6 +384,13 @@ static void padPrefs(void) {
         }
         if(!fsr && !_values[@"displayFilter"].intValue)
             [self toggle:@"antialias" title:@"Smooth edges" in:s];
+        [self menu:@"font" title:@"Text style" values:@[@0,@6,@3,@1,@2,@4,@5,@7,@8]
+              labels:@[@"Original",@"HD",@"HD Slim",@"M PLUS Rounded",@"Chakra Petch",@"Share Tech",@"Rajdhani",@"Ubuntu",@"Electrolize"] in:s];
+        if (_values[@"font"].intValue>0) {
+            BOOL spatial=!fsr && _values[@"displayFilter"].intValue==5;
+            [self toggle:@"nativeText" title:@"Native text (Beta)" in:s].enabled=spatial;
+            [self note:spatial?@"Draw supported text and HUD layers after MetalFX. Enable Retina output for full display resolution.":@"Choose MetalFX Spatial to enable native text." in:s];
+        }
         NSArray *names=@[@"Graphics",@"Controls & Display",@"Audio & Language",@"Gameplay"];
         NSArray *symbols=@[@"cube",@"gamecontroller",@"speaker.wave.2",@"wand.and.stars"];
         for (int i=0;i<4;i+=2) {
@@ -429,7 +439,8 @@ static void padPrefs(void) {
         [self menu:@"fps_counter" title:@"Performance" values:@[@0,@1,@2,@3,@4] labels:@[@"Off",@"Top right",@"Top left",@"Bottom right",@"Bottom left"] in:s];
         [self toggle:@"menu_hint" title:@"Show menu hint at startup" in:s];
         s=[self card:@"Text style"];
-        [self menu:@"font" title:@"Typeface" values:@[@0,@1,@2,@3,@4,@5,@6,@7,@8] labels:@[@"Original",@"M PLUS Rounded",@"Chakra Petch",@"Barlow",@"Share Tech",@"Rajdhani",@"Cabin",@"Ubuntu",@"Electrolize"] in:s];
+        [self note:@"HD uses Cabin. HD Slim uses Barlow Condensed. Choose another typeface here or change which elements use it." in:s];
+        [self menu:@"font" title:@"Typeface" values:@[@0,@1,@2,@3,@4,@5,@6,@7,@8] labels:@[@"Original",@"M PLUS Rounded",@"Chakra Petch",@"Barlow Condensed",@"Share Tech",@"Rajdhani",@"Cabin",@"Ubuntu",@"Electrolize"] in:s];
         if(_values[@"font"].intValue){
             [self toggle:@"font_subtitles" title:@"Subtitles" in:s];
             [self toggle:@"font_menus" title:@"Menus" in:s];
@@ -444,8 +455,14 @@ static void padPrefs(void) {
         [self slider:@"voices" title:@"Voices" in:s];
         s=[self card:@"Language"];
         NSArray *names=@[@"Disc language",@"Français",@"English",@"Deutsch",@"Italiano",@"Español"];
-        NSMutableArray *ids=[NSMutableArray arrayWithObject:@0], *titles=[NSMutableArray arrayWithObject:names[0]];
+        NSUInteger disc=(_packs>>8)&7;
+        NSString *base=(disc>0 && disc<names.count)?[names[disc] stringByAppendingString:@" (disc)"]:names[0];
+        NSMutableArray *ids=[NSMutableArray arrayWithObject:@0], *titles=[NSMutableArray arrayWithObject:base];
         for(int i=1;i<=5;i++) if(_packs & (1u<<i)){ [ids addObject:@(i)]; [titles addObject:names[i]]; }
+        if(disc!=2 && !(_packs & (1u<<2))) {
+            [ids addObject:@2]; [titles addObject:@"Prefer English"];
+        }
+        if(disc!=2 && !(_packs & (1u<<2))) [self note:@"Prefer English uses disc text until you add language-english.bin from an English PAL disc in Files and restart." in:s];
         [self menu:@"language" title:@"Game text" values:ids labels:titles in:s].enabled=ids.count>1;
         [self toggle:@"japanese_voices" title:@"Japanese voices" in:s].enabled=_voices;
         [self note:@"Additional text and voice choices require installed language or voice data." in:s];
@@ -560,9 +577,11 @@ void of_present(int mode,const char *text,uint32_t packs,bool voices) {
         NSArray *a=[line componentsSeparatedByString:@"="]; if(a.count==2) d[a[0]]=@([a[1] integerValue]);
     }
     NSUserDefaults *defaults=NSUserDefaults.standardUserDefaults;
-    d[@"hideButtons"]=@([defaults boolForKey:@"hideButtons"]);
+    for(NSString *key in deviceKeys()) d[key]=@([defaults boolForKey:key]);
     d[@"displayFilter"]=@(of_filter());
     d[@"padOpacity"]=[defaults objectForKey:@"padOpacity"]?:@100;
+    int language=[d[@"language"] intValue];
+    if(language && !(packs & (1u<<language)) && (language!=2 || (packs>>8)==2)) d[@"language"]=@0;
     d[@"camera"]=@(![d[@"widescreen"] boolValue]?0:([d[@"wide_ten"] boolValue]?1:2));
     vc.values=d; vc.initial=d.copy;
     UINavigationController *nav=[[UINavigationController alloc] initWithRootViewController:vc];

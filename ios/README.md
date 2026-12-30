@@ -47,3 +47,17 @@ The latest session writes Documents/session.log. Apple CPU and resident memory r
 ```sh
 xcrun devicectl device copy from --device "$DEVICE" --domain-type appDataContainer --domain-identifier "$BUNDLE" --source Documents/session.log --destination session.log
 ```
+
+## Text and language in 0.0.5
+
+The startup and pause panels offer Original, HD (Cabin), HD Slim (Barlow Condensed) and additional fonts. Select MetalFX Spatial and a replacement font to enable Native text (Beta). This redraws supported interface layers at the fitted output size after scaling. Effects, movies and captures can retain the normal rendering path. The fine-grained font controls remain under Controls & Display.
+
+Fresh settings prefer English. Explicit selections take precedence. English PAL includes English game text. On a French PAL base, Prefer English uses French game text until the English pack is installed. The Japanese International release has an English option, but uses a different file layout and cannot supply a pack through this importer.
+
+To use your own English PAL disc with a French base, run the following from the repository root. Keep both images and the generated file outside the repository.
+
+```sh
+cargo run -p ffx-assets --example language_pack -- extract "/path/to/English-PAL.iso" "../language-english.bin" "/path/to/French-PAL.iso"
+```
+
+Copy language-english.bin into the app's Files directory beside game.iso. Relaunch the app and check Audio & Language → Game text. Keep in-game saves separate from quick snapshots. Previously captured snapshots can retain resident text.

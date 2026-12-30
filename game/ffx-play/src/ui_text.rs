@@ -6,6 +6,10 @@ use ffx_assets::language_pack::Language;
 pub fn language() -> Language {
     #[cfg(test)]
     if let Some(l) = FORCED.get() { return l; }
+    #[cfg(target_os="ios")]
+    if matches!(crate::live_language::preference(), 0 | 2) {
+        return Language::English;
+    }
     crate::live_language::shown()
 }
 

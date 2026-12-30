@@ -26,6 +26,9 @@ static ROOMY: AtomicBool = AtomicBool::new(false);
 static WANTED: AtomicU8 = AtomicU8::new(0);
 
 /// `id`: the player's choice, 0 = the disc's language.
+#[cfg(target_os="ios")]
+pub fn preference() -> u8 { WANTED.load(Relaxed) }
+
 pub fn want(id: u8) { WANTED.store(id, Relaxed); }
 
 /// Language of the texts at this moment.
@@ -39,7 +42,12 @@ pub fn shown() -> Language {
 
 fn word(c: &Ctx) -> u32 { u32::from_le_bytes(c.ram[LANGUAGE_WORD..LANGUAGE_WORD + 4].try_into().expect("four bytes")) }
 
-fn wanted() -> Option<Language> { Language::from_id(WANTED.load(Relaxed) as u32).or_else(|| crate::settings::languages().0) }
+fn wanted() -> Option<Language> {
+    let choice = Language::from_id(WANTED.load(Relaxed) as u32);
+    #[cfg(target_os="ios")]
+    let choice = choice.filter(|l| crate::settings::languages().1.contains(l));
+    choice.or_else(|| crate::settings::languages().0)
+}
 
 /// At boot, once the program is in memory: nothing else is loaded yet.
 pub fn boot(c: &mut Ctx) {

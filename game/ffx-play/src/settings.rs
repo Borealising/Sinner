@@ -164,6 +164,8 @@ pub fn languages() -> &'static (Option<Language>, Vec<Language>) {
 pub fn choice() -> Choice {
     *CHOICE.lock().unwrap().get_or_insert_with(|| {
         let depart = Choice { lines_value: lines_value(std::env::var("FFX_NATIVE_SCALE").ok().and_then(|v| v.parse().ok()).unwrap_or(1)), wide_value: *ps2_rt::FFX_169, wide_ten: false, expand_y: false, smooth: false, aniso: 1, fps: 0, menu_hint: true, updates: true, font_value: 0, font_scope: [true; 3], smooth_value: 0, volumes: [100; 4], japanese_value: false, language: 0, hd: false, shadows_value: false, shadow: Default::default(), fsr: false, mods: Mods::NONE };
+        #[cfg(target_os="ios")]
+        let depart = Choice { language: Language::English.id(), ..depart };
         let c = { crate::earlier::carry_over(&file_value(), &crate::save_states::folder()); std::fs::read_to_string(file_value()) }.map_or(depart, |t| Choice::read_data(&t, depart));
         apply(&c);
         c
@@ -324,6 +326,10 @@ mod tests {
         assert_eq!(wide.dimensions(416), [614, 416]);
         assert_eq!(Choice { wide_ten: false, ..wide }.dimensions(720), [1280, 720]);
         assert_eq!(Choice { wide_value: false, ..c }.camera_aspect(), 4.0 / 3.0);
+        let preferred = Choice { language: Language::English.id(), ..d };
+        assert_eq!(Choice::read_data("", preferred).language, 2);
+        assert_eq!(Choice::read_data("language=0", preferred).language, 0);
+        assert_eq!(Choice::read_data("language=3", preferred).language, 3);
         // Damaged file: bounds respected, the rest ignored.
         assert_eq!(Choice::read_data("resolution=99999\nanisotropy=5\nwidescreen=oui\n???", d), Choice { lines_value: 2160, aniso: 4, ..d });
         for (lu, guard_value) in [(1, 416), (2, 720), (4, 1440), (99, 416), (720, 720), (1079, 720)] { assert_eq!(Choice::read_data(&format!("resolution={lu}"), d).lines_value, guard_value); }
@@ -404,7 +410,7 @@ pub fn ipad_options(pump: impl Fn()) -> i32 {
     if mode == 0 { return 0; }
     let original = choice();
     let text = CString::new(original.text_value()).unwrap();
-    let packs = languages().1.iter().fold(0u32, |bits, l| bits | 1 << l.id());
+    let packs = languages().1.iter().fold(languages().0.map_or(0, |l| (l.id() as u32) << 8), |bits, l| bits | 1 << l.id());
     unsafe { of_present(mode, text.as_ptr(), packs, ffx_assets::voices::available()); }
     let action = loop {
         let n = unsafe { of_result() };

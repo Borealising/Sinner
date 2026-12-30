@@ -398,7 +398,11 @@ struct Progress { /** Pictures sent and not yet finished. */ in_wait: AtomicU32,
 fn skip_picture() -> map::Image {
     use ffx_assets::language_pack::Language::*;
     const SIZE: [usize; 2] = [960, 720];
-    let text = match crate::live_language::current() {
+    #[cfg(target_os="ios")]
+    let language = crate::ui_text::language();
+    #[cfg(not(target_os="ios"))]
+    let language = crate::live_language::current();
+    let text = match language {
         French => "Passage de la cinématique…", English => "Skipping cutscene…", German => "Zwischensequenz wird übersprungen…",
         Italian => "Filmato saltato, attendere…", Spanish => "Saltando la escena…" };
     let mut rgba = [0, 0, 0, 255].repeat(SIZE[0] * SIZE[1]);
@@ -1084,7 +1088,17 @@ fn loop_value(received: mpsc::Receiver<Request>, window: Option<Display>, progre
             || (d.state_value.post.setting_at_point != [0, 0] && (!texts.0.empty_between(under_filters..u32::MAX) || d.state_value.post.strips != [0.0; 2] || !d.state_value.post.distort.is_empty()));
         // Sharp text without the game's filter: the filter pass enlarges the scene, then carries the interface (after the board).
         let depart = if plan_sphere_grid.is_some() || (with_rolls && rolls_layer.is_some()) { plateau } else { 0 };
-        let enlarge = !filter_value && filtered.width_value != scene.width_value && (choice.fsr || show_value('i') && !texts.0.empty_between(depart..u32::MAX));
+        // On ordinary frames the upper interface can be drawn once on the
+        // fitted MetalFX texture. Preserve ordering on fades, films and captures.
+        #[cfg(target_os="ios")]
+        let late_ui = !filter_value && !choice.fsr && choice.font_value>0
+            && spatial::native_text() && spatial::filter()==5 && d.menu.is_none()
+            && d.ppm.is_none() && !with_video && depart==0 && show_value('i')
+            && d.state_value.post.strips==[0.0;2] && d.state_value.post.distort.is_empty()
+            && !texts.0.empty_between(0..u32::MAX);
+        #[cfg(not(target_os="ios"))]
+        let late_ui = false;
+        let enlarge = !late_ui && !filter_value && filtered.width_value != scene.width_value && (choice.fsr || show_value('i') && !texts.0.empty_between(depart..u32::MAX));
         let (filter_value, under_filters) = if enlarge { (true, depart) } else { (filter_value, under_filters) };
         let plans = d.state_value.post.setting_at_point;
         let blur = d.state_value.post.blur.is_some();
@@ -1141,7 +1155,7 @@ fn loop_value(received: mpsc::Receiver<Request>, window: Option<Display>, progre
                 texts.0.draw_between(p, 0..plateau);
                 r.draw_value(&engine_value, p);
             }
-            texts.0.draw_between(p, start_data..if filter_value { under_filters } else { u32::MAX });
+            if !late_ui { texts.0.draw_between(p, start_data..if filter_value { under_filters } else { u32::MAX }); }
         };
         let mist_in_pass = |p: &mut wgpu::RenderPass, mist: &Effects| {
             if with_mist && !mist_cut { mist.draw_value(&engine_value, p); }
@@ -1261,6 +1275,14 @@ fn loop_value(received: mpsc::Receiver<Request>, window: Option<Display>, progre
                                 final_value
                             }
                         };
+                        #[cfg(target_os="ios")]
+                        if late_ui {
+                            engine_value.per_over(&final_value.view_value,&final_value.depth_value,|p| {
+                                texts.0.draw_between(p,0..u32::MAX);
+                            });
+                            static FIRST:std::sync::Once=std::sync::Once::new();
+                            FIRST.call_once(|| eprintln!("Late interface {}x{} font={}",final_value.width_value,final_value.height_value,choice.font_value));
+                        }
                         post.apply(&engine_value, final_value, &parameters, &Presentation::view_value(&image), e.size_value());
                         image.present();
                         #[cfg(target_os="ios")]
@@ -1640,7 +1662,9 @@ mod spatial {
     extern "C" {
         fn of_spatial(input: *mut c_void, output: *mut c_void) -> bool;
         fn of_filter() -> u8;
+        fn of_native_text() -> bool;
     }
+    pub fn native_text() -> bool { unsafe { of_native_text() } }
     pub fn filter() -> u8 { unsafe { of_filter() } }
     #[derive(Default)]
     pub struct Scaler {
