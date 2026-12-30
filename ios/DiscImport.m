@@ -333,7 +333,10 @@ static NSString *readDisc(NSURL *input, NSURL *stage, NSProgress *progress, void
         NSFileCoordinator *coordinator = [[NSFileCoordinator alloc] initWithFilePresenter:nil];
         __block NSString *problem = nil;
         NSError *error = nil;
-        [coordinator coordinateReadingItemAtURL:input options:NSFileCoordinatorReadingWithoutChanges
+        // A Files provider can still be downloading or coordinating access
+        // before readDisc gets a chance to poll the cancellation flag.
+        job.cancellationHandler = ^{ [coordinator cancel]; };
+        if (!job.cancelled) [coordinator coordinateReadingItemAtURL:input options:NSFileCoordinatorReadingWithoutChanges
             error:&error byAccessor:^(NSURL *source) {
                 problem = readDisc(source, stage, job, ^(double progress) {
                     dispatch_async(dispatch_get_main_queue(), ^{
@@ -343,6 +346,7 @@ static NSString *readDisc(NSURL *input, NSURL *stage, NSProgress *progress, void
                     });
                 });
             }];
+        job.cancellationHandler = nil;
         if (scoped) [input stopAccessingSecurityScopedResource];
         if (error) problem = @"Files couldn’t open that item. Try a local copy on your iPad.";
         dispatch_async(dispatch_get_main_queue(), ^{
