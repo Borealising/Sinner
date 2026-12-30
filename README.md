@@ -2,9 +2,11 @@
 
 Sinner is an experimental iPadOS port of [OpenFayth](https://github.com/mugigi/OpenFayth) for Final Fantasy X. The name comes from Sin.
 
-**0.0.7 · iPad preview** · [iPad checks](ios/TESTING_007.md) · [0.0.6 playthrough](ios/TESTING_006.md) · [Set up on iPad](ios/ON_DEVICE.md) · [Build the app](ios/README.md) · [Roadmap](ios/ROADMAP.md) · [Earlier bridge benchmarks](ios/benchmarks/README.md) · [Upstream changes](ios/UPSTREAM.md) · [Credits](CREDITS.md)
+**[Download the 0.0.7 iPad IPA](https://github.com/Borealising/Sinner/releases/download/v0.0.7/Sinner-0.0.7-iPadOS.ipa)** · [Release notes](https://github.com/Borealising/Sinner/releases/tag/v0.0.7) · [SHA-256](https://github.com/Borealising/Sinner/releases/download/v0.0.7/Sinner-0.0.7-iPadOS.ipa.sha256) · [Setup and signing](ios/ON_DEVICE.md)
 
-0.0.7 adds fixed 1× and 2× render sizes, recovery from unsupported graphics settings, smoother 60 fps timing and adaptive audio buffering. This is a source preview. [Testing notes](ios/TESTING_007.md) distinguish the completed iPad checks from the remaining work.
+The **unsigned preview** targets arm64 iPads with iPadOS 17 or later. It needs signing before installation. We tested a developer-signed build on one M2 iPad Pro. Installation through AltStore Classic remains unverified.
+
+0.0.7 adds fixed 1× and 2× render sizes, recovery from unsupported graphics settings, smoother 60 fps timing, adaptive audio buffering and a Quick Load audio fix. See the [iPad test results](ios/TESTING_007.md) and [0.0.6 playthrough](ios/TESTING_006.md).
 
 ## Getting started
 
@@ -14,7 +16,7 @@ The **portable** build lets you prepare the game on your iPad. You need a signed
 2. Keep the app open while it verifies the disc. Sinner prepares the program in memory and builds the Metal pipelines on your iPad. Keep your original image and a separate save backup.
 3. Tap **Play**, wait for the opening logos and press Start to reach the title screen. Choose **New Game** or **Load**.
 
-[Setup and signing](ios/ON_DEVICE.md) explains storage, supported hardware and the local build commands. Developers still need a Mac with Xcode to create and sign the empty app using this workflow. Independent installation without a Mac is a [0.1 goal](https://github.com/Borealising/Sinner/issues/9). The [0.0.5 preview](https://github.com/Borealising/Sinner/releases/tag/v0.0.5) and [original Mac translation path](ios/README.md#local-build) are separate. Keep all disc images, generated programs, signed apps, saves and raw logs private.
+The download includes the empty app. [Building it from source](ios/ON_DEVICE.md#building-the-empty-app) requires a Mac with Xcode. Independent setup and recovery on another iPad remain a [0.1 goal](https://github.com/Borealising/Sinner/issues/9). Keep disc images, generated programs, signed apps, saves and raw logs private.
 
 ## Graphics and text
 
@@ -33,5 +35,7 @@ Quick Save creates a new snapshot. Quick Load can reopen a recent snapshot from 
 On a 12.9-inch M2 iPad Pro, [the 0.0.6 playthrough](ios/TESTING_006.md) reached the **Great Hall in Kilika Temple** from New Game. Saves reopened after in-place updates. Luca, the Blitzball tournament and the rest of the story remain untested. See the [roadmap](ios/ROADMAP.md) for the 0.0.8 story test and remaining 0.1 checks.
 
 ## Origin
+
+[Roadmap](ios/ROADMAP.md) · [Earlier bridge benchmarks](ios/benchmarks/README.md) · [Upstream changes](ios/UPSTREAM.md) · [Credits](CREDITS.md) · [Original Mac translation path](ios/README.md#local-build)
 
 Based on [mugigi/OpenFayth at 1bf1b92](https://github.com/mugigi/OpenFayth/tree/1bf1b9267a8c882ab0ef7dd1a02b064d3cd37701) with [selected updates through 1.3.5](ios/UPSTREAM.md). The iPad interface takes design cues from [FFX Recomp for iPad](https://github.com/Borealising/ffx-recomp-ios). See the [license](LICENSE) and [third-party notices](LICENSES). This project is unaffiliated with Square Enix and Sony.

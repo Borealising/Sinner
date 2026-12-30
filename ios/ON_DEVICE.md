@@ -4,6 +4,16 @@ Sinner can prepare the game and Metal pipelines on the iPad from one English PAL
 
 ## For players
 
+**[Download the unsigned 0.0.7 IPA](https://github.com/Borealising/Sinner/releases/download/v0.0.7/Sinner-0.0.7-iPadOS.ipa)** · [Checksum](https://github.com/Borealising/Sinner/releases/download/v0.0.7/Sinner-0.0.7-iPadOS.ipa.sha256) · [Release notes](https://github.com/Borealising/Sinner/releases/tag/v0.0.7)
+
+The IPA contains the empty app. You can skip the Xcode build steps when using the download. Back up your saves before switching signing methods. A different bundle ID can create a separate installation without your imported game or saves. Keep the old installation until you have checked the new one.
+
+### Signing
+
+[AltStore Classic](https://github.com/altstoreio/AltStore) can sign IPA files with your Apple account. Its standard setup uses [AltServer](https://faq.altstore.io/altstore-classic/altserver) on a Mac or Windows PC for installation and refresh. Free accounts generally need a [refresh every seven days](https://faq.altstore.io/altstore-classic/your-altstore). Sinner does not need JIT. We have verified the package and tested a developer-signed installation. We have yet to test installation or refresh through AltStore Classic. [AltStore PAL](https://faq.altstore.io/altstore-pal-v.-altstore-classic) requires notarized apps.
+
+### Game and shader setup
+
 1. Use a signed installation of the preview on a compatible iPad. The development target is iPadOS 17 or later. Hardware testing so far covers one 12.9-inch M2 iPad Pro.
 2. Keep your own **uncompressed English Europe/Australia PAL ISO** accessible on the device through Files. This preview accepts the verified SCES_504.90 dump, exactly 4,598,169,600 bytes. Other editions, pressings with different bytes, archives and compressed disc formats are outside this test.
 3. Allow at least **4.6 GB of additional free space** for Sinner’s private copy, plus room for the app, caches and saves. A cloud file provider may need space and connectivity to retrieve a file. For offline setup, use a local ISO.
@@ -20,7 +30,7 @@ This approach costs memory and can take longer to boot than the translated build
 
 ## Building the empty app
 
-Use a fresh source tree in its own parent folder. For the 0.0.7 preview, run `git clone --branch main https://github.com/Borealising/Sinner.git` and enter the Sinner directory. The [Mac prerequisites](README.md#local-build) still apply to developers preparing the app. Use Python 3.10 or newer and the iOS Rust target. No disc is needed to build this version.
+Use a fresh source tree in its own parent folder. For the 0.0.7 preview, run `git clone --branch v0.0.7 https://github.com/Borealising/Sinner.git` and enter the Sinner directory. The [Mac prerequisites](README.md#local-build) still apply to developers preparing the app. Use Python 3.10 or newer and the iOS Rust target. No disc is needed to build this version.
 
 For a local, unsigned test package, run the following from the source root.
 
@@ -28,7 +38,7 @@ For a local, unsigned test package, run the following from the source root.
 ios/package-preview.sh
 ```
 
-The output is `../Sinner-Preview.ipa`. It contains the executable, Info.plist and PkgInfo. It requires signing before use. It does not carry an Apple developer profile. Use a fresh signing identifier if another installation holds saves you want to keep.
+The output is `../Sinner-Preview.ipa`. It contains the executable, Info.plist and PkgInfo. The published IPA also includes `Notices.txt` with the project and third-party licenses. Neither package includes a developer profile. Both require signing. Use a separate signing identifier for tests if another installation holds saves you want to keep.
 
 For a developer-signed test on an attached iPad, set TEAM, DEVICE and BUNDLE as described in [the build notes](README.md#local-build). Then run the following from the source root.
 

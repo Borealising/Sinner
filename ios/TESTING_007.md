@@ -103,6 +103,8 @@ The gap between the last submission before the load and the first afterward was 
 
 The [tested source](https://github.com/Borealising/Sinner/commit/af659d76ea303abcdc653444c3aed15abd9fbe77) passed the Linux workspace and portable checks with 763 Rust passes, 22 ignored and no failures. The Mac suites reported 503 passes, 19 ignored and no failures, including two additional Metal checks. These totals include repeated targets. Both hosts also passed two portable generation tests. The unsigned preview contained the executable and two metadata files. All 13 code and constant sections checked against the signed build matched byte for byte. Source and package scans found no personal files, game images, saves or signing material.
 
+The [public 0.0.7 prerelease](https://github.com/Borealising/Sinner/releases/tag/v0.0.7) adds a plain-text license file to the unsigned package. Its executable, Info.plist and PkgInfo match the verified package byte for byte. We downloaded the IPA and its [SHA-256 checksum](https://github.com/Borealising/Sinner/releases/download/v0.0.7/Sinner-0.0.7-iPadOS.ipa.sha256) again and confirmed both matched the local files. An ad hoc signature on a separate copy passed local verification. Installation with AltStore Classic still needs a device test.
+
 ## Still to verify
 
 The sustained 1× and 2× runs, final 60/90/120 fps comparison and extended upscaler tests are still in progress. Physical sleep and wake, real headphone changes, listening tests, other devices and the rest of the story remain open.
