@@ -104,50 +104,78 @@ impl Trace<'_> {
 /// `GuideMapActorInfo` and the ends of the lines.
 struct FrameOfReference { flags_value: u32, position: [f32; 3], direction: f32, tips: Option<[[f32; 3]; 2]> }
 
-/// `AtelGetBasicWork`.
-fn actor(ram: &[u8], n: usize) -> usize {
+fn actor_counts(ram: &[u8]) -> (usize, usize, usize) {
     let count_data = |d: usize| u16_(ram, SCRIPT_PLACE + d) as usize;
     let (total, lines_value, backgrounds, events) = (count_data(0x0c), count_data(0x14), count_data(0x16), count_data(0x18));
     let complete = total.saturating_sub(lines_value + backgrounds + events);
+    (complete, backgrounds, lines_value)
+}
+
+/// Only full Atel actors can own field characters. The actor ID is not a Chr pool index.
+pub(crate) fn controlled_character(ram: &[u8]) -> Option<u32> {
+    let id = u16_(ram, SCRIPT_PLACE + 0x0a) as usize;
+    let base = crate::place(u32_(ram, SCRIPT_PLACE + 0x1c));
+    if base == 0 || id >= actor_counts(ram).0 { return None; }
+    let a = base + id * ACTOR_COMPLETE;
+    (a + ACTOR_COMPLETE <= ram.len()).then(|| u32_(ram, a + 0x9c))
+}
+
+/// `AtelGetBasicWork`.
+fn actor(ram: &[u8], n: usize) -> usize {
+    let (complete, backgrounds, lines_value) = actor_counts(ram);
     let rest = n.saturating_sub(complete);
     let (f, rest) = (rest.min(backgrounds), rest.saturating_sub(backgrounds));
     let (l, e) = (rest.min(lines_value), rest.saturating_sub(lines_value));
     u32_(ram, SCRIPT_PLACE + 0x1c) as usize + n.min(complete) * ACTOR_COMPLETE + f * ACTOR_BACKGROUND + l * ACTOR_LINE + e * ACTOR_LINE_EVENT
 }
 
-/// Rotation of the minimap and markers declared by the place's script.
-fn markers(ram: &[u8], plan: usize) -> (f32, Vec<FrameOfReference>) {
-    let state_value = u32_(ram, SCRIPT_PLACE);
+fn guide_script(ram: &[u8]) -> Option<(usize, usize)> {
     let script = u32_(ram, SCRIPT_PLACE + 0x48) as usize;
     let extension = if script == 0 { 0 } else { u32_(ram, script + 0x2c) as usize };
-    if state_value & 1 == 0 || extension == 0 {
-        return (0.0, Vec::new());
-    }
-    let e = script + extension;
-    let rotation = match u32_(ram, e + 0x3c) as usize { 0 => f32_(ram, e + 0x14), x => f32_(ram, script + x + 0x44 + 4 * plan) };
+    (u32_(ram, SCRIPT_PLACE) & 1 != 0 && extension != 0).then_some((script, script + extension))
+}
+
+/// Share marker visibility and overrides with the skip check without building a draw list.
+fn marked_actors(ram: &[u8], script: usize, e: usize) -> impl Iterator<Item = (u16, usize, u32)> + '_ {
+    let state_value = u32_(ram, SCRIPT_PLACE);
     let table = u32_(ram, e + 0x18) as usize;
-    if table == 0 {
-        return (rotation, Vec::new());
-    }
+    let count = if table == 0 { 0 } else { u32_(ram, script + table).min(256) as usize };
     let table = script + table;
-    let vec3 = |a: usize| [f32_(ram, a), 0.0, f32_(ram, a + 8)];
-    let list_value = (0..u32_(ram, table).min(256) as usize).filter_map(|i| {
-        let a = actor(ram, u16_(ram, table + 8 + 8 * i) as usize);
+    (0..count).filter_map(move |i| {
+        let id = u16_(ram, table + 8 + 8 * i);
+        let a = actor(ram, id as usize);
         let force = u32_(ram, a + 0xbc);
         let mut flags_value = if force >> 31 != 0 { force & 0x7fff_ffff } else { u32_(ram, table + 4 + 8 * i) };
         // The controlled character carries the player's marker (`AtelEventGetNowCtrlTopId`: controlled actor).
-        if state_value & 0x80_0000 != 0 && u16_(ram, table + 8 + 8 * i) == u16_(ram, SCRIPT_PLACE + 0x0a) {
+        if state_value & 0x80_0000 != 0 && id == u16_(ram, SCRIPT_PLACE + 0x0a) {
             flags_value |= 0x800;
         }
         if u32_(ram, a + 0x34) >> 27 & 1 == 0 || flags_value == 0 {
             return None;
         }
+        Some((id, a, flags_value))
+    })
+}
+
+pub(crate) fn player_marker_shown(ram: &[u8]) -> bool {
+    if active_guide(ram).is_none() { return false; }
+    let Some((script, e)) = guide_script(ram) else { return false };
+    let player = u16_(ram, SCRIPT_PLACE + 0x0a);
+    marked_actors(ram, script, e).any(|(id, _, flags)| id == player && flags & 0x2800 == 0x800)
+}
+
+/// Rotation of the minimap and markers declared by the place's script.
+fn markers(ram: &[u8], plan: usize) -> (f32, Vec<FrameOfReference>) {
+    let Some((script, e)) = guide_script(ram) else { return (0.0, Vec::new()) };
+    let rotation = match u32_(ram, e + 0x3c) as usize { 0 => f32_(ram, e + 0x14), x => f32_(ram, script + x + 0x44 + 4 * plan) };
+    let vec3 = |a: usize| [f32_(ram, a), 0.0, f32_(ram, a + 8)];
+    let list_value = marked_actors(ram, script, e).map(|(_, a, flags_value)| {
         let kind_value = u8_(ram, u32_(ram, a) as usize);
         let p = a + if matches!(kind_value, 5 | 6) { 0x284 } else { 0x558 };
         let tips = matches!(kind_value, 2 | 5).then(|| [vec3(p), vec3(p + 0x30)]);
         let position = tips.map_or(vec3(p), |[d, f]| [(d[0] + f[0]) * 0.5, 0.0, (d[2] + f[2]) * 0.5]);
         let direction = if matches!(kind_value, 2 | 3 | 5 | 6) { 0.0 } else { f32_(ram, p + 0x34) };
-        Some(FrameOfReference { flags_value, position, direction, tips })
+        FrameOfReference { flags_value, position, direction, tips }
     });
     (rotation, list_value.collect())
 }
@@ -174,20 +202,25 @@ pub fn est_le_plan(omd: u32, lw: impl Fn(u32) -> u32) -> bool {
     model != 0 && lw(model + 0x14) & 0x1ff_ffff == omd & 0x1ff_ffff
 }
 
-/// Adds the minimap to the queue if the game displays it. Returns false if it has an exploration fog
-/// (4 places, `g_RcbgGuideWalkFogMapIds`): the plan is then drawn whole.
-pub fn mini_map_from_ram(ram: &[u8], file: &mut Vec<ElementInterface>) -> bool {
+fn active_guide(ram: &[u8]) -> Option<(usize, usize, usize, i32)> {
     let work_value = u32_(ram, WORK_PRINCIPAL) as usize;
     let guide = if work_value == 0 { 0 } else { u32_(ram, work_value + 4) as usize };
     let fade = i32_(ram, FADE);
     if guide == 0 || u32_(ram, FLAGS) & 1 == 0 || fade <= 0 {
-        return true;
+        return None;
     }
     let model = match u32_(ram, guide) as usize { 0 => u32_(ram, guide + 8) as usize, m => m };
     let s = scene(ram);
     if model == 0 || s == 0 {
-        return true;
+        return None;
     }
+    Some((guide, model, s, fade))
+}
+
+/// Adds the minimap to the queue if the game displays it. Returns false if it has an exploration fog
+/// (4 places, `g_RcbgGuideWalkFogMapIds`): the plan is then drawn whole.
+pub fn mini_map_from_ram(ram: &[u8], file: &mut Vec<ElementInterface>) -> bool {
+    let Some((guide, model, s, fade)) = active_guide(ram) else { return true };
     let opacity = fade as f32 / 128.0;
     // Matrix of the plan (whole positions); the world's follows from it: the plan is only enlarged.
     let plan: Matrix = std::array::from_fn(|i| std::array::from_fn(|j| f32_(ram, guide + 0x10 + 16 * i + 4 * j)));

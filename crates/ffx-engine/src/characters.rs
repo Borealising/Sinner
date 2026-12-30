@@ -537,6 +537,23 @@ fn situation_requested(situation: u8) -> bool {
     SITUATIONS.lock().unwrap()[0][s / 64] >> (s % 64) & 1 != 0
 }
 
+/// Check the controlled actor's linked Chr, which need not be the first pool entry.
+/// Some playable fields leave the sixth tween idle. A model can also remain in a
+/// narrated scene, so only accept that fallback while the guide tracks the player.
+pub fn field_player_present(ram: &[u8]) -> bool {
+    let Some(link) = crate::minimap::controlled_character(ram) else { return false };
+    let base = crate::place(u32_(ram, ACTORS_POINTER_ADDRESS)) as u32;
+    let actor = crate::place(link) as u32;
+    let Some(offset) = actor.checked_sub(base) else { return false };
+    if base == 0 || offset % ACTOR_SIZE != 0 || offset / ACTOR_SIZE >= u32_(ram, ACTORS_COUNT_ADDRESS).min(ACTORS_MAX)
+        || slice_value(ram, actor, ACTOR_SIZE as usize).is_none() || u8_(ram, actor + ACTIVE_ACTOR) == 0 {
+        return false;
+    }
+    if u32_(ram, actor + ACTOR_TWEENS + 5 * 12 + 8) == 3 { return true; }
+    crate::minimap::player_marker_shown(ram) && reason_masking(ram, actor).is_none()
+        && [ACTOR_MODEL, ACTOR_OS, ACTOR_PARTS].into_iter().all(|field| u32_(ram, actor + field) != 0)
+}
+
 /// Reason why the game does not draw an active actor (`None` = draws).
 pub fn reason_masking(ram: &[u8], actor: u32) -> Option<&'static str> {
     if u8_(ram, actor + ACTOR_MASKING) != 0 { return Some("hideFlags"); }

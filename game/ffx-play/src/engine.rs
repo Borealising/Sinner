@@ -772,10 +772,9 @@ fn scene_de(ram: &[u8]) -> settings::Scene {
     const BLITZBALL: [u16; 2] = [62, 212];
     let short = |a: usize| ram.get(a..a + 2).map_or(0, |o| u16::from_le_bytes([o[0], o[1]]));
     // Same condition as the game for counting steps (`AtelExec`, atel_141FF0.c).
-    // A film is never playable. A dream told without anyone on screen (place 385) has the same flags as a playable one:
-    // only the character tells them apart.
+    // Films never give control. A narrated scene can retain both the step flags and a character.
     let main = short(CONTROL as usize + 10) != 0xffff && word_value(ram, CONTROL) & 0x8400_051a == 0xa && reading_video(ram).is_none();
-    let doubt = main && !player_there(ram);
+    let doubt = main && !ffx_engine::characters::field_player_present(ram);
     let main = main && !doubt;
     if main || ram[BATTLE_STATE] != 0 || ram[REQUEST_BATTLE] != 0 || word_value(ram, MENU_OPEN) != 0 || BLITZBALL.contains(&short(PLACE)) || sphere_grid::open_value(ram) { return Scene::Player; }
     let mut page = false;
@@ -789,12 +788,66 @@ fn scene_de(ram: &[u8]) -> settings::Scene {
     if page { Scene::Page } else if doubt { Scene::Doubt } else { Scene::Play }
 }
 
-/// The player's character has been set up for this place: the mode of its sixth tween is 3 in the 44 playable saved states
-/// looked at, and 0 in the dream of place 385.
-fn player_there(ram: &[u8]) -> bool {
-    const POOL: u32 = 0x0030_0664; // g_ChrPool
-    let a = (word_value(ram, POOL) & 0x1ff_ffff) as usize;
-    a != 0 && a + 0x840 <= ram.len() && ram[a + 2] != 0 && word_value(ram, a as u32 + 0x36c) == 3
+#[cfg(test)]
+#[test]
+fn controlled_character_and_skip() {
+    use settings::Scene;
+    use ps2_rt::frontend::BTN_CROSS;
+    use std::time::{Duration, Instant};
+    const CTRL: usize = 0x58d450;
+    const ATEL: usize = 0x10000 + 0xb58;
+    const POOL: usize = 0x20000;
+    const PLAYER: usize = POOL + 2 * 0x840;
+    const WINDOW: usize = 0x50000;
+    let mut ram = vec![0u8; 0x800000];
+    let put = |r: &mut [u8], a: usize, v: u32| r[a..a + 4].copy_from_slice(&v.to_le_bytes());
+    // Script actor 1 owns Chr 2. An unrelated actor in slot 0 has a ready tween.
+    for (a, v) in [
+        (CTRL, 0x80_000b), (CTRL + 8, 1 << 16), (CTRL + 0xc, 2), (CTRL + 0x1c, 0x10000),
+        (ATEL + 0x9c, PLAYER as u32), (ATEL + 0x34, 1 << 27),
+        (0x300664, POOL as u32), (0x300668, 3), (POOL + 0x36c, 3),
+        (PLAYER + 0x34c, 1.0f32.to_bits()), (PLAYER + 0x1c8, 1), (PLAYER + 0x1cc, 1), (PLAYER + 0x320, 1),
+        // Loaded guide, one marker for the controlled actor, initially faded out.
+        (0x3136d0, 0x30000), (0x30000, 0x31000), (0x31008, 0x32000), (0x30004, 0x33000),
+        (0x33000, 0x34000), (0x313720, 1), (CTRL + 0x48, 0x40000),
+        (0x4002c, 0x100), (0x40118, 0x200), (0x40200, 1), (0x40208, 1),
+    ] { put(&mut ram, a, v); }
+    ram[POOL + 2] = 1;
+    ram[PLAYER + 2] = 1;
+    assert_eq!(scene_de(&ram), Scene::Doubt);
+    put(&mut ram, 0x313748, 128);
+    assert_eq!(scene_de(&ram), Scene::Player);
+    for (a, v) in [(ATEL + 0x9c, PLAYER as u32 + 4), (ATEL + 0x34, 0), (0x40208, 0),
+                   (PLAYER + 0x18c, 1), (PLAYER + 0x1cc, 0), (0x300668, 2), (CTRL + 0x16, 1)] {
+        let saved = word_value(&ram, a as u32);
+        put(&mut ram, a, v);
+        assert_eq!(scene_de(&ram), Scene::Doubt);
+        put(&mut ram, a, saved);
+    }
+    // A resident page must not receive Cross once control returns.
+    put(&mut ram, 0x668740, WINDOW as u32);
+    ram[WINDOW] = 1;
+    ram[WINDOW + 0x2c] = 2;
+    let mut skip = settings::Passage::default();
+    let start = Instant::now();
+    let now = start + Duration::from_secs(1);
+    assert!(!skip.turn(BTN_CROSS, true, Scene::Play, start).1);
+    assert!(skip.turn(BTN_CROSS, true, Scene::Play, now).1);
+    for i in 1..=10 {
+        assert_eq!(skip.turn(0, true, scene_de(&ram), now), (0, i < 10));
+    }
+    put(&mut ram, 0x313748, 0);
+    assert_eq!(scene_de(&ram), Scene::Page);
+    assert!(ffx_engine::interface_text::dialogue_page_ready(&ram));
+    ram[WINDOW + 2] = 1;
+    assert!(!ffx_engine::interface_text::dialogue_page_ready(&ram));
+    ram[WINDOW + 2] = 0;
+    ram[WINDOW + 0x1e] = 1;
+    assert_eq!(scene_de(&ram), Scene::Player);
+    assert!(!ffx_engine::interface_text::dialogue_page_ready(&ram));
+    ram[WINDOW + 0x1e] = 0;
+    put(&mut ram, PLAYER + 0x36c, 3);
+    assert_eq!(scene_de(&ram), Scene::Player);
 }
 
 /// For the log: what hands control back to the player.
