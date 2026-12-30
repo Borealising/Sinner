@@ -12,6 +12,13 @@ target/
 *.pdb
 *.apk
 *.keystore
+*.app/
+*.ipa
+*.mobileprovision
+*.p12
+*.dSYM/
+*.xcarchive/
+xcuserdata/
 __pycache__/
 *.pyc
 
@@ -52,6 +59,9 @@ textures/
 language-*.bin
 voix-japonais.bin
 log_ms*.txt
+session.log
+Card Backups/
+import.partial
 
 # Editors
 .vscode/

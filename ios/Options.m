@@ -7,6 +7,31 @@ static UIButton *gear;
 static int request, result;
 static uint32_t selectedSlot;
 uint32_t of_selected_slot(void) { return selectedSlot; }
+#if SINNER_PORTABLE
+#define PLAYER_NAME @"Sinner"
+#else
+#define PLAYER_NAME @"OpenFayth"
+#endif
+#if SINNER_PORTABLE
+static __weak UILabel *launchStatus;
+static BOOL shadersReady;
+static NSString *buildStatus(void) {
+    return shadersReady ? @"English PAL  ·  Game and Metal shaders ready"
+                        : @"English PAL  ·  Preparing Metal shaders…";
+}
+#endif
+
+// Renderer work finishes on a worker thread. The startup sheet can appear
+// either before or after warm-up, and can close while that work completes.
+void of_shaders_ready(void) {
+#if SINNER_PORTABLE
+    dispatch_async(dispatch_get_main_queue(), ^{
+        shadersReady = YES;
+        launchStatus.text = buildStatus();
+    });
+#endif
+}
+
 static NSString *changes;
 extern void of_release_buttons(void);
 static UIColor *aqua(void) { return [UIColor colorWithRed:.35 green:.92 blue:.84 alpha:1]; }
@@ -157,7 +182,7 @@ static NSString *backupCard(void) {
     if([fm createDirectoryAtPath:root withIntermediateDirectories:YES attributes:nil error:&err] &&
        [fm copyItemAtPath:dir toPath:temp error:&err] &&
        [fm moveItemAtPath:temp toPath:[root stringByAppendingPathComponent:name] error:&err])
-        return [@"Saved in Files → OpenFayth → Card Backups → " stringByAppendingString:name];
+        return [@"Saved in Files → " PLAYER_NAME @" → Card Backups → " stringByAppendingString:name];
     [fm removeItemAtPath:temp error:nil];
     return err.localizedDescription?:@"Could not copy the card.";
 }
@@ -191,7 +216,7 @@ static void padPrefs(void) {
 @implementation FaythOptions
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.title = @[_mode==1?@"OpenFayth":@"Paused",@"Graphics",@"Controls & Display",@"Audio & Language",@"Gameplay",@"Speed buttons",@"Quick Load"][_page];
+    self.title = @[_mode==1?PLAYER_NAME:@"Paused",@"Graphics",@"Controls & Display",@"Audio & Language",@"Gameplay",@"Speed buttons",@"Quick Load"][_page];
     self.view.backgroundColor=UIColor.clearColor;
     if (@available(iOS 26.0,*)) {} else self.view.backgroundColor=ink();
     self.view.tintColor=aqua();
@@ -331,6 +356,15 @@ static void padPrefs(void) {
     UIStackView *s;
     switch (_page) {
     case 0: {
+#if SINNER_PORTABLE
+        if (_mode==1) {
+            UILabel *status=label(buildStatus(),UIFontTextStyleFootnote,aqua());
+            status.accessibilityIdentifier=@"buildStatus";
+            status.textAlignment=NSTextAlignmentCenter;
+            [_body addArrangedSubview:status];
+            launchStatus=status;
+        }
+#endif
         UIButton *go=button(_mode==1?@"Play":@"Resume",@"play.fill",YES,^{[weak finish:1];});
         go.accessibilityIdentifier=@"resume";
         UIButton *legacy=button(@"Game menu",@"list.bullet.rectangle",NO,^{[weak finish:2];});
@@ -406,7 +440,7 @@ static void padPrefs(void) {
         s=[self card:@"Textures"];
         [self menu:@"anisotropy" title:@"Anisotropic filter" values:@[@1,@2,@4,@8,@16] labels:@[@"Original",@"2×",@"4×",@"8×",@"16×"] in:s];
         [self toggle:@"hd_textures" title:@"Use texture packs" in:s];
-        [self note:@"Place compatible texture packs in the textures folder in OpenFayth’s Documents." in:s];
+        [self note:@"Place compatible texture packs in the textures folder in " PLAYER_NAME @"’s Documents." in:s];
         [self toggle:@"mod_detailed" title:@"Detailed character models" in:s];
         [self note:@"Use the disc’s cutscene models in exploration and battles." in:s];
         s=[self card:@"Lighting"];
@@ -588,5 +622,10 @@ void of_present(int mode,const char *text,uint32_t packs,bool voices) {
     nav.modalPresentationStyle=UIModalPresentationFormSheet; nav.modalInPresentation=YES;
     nav.preferredContentSize=CGSizeMake(570,824);
     nav.overrideUserInterfaceStyle=UIUserInterfaceStyleDark; nav.navigationBar.tintColor=aqua();
-    [host presentViewController:nav animated:YES completion:^{fprintf(stderr,"Glass panel ready mode=%d\n",mode);}];
+    // Let UIKit finish installing the SDL Metal view before presenting a sheet.
+    // The game pumps the run loop while waiting for a result.
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (!host.view.window || host.presentedViewController) { request=mode; result=1; return; }
+        [host presentViewController:nav animated:YES completion:^{fprintf(stderr,"Glass panel ready mode=%d\n",mode);}];
+    });
 }

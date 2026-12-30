@@ -46,6 +46,7 @@ pub fn span(pc: u32) -> (u32, u32) {
 }
 
 pub fn call(c: &mut Ctx, addr: u32) {
+    //@PORTABLE_START@
     c.call_fn = Some(call);
     let saved_entry = c.entry_pc.take();
     let saved_jump = c.jump.take();
@@ -54,6 +55,13 @@ pub fn call(c: &mut Ctx, addr: u32) {
         // Budget used up: stop dead (avoids the endless
         // `tick -> ra` loop).
         if c.steps_left == 0 { break; }
+        // A range can contain a misaligned address, but no EE instruction
+        // starts there. The interpreter would return that same PC without
+        // spending a step. Reject it before both lookup paths.
+        if pc & 3 != 0 {
+            c.unimplemented_call(pc);
+            break;
+        }
         c.calls += 1;
         // Short path: function already resolved (see `keep`).
         if !ps2_rt::ee_stats::active_value() {

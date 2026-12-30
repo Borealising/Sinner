@@ -3,13 +3,15 @@
 
     python3 tools/generate.py --iso "/path/to/Final Fantasy X (France).iso"
 
-The French, German, Italian and Spanish PAL discs are accepted: they all yield the same code.
+The English, French, German, Italian and Spanish PAL discs are accepted for translation.
+The portable iPad importer separately validates the tested English PAL disc.
 
 Everything is written to game/generated/ (ignored by git):
   fns_00 .. fns_28   the game executable, translated function by function by crates/ps2-emit
   ffx-dispatch       the table address -> function, the title module and the fallback interpreter
   modules_aot        the battle modules the game loads from the disc, translated by crates/gen-modules
 
+`--portable` builds a game-free interpreter with the PAL address map. It reads the user disc at launch.
 `--stub` writes empty crates with the same names instead, without any disc: enough for `cargo check`
 (this is what the continuous integration uses), but the resulting program cannot run the game.
 
@@ -329,16 +331,51 @@ def dispatch_functions(emitted):
     return "\n".join(r[2] for r in rows)
 
 
-def write_dispatch(out, functions, title_table, title_code):
+def portable_functions():
+    """Public PAL symbols define call boundaries. Run the gaps in the interpreter too."""
+    low, high = 0x100000, 0x100000 + CODE_SIZE
+    starts = {low, high}
+    outside = []
+    for line in (DATA / f"functions_{SERIAL}.csv").read_text().splitlines()[1:]:
+        _, start, end, _ = line.rsplit(",", 3)
+        a, b = int(start, 16), int(end, 16)
+        if low <= a < high:
+            starts.add(a)
+        else:
+            # The PAL map also identifies five routines outside the main text section.
+            # Leave unmapped memory between these routines out of the dispatch table.
+            if not (high <= a < b <= 0x2000000 and (a | b) % 4 == 0):
+                die("Invalid auxiliary PAL function")
+            outside.append((a, b))
+    for line in (DATA / f"interpreted_entries_{SERIAL}.txt").read_text().splitlines():
+        if line and not line.startswith("#"):
+            starts.add(int(line, 16))
+    if any(pc % 4 or not low <= pc <= high for pc in starts):
+        die("Invalid PAL function boundary")
+    ordered = sorted(starts)
+    return "\n".join(f"    (0x{a:08x}, 0x{b:08x}, crate::interpreted::execute_elf),"
+                     for a, b in [*zip(ordered, ordered[1:]), *sorted(outside)])
+
+
+def write_dispatch(out, functions, title_table, title_code, portable=False):
     d = out / "ffx-dispatch"
     crates = "../../../crates"
     write(d / "Cargo.toml", manifest("ffx-dispatch", [
         ("ffx-rewritten", f"{crates}/ffx-rewritten"), ("modules_aot", "../modules_aot/aot"), ("r5900", f"{crates}/r5900"),
         ("ps2-rt", f"{crates}/ps2-rt")] + [(f"fns_{n:02d}", f"../fns_{n:02d}") for n in range(CRATES)]))
     src = TEMPLATES / "ffx-dispatch" / "src"
-    for name in ("lib.rs", "interpreted.rs"):
-        write(d / "src" / name, (src / name).read_text(encoding="utf-8"))
+    lib = (src / "lib.rs").read_text(encoding="utf-8")
+    interpreter = (src / "interpreted.rs").read_text(encoding="utf-8")
     text = (src / "dispatch.rs").read_text(encoding="utf-8")
+    lib += f"const HAS_TRANSLATION: bool = {str(not portable).lower()};\n"
+    if portable:
+        lib += "mod portable;\n"
+        write(d / "src" / "portable.rs", (src / "portable.rs").read_text(encoding="utf-8"))
+    write(d / "src" / "lib.rs", lib)
+    write(d / "src" / "interpreted.rs", interpreter.replace("//@PORTABLE_STEP@",
+          "if let Some((insn, op)) = crate::portable::lookup(pc, word_value) { return Step { insn, op }; }"
+          if portable else ""))
+    text = text.replace("//@PORTABLE_START@", "crate::portable::prepare(&c.ram);" if portable else "")
     write(d / "src" / "dispatch.rs", text.replace("//@FUNCS@", functions).replace("//@TITLE@", title_table))
     write(d / "src" / "ovl_title.rs", title_code)
     emitter = (ROOT / "crates/ps2-emit/src/lib.rs").read_text(encoding="utf-8")
@@ -427,13 +464,13 @@ def generate(args):
           "    cargo build --release --manifest-path game/Cargo.toml")
 
 
-def stub():
+def stub(portable=False):
     out = GEN.with_name("generated.tmp")
     if out.exists():
         shutil.rmtree(out)
     for n in range(CRATES):
         write_fns(out, n, "")
-    write_dispatch(out, "", "", "")
+    write_dispatch(out, portable_functions() if portable else "", "", "", portable)
     aot = out / "modules_aot"
     write(aot / "aot/src/lib.rs", (TEMPLATES / "modules_aot/src/lib.rs").read_text(encoding="utf-8"))
     crates = "../../../../crates"
@@ -444,6 +481,10 @@ def stub():
           + [(f"maot_{n:02d}", f"../aot_{n:02d}") for n in range(MODULE_CRATES)]))
     write(aot / "aot/src/tables.rs", "pub static STENCILS: &[Stencil] = &[];\npub static WORDS: &[u8] = &[];\npub static REREAD: &[u16] = &[];\n"
           "pub static INPUTS: &[u32] = &[];\npub static MODULES: &[Module] = &[];\n")
+    if portable:
+        finish(out, {"kind": "portable"})
+        print("Game-free PAL interpreter ready. No disc or translated game code was used.")
+        return
     finish(out, {"kind": "stub"})
     print("Empty crates written: `cargo check` works, but the program cannot run the game.")
 
@@ -469,22 +510,29 @@ def finish(out, info):
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     what = p.add_mutually_exclusive_group(required=True)
-    what.add_argument("--iso", help="your disc image: French, German, Italian or Spanish PAL version")
+    what.add_argument("--iso", help="your disc image: English, French, German, Italian or Spanish PAL version")
     what.add_argument("--check-iso", metavar="ISO", help="only check that a disc image is supported")
+    what.add_argument("--portable", action="store_true", help="build the PAL interpreter without a disc")
     what.add_argument("--stub", action="store_true", help="write empty crates, without a disc (cargo check only)")
     p.add_argument("--strict", action="store_true", help="strict MIPS semantics in the translator (see docs/architecture.md); less tested")
-    p.add_argument("--force", action="store_true", help="with --stub: replace an existing generation")
+    p.add_argument("--force", action="store_true", help="with --stub or --portable: replace an existing generation")
     p.add_argument("--keep-temp", action="store_true", help="keep the intermediate files in game/generated/tmp")
     p.add_argument("--offline", action="store_true", help="pass --offline to cargo")
     args = p.parse_args()
     if args.check_iso:
         serial = open_disc(args.check_iso)[2]
         print(f"{serial} ({KNOWN[serial]}): supported")
-    elif args.stub:
-        stamp = GEN / STAMP
-        if stamp.exists() and json.loads(stamp.read_text())["kind"] == "game" and not args.force:
-            die("game/generated already contains the translated game; use --force to replace it with empty crates.")
-        stub()
+    elif args.stub or args.portable:
+        if not args.force and GEN.exists() and any(GEN.iterdir()):
+            # Only replace a known empty build automatically. A missing or
+            # damaged stamp cannot prove this folder is safe to discard.
+            try:
+                kind = json.loads((GEN / STAMP).read_text())["kind"]
+            except (OSError, ValueError, TypeError, KeyError):
+                kind = None
+            if kind not in ("stub", "portable"):
+                die("game/generated contains translated or unrecognized data; use --force to replace it.")
+        stub(args.portable)
     else:
         generate(args)
 

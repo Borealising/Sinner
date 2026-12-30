@@ -1,13 +1,15 @@
 # Build Sinner for iPad
 
-This is an experimental port of mugigi/OpenFayth at 1bf1b9267a8c882ab0ef7dd1a02b064d3cd37701. Keep the generated sources, signed application, disc and personal data private. The port uses the upstream GPL-3.0-or-later terms. SDL 2.32.10 is built separately under its own license.
+This experimental port builds on OpenFayth 1.2.5 with [selected fixes through 1.3.5](UPSTREAM.md). Keep the generated sources, signed application, disc and personal data private. The port uses the upstream GPL-3.0-or-later terms. SDL 2.32.10 is built separately under its own license.
+
+For 0.0.6, start with [on-device setup](ON_DEVICE.md). That build uses an empty, signed app with a Files importer and requires no disc on the build computer. The commands below describe the alternate Mac-translated build. Use a separate parent directory for each configuration to keep the generated files and Xcode products apart.
 
 ## Local build
 
 Use a new folder on an Apple silicon Mac with Xcode, a signed-in development team, an iPad on iPadOS 17 or later, CMake 3.24 or newer, Python 3.9 or later and rustup. Keep the checkout in a dedicated parent directory. The scripts use sibling directories SDL, sdlbuild and apple. Run the following in that parent directory.
 
 ```sh
-git clone https://github.com/Borealising/Sinner.git
+git clone --branch dev https://github.com/Borealising/Sinner.git
 cd Sinner
 rustup toolchain install 1.100.1 --profile minimal --target aarch64-apple-ios
 export RUSTUP_TOOLCHAIN=1.100.1

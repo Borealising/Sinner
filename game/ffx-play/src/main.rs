@@ -1068,6 +1068,7 @@ fn main() {
             std::env::set_var(k, v);
         }
     }
+    #[cfg(not(target_os = "ios"))]
     eprintln!("OpenFayth {}", env!("CARGO_PKG_VERSION"));
     let command: Vec<String> = if cfg!(any(target_os = "android",target_os="ios")) { Vec::new() } else { std::env::args().collect() };
     if let Some(i) = command.iter().position(|a| a == "--extract-language") {
@@ -1135,6 +1136,7 @@ fn main() {
         match ffx_assets::disc_image::DiscValue::open_data(&iso).map(|d| d.for_the_game()) {
             Ok(f) => {
                 c.iso = Some(Rc::new(RefCell::new(f)));
+                #[cfg(not(target_os = "ios"))]
                 eprintln!("ISO: {iso}");
                 ffx_assets::voices::prepare();
             }

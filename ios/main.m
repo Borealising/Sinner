@@ -8,8 +8,17 @@ static int play(int argc,char **argv) {
         freopen("session.log","w",stderr);
         setbuf(stderr,NULL);
         dup2(fileno(stderr),STDOUT_FILENO); setbuf(stdout,NULL);
+        NSDictionary *bundle = NSBundle.mainBundle.infoDictionary;
+        fprintf(stderr,"%s %s (build %s)\n",[bundle[@"CFBundleDisplayName"] UTF8String],
+                [bundle[@"CFBundleShortVersionString"] UTF8String],[bundle[@"CFBundleVersion"] UTF8String]);
+#if SINNER_PORTABLE
+        extern void SinnerLogPreparation(void);
+        if (!getenv("FFX_ISO")) return 2;
+        SinnerLogPreparation();
+#else
         if(access("game.iso",R_OK)) {fprintf(stderr,"Missing Documents/game.iso\n"); return 2;}
         setenv("FFX_ISO",[folder stringByAppendingPathComponent:@"game.iso"].fileSystemRepresentation,1);
+#endif
         setenv("FFX_PLAY_FULLSCREEN","1",1);
         setenv("FFX_PLAY_STATS_STDOUT","1",1);
         // A state reload needs a fresh process. Consume the request only once.
@@ -58,8 +67,13 @@ UIWindowScene *FaythWindowScene(void) { return currentScene; }
     currentScene = (UIWindowScene *)scene;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
+#if SINNER_PORTABLE
+        extern void SinnerBeginSetup(UIWindowScene *);
+        SinnerBeginSetup(currentScene);
+#else
         id delegate = UIApplication.sharedApplication.delegate;
         [delegate performSelector:NSSelectorFromString(@"postFinishLaunch") withObject:nil afterDelay:0];
+#endif
     });
 }
 - (void)sceneWillResignActive:(UIScene *)scene { extern void of_pause(void); of_pause(); }

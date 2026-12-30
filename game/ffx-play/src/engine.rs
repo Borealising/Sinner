@@ -877,6 +877,12 @@ fn loop_value(received: mpsc::Receiver<Request>, window: Option<Display>, progre
     let common_value = iso.read_data(effects::COMMON_EFFECTS_FILE).map_err(|e| e.to_string())?;
     let mut current_value: Option<(u32, Option<Scene>)> = None;
     let mut advance_value = Advance::launch(&path_value, &iso.inputs, common_value.to_vec());
+    #[cfg(target_os = "ios")]
+    {
+        extern "C" { fn of_shaders_ready(); }
+        // The C bridge schedules the update on UIKit's main queue.
+        unsafe { of_shaders_ready(); }
+    }
     let (mut images, mut cpu, start_data) = (0u32, std::time::Duration::ZERO, std::time::Instant::now());
     let mut last_filtered = false;
     let (mut floors, mut last_floor): (std::collections::HashMap<u32, InternalTarget>, u32) = Default::default();

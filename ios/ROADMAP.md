@@ -4,7 +4,7 @@ For **0.1**, a player with an iPad and an English Europe/Australia PAL image (SC
 
 ## Building on iPad
 
-[On-device setup](https://github.com/Borealising/Sinner/issues/9) is a release requirement. The current preview still translates the program into Rust and links it on a Mac. The renderer already creates Metal pipelines on the device. Moving the rest of the build onto iPad requires a signed engine that can run the locally prepared data.
+[On-device setup](https://github.com/Borealising/Sinner/issues/9) is a release requirement. The [0.0.6 development build](ON_DEVICE.md) imports and verifies the English PAL disc, prepares its program in RAM and creates Metal pipelines on iPad. Independent distribution of the signed app, second-device testing and offline recovery still need verification.
 
 1. Install an empty app on a stock iPad. Select an image in Files. Confirm the edition, integrity and space required before committing the import.
 2. Prepare the game and shaders locally with visible progress. Allow cancellation and recovery after an interruption. Preserve the last working installation and all saves.
@@ -15,8 +15,8 @@ For **0.1**, a player with an iPad and an English Europe/Australia PAL image (SC
 
 | Version | What to verify |
 | --- | --- |
-| **0.0.5 · Current preview** | [Build locally](README.md), choose a language and text style, compare camera modes and try the opening battles. Test quick saves and memory cards separately. See [current evidence](#tested-so-far). |
-| [0.0.6](https://github.com/Borealising/Sinner/issues/8) | Reach Besaid from New Game, save, update and continue through the required Blitzball sequence in Luca. Test input recovery, camera resizing, bridge pacing with detailed models and language availability. |
+| **0.0.5 · Published preview** | [Build locally](README.md), choose a language and text style, compare camera modes and try the opening battles. Test quick saves and memory cards separately. See [current evidence](#tested-so-far). |
+| [0.0.6](https://github.com/Borealising/Sinner/issues/8) | Prepare the English PAL game and shaders on iPad. Reach Besaid from New Game, save, update and continue through the required Blitzball sequence in Luca. Test input recovery, camera resizing, bridge pacing with detailed models and language availability. |
 | 0.0.7 | Compare 30-minute runs at 1× and 2×. Check sound, heat, memory and frame pacing. Repeat under load with Auto and MetalFX fallback. |
 | 0.0.8 | Continue the same playthrough through the ending. Verify the Sphere Grid, equipment, required minigames and scene transitions. Reproduce blockers from local saves. |
 | 0.0.9 | Test the release candidate from a clean checkout and as an upgrade. Replay fixes and publish the device and disc compatibility table with gaps marked. |

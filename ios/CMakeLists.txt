@@ -1,8 +1,18 @@
 cmake_minimum_required(VERSION 3.24)
 project(OpenFayth LANGUAGES C OBJC)
 add_executable(OpenFayth MACOSX_BUNDLE main.m Options.m Touch.m Spatial.m)
+option(SINNER_PORTABLE "Game-free iPad importer and PAL interpreter" OFF)
+set(PLAYER_DISPLAY_NAME "OpenFayth")
+if(SINNER_PORTABLE)
+ set(PLAYER_DISPLAY_NAME "Sinner")
+ target_sources(OpenFayth PRIVATE DiscImport.m)
+ set_source_files_properties(DiscImport.m PROPERTIES COMPILE_FLAGS "-fobjc-arc")
+ target_compile_definitions(OpenFayth PRIVATE SINNER_PORTABLE=1)
+ target_link_libraries(OpenFayth PRIVATE "-framework UniformTypeIdentifiers")
+endif()
 set_source_files_properties(Options.m Touch.m Spatial.m PROPERTIES COMPILE_FLAGS "-fobjc-arc")
 set_target_properties(OpenFayth PROPERTIES
+ XCODE_ATTRIBUTE_PLAYER_DISPLAY_NAME "${PLAYER_DISPLAY_NAME}"
  XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER "${BUNDLE}"
  XCODE_ATTRIBUTE_DEVELOPMENT_TEAM "${TEAM}"
  XCODE_ATTRIBUTE_CODE_SIGN_STYLE Automatic

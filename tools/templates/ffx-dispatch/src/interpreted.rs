@@ -25,6 +25,7 @@ thread_local! { static STEP: RefCell<Vec<Option<Step>>> = const { RefCell::new(V
 fn read_data(c: &Ctx, cache: &mut [Option<Step>], pc: u32) -> Step {
     let a = pc as usize;
     let word_value = u32::from_le_bytes([c.ram[a], c.ram[a + 1], c.ram[a + 2], c.ram[a + 3]]);
+    //@PORTABLE_STEP@
     let k = (pc >> 2) as usize & (CASES - 1);
     if let Some(p) = cache[k] { if p.insn.word == word_value && p.insn.addr == pc { return p; } }
     let insn = decode_at(word_value, pc);
@@ -105,9 +106,18 @@ fn execute_span(c: &mut Ctx, start_data: u32, end_value: u32) {
     // Drawing function called by the game itself (callback, task): drawn by the native engine.
     let drawn = |c: &mut Ctx, target_value: u32| contains_value(target_value) && drawn(c, target_value);
     if drawn(c, pc) { pc = c.u32(31); }
-    'block_value: while contains_value(pc) {
+    while contains_value(pc) {
         if !c.tick_front(pc, 1) { pc = c.u32(31); break; }
         let (next_here, jump_value) = transfer(c, &mut cache, pc, &contains_value);
+        // The PAL symbol map has gaps. Some native entry points lie in the
+        // same span as their caller, so a local jump can still need the
+        // root dispatcher's native handling. Overlay hooks stay below.
+        if !crate::HAS_TRANSLATION && start_data != START_VALUE && jump_value
+            && contains_value(next_here) && ffx_rewritten::replacement(next_here).is_some()
+        {
+            pc = next_here;
+            break;
+        }
         // Calls and terminal jumps: `$ra` already carries the return address.
         pc = if jump_value && drawn(c, next_here) { c.u32(31) } else { next_here };
     }
@@ -119,11 +129,11 @@ fn execute_span(c: &mut Ctx, start_data: u32, end_value: u32) {
 /// `FFX_MODULES_AOT=0`: interpret everything (comparison).
 pub fn execute_module(c: &mut Ctx) {
     static AOT: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var("FFX_MODULES_AOT").map_or(true, |v| v != "0"));
-    if *AOT { modules_aot::execute(c, drawn, one_block) } else { execute(c) }
+    if crate::HAS_TRANSLATION && *AOT { modules_aot::execute(c, drawn, one_block) } else { execute(c) }
 }
 
 fn drawn(c: &mut Ctx, target_value: u32) -> bool {
-    ps2_rt::active_engine() && ffx_rewritten::engine_hooks::function_module(c, target_value)
+    (crate::HAS_TRANSLATION || contains_value(target_value)) && ps2_rt::active_engine() && ffx_rewritten::engine_hooks::function_module(c, target_value)
 }
 
 /// Interprets from `pc` up to the first transfer included (or the end of the range), without tick.
