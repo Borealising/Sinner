@@ -293,7 +293,7 @@ pub struct Post {
     tube_copy: wgpu::RenderPipeline,
     /// `tube_copy` with smooth edges.
     tube_smooth: wgpu::RenderPipeline,
-    /// FSR 1, created at first use: upscaling, sharpening, and upscaling with the screen effects (2D pass).
+    /// FSR 1, cached for this output format: upscaling, sharpening, and upscaling with the screen effects (2D pass).
     tubes_fsr: Option<[wgpu::RenderPipeline; 3]>,
     /// Player's choice: a scene smaller than its target is enlarged by FSR, then sharpened at presentation.
     pub fsr: bool,
@@ -684,6 +684,7 @@ impl Post {
 
     /// Uniform and link of `parameters`; also returns true if the scene is only scaled.
     fn prepare(&mut self, m: &Engine, scene: &InternalTarget, parameters: &ParametersPost, target_size: [u32; 2]) -> (wgpu::BindGroup, bool) {
+        if self.fsr { self.prepare_fsr(m); }
         let mut u = UniformPost::empty_value();
         u.rect = ParametersPost::rect_center(target_size, [scene.width_value, scene.height_value], parameters.aspect);
         u.scene_size = [scene.width_value as f32, scene.height_value as f32];
@@ -733,8 +734,9 @@ impl Post {
         })
     }
 
-    fn prepare_fsr(&mut self, m: &Engine) {
-        if !self.fsr { self.tubes_fsr = None; return; }
+    /// Compile once without enabling FSR. Both the final surface and the
+    /// internal effects pass own pipelines matching their output format.
+    pub fn prepare_fsr(&mut self, m: &Engine) {
         if self.tubes_fsr.is_some() { return; }
         let target_value = [Some(wgpu::ColorTargetState { format: self.format, blend: None, write_mask: wgpu::ColorWrites::ALL })];
         let (code, plan) = &self.plan_frame;
@@ -747,7 +749,6 @@ impl Post {
     /// applique_deforme), or the frozen photo if `chain_on` is active with a photo —
     /// in that case the moved pixels do not go through the cross-fade (limit noted).
     pub fn apply(&mut self, m: &Engine, scene: &InternalTarget, parameters: &ParametersPost, target_value: &wgpu::TextureView, target_size: [u32; 2]) {
-        self.prepare_fsr(m);
         let (link_image, copy) = self.prepare(m, scene, parameters, target_size);
         let vertices_distort = if parameters.distort.is_empty() {
             None
@@ -782,7 +783,7 @@ impl Post {
             p.set_bind_group(0, &self.link_universal, &[]);
             p.set_bind_group(1, &link_image, &[]);
             let enlarge = scene.height_value < target_size[1];
-            p.set_pipeline(if let (true, Some(t)) = (copy, &self.tubes_fsr) { &t[!enlarge as usize] } else if copy && self.smooth { &self.tube_smooth } else if copy { &self.tube_copy } else { &self.tube_full });
+            p.set_pipeline(if let (true, Some(t)) = (copy && self.fsr, &self.tubes_fsr) { &t[!enlarge as usize] } else if copy && self.smooth { &self.tube_smooth } else if copy { &self.tube_copy } else { &self.tube_full });
             p.draw(0..4, 0..1);
             if let Some(b) = &vertices_distort {
                 p.set_pipeline(&self.tube_distort);
@@ -803,7 +804,6 @@ impl Post {
             self.apply(m, scene, parameters, &target_value.view_value, size_value);
             return m.per_over(&target_value.view_value, &target_value.depth_value, over);
         }
-        self.prepare_fsr(m);
         let (link_image, _) = self.prepare(m, scene, parameters, size_value);
         let mut e = m.device.create_command_encoder(&Default::default());
         {
@@ -823,7 +823,7 @@ impl Post {
             });
             p.set_bind_group(0, &self.link_universal, &[]);
             p.set_bind_group(1, &link_image, &[]);
-            p.set_pipeline(match &self.tubes_fsr { Some(t) if scene.height_value < size_value[1] => &t[2], _ => &self.tube_full_2d });
+            p.set_pipeline(match &self.tubes_fsr { Some(t) if self.fsr && scene.height_value < size_value[1] => &t[2], _ => &self.tube_full_2d });
             p.draw(0..4, 0..1);
             over(&mut p);
         }
@@ -922,5 +922,35 @@ mod tests {
         let mut b = ParametersPost::default();
         b.strips = [0.1, 0.0];
         assert!(b.requires_passage([512, 416], [512, 416]));
+    }
+
+    #[test]
+    fn prepared_fsr_stays_optional_across_toggles() {
+        let m = match Engine::new_value(false) {
+            Ok(m) => m, Err(e) if e == "no GPU" => return, Err(e) => panic!("{e}"),
+        };
+        let mut pass = Post::new_value(&m, FORMAT);
+        let input = InternalTarget::with_usage(&m, 8, 8, wgpu::TextureUsages::COPY_DST);
+        let pixels: Vec<_> = (0..64u8).flat_map(|i| [i * 4, i.wrapping_mul(71), 128, 255]).collect();
+        m.file.write_texture(input.texture.as_image_copy(), &pixels,
+            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(32), rows_per_image: None }, input.texture.size());
+        let output = InternalTarget::aux_dimensions(&m, 16, 16);
+        let render = |pass: &mut Post| {
+            pass.apply(&m, &input, &Default::default(), &output.view_value, [16, 16]);
+            let plain = m.reread(&output.texture);
+            pass.apply_then(&m, &input, &Default::default(), &output, |_| {});
+            [plain, m.reread(&output.texture)]
+        };
+        let original = render(&mut pass);
+        assert!(pass.tubes_fsr.is_none());
+        pass.prepare_fsr(&m);
+        let cached = pass.tubes_fsr.clone().unwrap();
+        assert!(!pass.fsr && render(&mut pass) == original);
+        pass.fsr = true;
+        let filtered = render(&mut pass);
+        assert!(original.iter().zip(&filtered).all(|(a, b)| a != b));
+        pass.fsr = false;
+        assert!(render(&mut pass) == original);
+        assert_eq!(pass.tubes_fsr.as_ref(), Some(&cached));
     }
 }

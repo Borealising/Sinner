@@ -847,7 +847,6 @@ fn loop_value(received: mpsc::Receiver<Request>, window: Option<Display>, progre
     let (mut filters, mut filtered) = (Post::new_value(&engine_value, ffx_engine::FORMAT), target_value(&engine_value, choice, choice.lines_value));
     // Settings menu: its layer and the composed picture, created at the first opening.
     let mut menu_layer: Option<(Interface, InternalTarget)> = None;
-    let mut shadows_value: Option<ffx_engine::shadows::Shadows> = None;
     let mut waves = Waves::new_value(&engine_value);
     let mut film = ReaderFilm::default();
     #[cfg(target_os="ios")]
@@ -872,8 +871,14 @@ fn loop_value(received: mpsc::Receiver<Request>, window: Option<Display>, progre
     let mut characters_value = CharacterGpu::new_value(&engine_value);
     let mut backgrounds = (Interface::with_depth(&engine_value), 0);
     let mut texts = (Interface::new_data(&engine_value), 0);
+    let shadow_side = if gles() { 1024 } else { 4096 };
+    let supports_shadows = shadow_side <= engine_value.device.limits().max_texture_dimension_2d;
+    let create_shadows = || ffx_engine::shadows::Shadows::new_item(&engine_value, shadow_side);
+    let mut shadows_value = (cfg!(target_os = "ios") && supports_shadows).then(create_shadows);
     #[cfg(target_os = "ios")]
     {
+        filters.prepare_fsr(&engine_value);
+        post.prepare_fsr(&engine_value);
         VideoLayer::prepare(&engine_value);
         SphereGrid::prepare(&engine_value);
     }
@@ -1116,8 +1121,8 @@ fn loop_value(received: mpsc::Receiver<Request>, window: Option<Display>, progre
         let blur = d.state_value.post.blur.is_some();
         // Realistic shadows: map seen from the light, then full-screen pass after the opaques. A painted scenery has no floor
         // in 3D: it keeps the game's shadows.
-        let with_shadows = choice.shadows_value && d.state_value.scene_3d && !d.state_value.scenery_value.scenery_off && backgrounds.0.empty_between(0..u32::MAX) && d.state_value.post.fixed_color().is_none() && {
-            let o = shadows_value.get_or_insert_with(|| ffx_engine::shadows::Shadows::new_item(&engine_value, if gles() { 1024 } else { 4096 }));
+        let with_shadows = choice.shadows_value && supports_shadows && d.state_value.scene_3d && !d.state_value.scenery_value.scenery_off && backgrounds.0.empty_between(0..u32::MAX) && d.state_value.post.fixed_color().is_none() && {
+            let o = shadows_value.get_or_insert_with(create_shadows);
             o.prepare(&engine_value, choice.shadow, &d.state_value.view_value, c.map(|c| (&anime, &c.scenery_value, &d.state_value.scenery_value)), &d.state_value.characters_value, &characters_value)
         };
         characters_value.without_game_shadows = with_shadows && choice.shadow.of_characters;

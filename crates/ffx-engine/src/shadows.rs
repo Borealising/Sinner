@@ -99,12 +99,24 @@ impl Map {
 #[derive(Clone, Copy)]
 struct Setting { world: Mat4, maps: [Map; 2], to_value: [f32; 4], tint: [f32; 4], zone: [f32; 4], z: [f32; 4] }
 
+/// At 4096² the colour and two depth targets need 192 MiB before driver
+/// overhead. Compile the pipeline at startup and defer these until a lit scene.
+struct Targets {
+    color: wgpu::TextureView,
+    maps: [wgpu::TextureView; 2],
+}
+
+impl Targets {
+    fn new(m: &Engine, side_value: u32) -> Self {
+        let color_value = m.device.create_texture(&wgpu::TextureDescriptor { label: None, size: wgpu::Extent3d { width: side_value, height: side_value, depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: 1,
+            dimension: wgpu::TextureDimension::D2, format: FORMAT, usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING, view_formats: &[] }).create_view(&Default::default());
+        Self { color: color_value, maps: std::array::from_fn(|_| m.depth_value(side_value, side_value)) }
+    }
+}
+
 pub struct Shadows {
     side_value: u32,
-    /// Thrown colour: the scenery's tubes are used as they are.
-    color_value: wgpu::TextureView,
-    /// Scenery, then characters.
-    maps: [wgpu::TextureView; 2],
+    targets: Option<Targets>,
     /// What the scenery map shows: its frame, its place, and how many pictures ago it was drawn.
     drawn: Option<(Mat4, usize, u32)>,
     tube: wgpu::RenderPipeline,
@@ -121,8 +133,6 @@ pub struct Shadows {
 impl Shadows {
     pub fn new_item(m: &Engine, side_value: u32) -> Shadows {
         let d = &m.device;
-        let color_value = d.create_texture(&wgpu::TextureDescriptor { label: None, size: wgpu::Extent3d { width: side_value, height: side_value, depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: 1,
-            dimension: wgpu::TextureDimension::D2, format: FORMAT, usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING, view_formats: &[] }).create_view(&Default::default());
         let image = |binding| wgpu::BindGroupLayoutEntry { binding, visibility: wgpu::ShaderStages::FRAGMENT, count: None, ty: wgpu::BindingType::Texture {
             sample_type: wgpu::TextureSampleType::Float { filterable: false }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false } };
         let plan = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: None, entries: &[
@@ -141,7 +151,7 @@ impl Shadows {
                     blend: Some(wgpu::BlendState { color: component(wgpu::BlendFactor::Zero, wgpu::BlendFactor::Src), alpha: component(wgpu::BlendFactor::Zero, wgpu::BlendFactor::One) }) })] }),
             multiview: None, cache: None });
         let buffer_value = d.create_buffer(&wgpu::BufferDescriptor { label: None, size: std::mem::size_of::<Setting>() as u64, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
-        Shadows { side_value, color_value, maps: [m.depth_value(side_value, side_value), m.depth_value(side_value, side_value)], drawn: None, tube, plan, buffer_value, nearest: d.create_sampler(&Default::default()), direction: None, sliding: false, floors: None }
+        Shadows { side_value, targets: None, drawn: None, tube, plan, buffer_value, nearest: d.create_sampler(&Default::default()), direction: None, sliding: false, floors: None }
     }
 
     /// Draws the shadow map of this image (after `CharacterGpu::prepare`). False: no light or nobody in the scene, nothing to
@@ -208,10 +218,11 @@ impl Shadows {
             let mid: V = std::array::from_fn(|k| [ax, ay, to_value].iter().enumerate().map(|(n, a)| a[k] * (bounds[0][n] + bounds[1][n]) / 2.0).sum());
             (frame_value(to_value, (ax, ay), mid, radius, above, below, 2.0 * radius / self.side_value as f32), radius, above + below)
         });
+        let targets = self.targets.get_or_insert_with(|| Targets::new(m, self.side_value));
         let pass = |map: &wgpu::TextureView, drawings: &mut dyn FnMut(&mut wgpu::RenderPass)| {
             let mut e = m.device.create_command_encoder(&Default::default());
             drawings(&mut e.begin_render_pass(&wgpu::RenderPassDescriptor { label: None,
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: &self.color_value, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store } })],
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: &targets.color, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store } })],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment { view: map, stencil_ops: None,
                     depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(0.0), store: wgpu::StoreOp::Store }) }),
                 ..Default::default() }));
@@ -227,14 +238,14 @@ impl Shadows {
                 drawn => {
                     *drawn = Some((frame, place, 0));
                     m.rule_clip(&Affine::de_clip(&clip_matrix(&view_value.matrix, view_value.screen)).then_value(&world).then_value(&sun_value).matrix());
-                    pass(&self.maps[0], &mut |p| { for after in [false, true] { anime.draw_for_shadow(m, p, charge, rendering, after); } });
+                    pass(&targets.maps[0], &mut |p| { for after in [false, true] { anime.draw_for_shadow(m, p, charge, rendering, after); } });
                 }
             }
         }
         // Characters: their palettes end up in the clipping space, the map is deduced from (x, y, w).
         if let Some((sun, ..)) = &actors {
             m.rule_clip(&world.then_value(sun).matrix());
-            pass(&self.maps[1], &mut |p| characters_value.draw_for_shadow(m, p));
+            pass(&targets.maps[1], &mut |p| characters_value.draw_for_shadow(m, p));
         }
         m.rule_view(view_value);
         // Written depth: z / w = a + b / w.
@@ -254,6 +265,7 @@ impl Shadows {
 
     /// Darkens the scene already drawn, whose depth has been kept: the whole scenery, and the characters if `Choice::on_characters`.
     pub fn apply(&mut self, m: &Engine, scene: &InternalTarget, scenery_value: Option<(&SceneryAnime, &SceneryCharge, &RenderingState)>) {
+        let Some(targets) = &self.targets else { return; };
         let size_value = [scene.width_value, scene.height_value];
         if self.floors.as_ref().is_none_or(|s| s.2 != size_value) {
             let color_value = m.device.create_texture(&wgpu::TextureDescriptor { label: None, size: wgpu::Extent3d { width: size_value[0], height: size_value[1], depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: 1,
@@ -275,8 +287,8 @@ impl Shadows {
         let link_value = m.device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &self.plan, entries: &[
             wgpu::BindGroupEntry { binding: 0, resource: self.buffer_value.as_entire_binding() },
             wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&scene.depth_value) },
-            wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&self.maps[0]) },
-            wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&self.maps[1]) },
+            wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&targets.maps[0]) },
+            wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&targets.maps[1]) },
             wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(floors) },
             wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::Sampler(&self.nearest) }] });
         let mut e = m.device.create_command_encoder(&Default::default());
@@ -311,5 +323,17 @@ mod tests {
         let (bottom, top_value) = (c.apply([5.0, 0.0, -3.0]), c.apply([5.0 + to_value[0] * 10.0, to_value[1] * 10.0, -3.0 + to_value[2] * 10.0]));
         assert!(top_value[2] > bottom[2] && bottom[0].abs() < 0.01 && bottom[1].abs() < 0.01 && (top_value[0] - bottom[0]).abs() < 1e-3);
         for direction_value in [1.0, -1.0] { let c = frame_value(to_value, axes(to_value, direction_value), [0.0; 3], 50.0, 50.0, 75.0, 100.0 / 1024.0); assert!(-dot(c.m.map(|l| l[0]), cross(c.m.map(|l| l[1]), c.m.map(|l| l[2]))) * direction_value > 0.0); }
+    }
+
+    #[test]
+    fn prepared_shadows_defer_render_targets() {
+        let m = match Engine::new_value(false) {
+            Ok(m) => m, Err(e) if e == "no GPU" => return, Err(e) => panic!("{e}"),
+        };
+        let mut shadows = Shadows::new_item(&m, 4096);
+        assert!(shadows.targets.is_none() && shadows.floors.is_none());
+        let scene = InternalTarget::aux_dimensions(&m, 32, 32);
+        shadows.apply(&m, &scene, None);
+        assert!(shadows.targets.is_none() && shadows.floors.is_none());
     }
 }
