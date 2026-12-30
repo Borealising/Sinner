@@ -556,12 +556,60 @@ impl Drop for WavOut {
     }
 }
 
+/// SDL opens paused. On iOS, wait for the first real block after opening
+/// or discarding a timeline. A menu can overlap either operation.
+#[derive(Default)]
+struct PlaybackGate {
+    menus: usize,
+    waiting: bool,
+}
+
+impl PlaybackGate {
+    fn paused(&self) -> bool {
+        self.waiting || self.menus != 0
+    }
+
+    #[cfg(any(target_os = "ios", test))]
+    fn menu(&mut self, hold: bool) {
+        self.menus = if hold { self.menus + 1 } else { self.menus.saturating_sub(1) };
+    }
+
+    fn queued(&mut self, bytes: u32) {
+        if bytes != 0 { self.waiting = false; }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn playback_waits_for_both_data_and_menu_release() {
+    let mut gate = PlaybackGate::default();
+    assert!(!gate.paused());
+    gate.menu(true);
+    gate.waiting = true; // Discard while restoring.
+    gate.menu(false);
+    gate.queued(0); // No output yet, or failed enqueue.
+    assert!(gate.paused());
+    gate.queued(4096);
+    assert!(!gate.paused());
+
+    gate.menu(true);
+    gate.menu(true);
+    gate.waiting = true; // Device replaced while the menus are open.
+    gate.queued(4096);
+    gate.menu(false);
+    assert!(gate.paused());
+    gate.menu(false);
+    assert!(!gate.paused());
+}
+
 /// SDL2 output loaded dynamically: no development library
 /// is needed, only `libSDL2-2.0.so.0` (or `libSDL2.so`) at run time.
 pub struct SdlAudio {
     lib: libloading::Library,
     /// Opened device; 0 = lost, reopening pending (SDL ignores the calls on 0).
     dev: u32,
+    prime_on_open: bool,
+    playback: PlaybackGate,
     /// Functions called at each VBlank, looked up only once.
     file_size: unsafe extern "C" fn(u32) -> u32,
     put_in_file: FnPutInFile,
@@ -569,7 +617,7 @@ pub struct SdlAudio {
 }
 
 type FnPutInFile = unsafe extern "C" fn(u32, *const std::ffi::c_void, u32) -> i32;
-/// `SDL_GetAudioDeviceStatus`: 0 = stopped, so unplugged for a device never paused.
+/// SDL reports a paused device separately from a stopped device.
 const SDL_AUDIO_STOPPED: i32 = 0;
 
 const SDL_INIT_AUDIO: u32 = 0x0000_0010;
@@ -595,7 +643,9 @@ impl SdlAudio {
         Self::open_output(false)
     }
 
-    fn open_output(retry_first_device: bool) -> Result<Self, String> {
+    // AudioOut on iPad primes the device and can retry a failed open.
+    // Direct SdlAudio users expect an immediately playing device or an error.
+    fn open_output(managed_playback: bool) -> Result<Self, String> {
         #[cfg(target_os = "ios")]
         let lib: libloading::Library = libloading::os::unix::Library::this().into();
         #[cfg(not(target_os = "ios"))]
@@ -616,19 +666,23 @@ impl SdlAudio {
             let put_in_file =
                 *lib.get::<FnPutInFile>(b"SDL_QueueAudio\0").map_err(|e| format!("SDL_QueueAudio: {e}"))?;
             let state_value = lib.get::<unsafe extern "C" fn(u32) -> i32>(b"SDL_GetAudioDeviceStatus\0").ok().map(|f| *f);
-            let mut output = SdlAudio { lib, dev: 0, file_size, put_in_file, state_value };
-            match Self::open_peripheral(&output.lib) {
-                Ok(dev) => output.dev = dev,
-                Err(_) if retry_first_device => eprintln!("FFX_AUDIO: output unavailable, will retry"),
+            let mut output = SdlAudio {
+                lib, dev: 0, file_size, put_in_file, state_value,
+                prime_on_open: managed_playback, playback: PlaybackGate::default(),
+            };
+            match output.open_peripheral() {
+                Ok(()) => {}
+                Err(_) if managed_playback => eprintln!("FFX_AUDIO: output unavailable, will retry"),
                 Err(e) => return Err(e),
             }
             Ok(output)
         }
     }
 
-    /// Opens the default output and starts it. No format change is allowed: SDL
+    /// Opens the default output. No format change is allowed: SDL
     /// converts by itself if the card wants something other than 48 kHz S16 stereo.
-    fn open_peripheral(lib: &libloading::Library) -> Result<u32, String> {
+    fn open_peripheral(&mut self) -> Result<(), String> {
+        let lib = &self.lib;
         unsafe {
             let open: libloading::Symbol<
                 unsafe extern "C" fn(*const std::ffi::c_char, i32, *const AudioSpec, *mut AudioSpec, u32) -> u32,
@@ -650,10 +704,14 @@ impl SdlAudio {
             if dev == 0 {
                 return Err(format!("SDL_OpenAudioDevice: {}", Self::sdl_error(lib)));
             }
-            if let Ok(unpause) = lib.get::<unsafe extern "C" fn(u32, i32)>(b"SDL_PauseAudioDevice\0") {
-                unpause(dev, 0);
+            self.dev = dev;
+            self.playback.waiting = self.prime_on_open;
+            if !self.playback.paused() {
+                if let Ok(unpause) = lib.get::<unsafe extern "C" fn(u32, i32)>(b"SDL_PauseAudioDevice\0") {
+                    unpause(dev, 0);
+                }
             }
-            Ok(dev)
+            Ok(())
         }
     }
 
@@ -665,8 +723,7 @@ impl SdlAudio {
     /// Closes the lost device and reopens the default output; true if the sound came back.
     fn reopen(&mut self) -> bool {
         self.close();
-        self.dev = Self::open_peripheral(&self.lib).unwrap_or(0);
-        self.dev != 0
+        self.open_peripheral().is_ok()
     }
 
     fn close(&mut self) {
@@ -831,20 +888,45 @@ impl AudioOut {
         self.sdl.is_some() || self.wav.is_some()
     }
 
-    /// Only pause the app's SDL device. The queued frames and software reserve
-    /// stay in sequence while the emulation thread waits for menu input.
-    #[cfg(any(target_os = "ios", test))]
-    pub(crate) fn pause_for_menu(&mut self, paused: bool) {
-        if let Some(sdl) = &self.sdl {
-            if sdl.dev != 0 {
+    /// Apply only transitions. Releasing a menu cannot start an empty device.
+    fn update_playback(&mut self, update: impl FnOnce(&mut PlaybackGate)) {
+        if let Some(sdl) = &mut self.sdl {
+            let was_paused = sdl.playback.paused();
+            update(&mut sdl.playback);
+            let paused = sdl.playback.paused();
+            if was_paused != paused && sdl.dev != 0 {
                 unsafe {
                     if let Ok(set) = sdl.lib.get::<unsafe extern "C" fn(u32, i32)>(b"SDL_PauseAudioDevice\0") {
                         set(sdl.dev, i32::from(paused));
                     }
                 }
             }
-            if !paused { self.clock.resume_after_menu(); }
         }
+    }
+
+    /// Only pause the app's SDL device. The queued frames and software reserve
+    /// stay in sequence while the emulation thread waits for menu input.
+    #[cfg(any(target_os = "ios", test))]
+    pub(crate) fn pause_for_menu(&mut self, paused: bool) {
+        self.update_playback(|gate| gate.menu(paused));
+        if !paused { self.clock.resume_after_menu(); }
+    }
+
+    /// The restored IOP supplies a new timeline. Clear the paused queue,
+    /// software reserve and WSOLA overlap together, keeping the SDL session.
+    #[cfg(any(target_os = "ios", test))]
+    pub(crate) fn discard_previous_timeline(&mut self) {
+        self.update_playback(|gate| gate.waiting = true);
+        let Some(sdl) = &self.sdl else { return };
+        if sdl.dev != 0 {
+            unsafe {
+                if let Ok(clear) = sdl.lib.get::<unsafe extern "C" fn(u32)>(b"SDL_ClearQueuedAudio\0") {
+                    clear(sdl.dev);
+                }
+            }
+        }
+        self.clock.reset();
+        if let Some(t) = &mut self.buffer_value { t.reset_output(); }
     }
 
     /// Pushes an interleaved stereo block to the active output.
@@ -962,6 +1044,12 @@ impl AudioOut {
                     s.push(&free_value);
                     self.stats_file.notifier_liberation(frames_freed);
                 }
+            }
+            // While paused the queue cannot drain. Check actual acceptance
+            // only during priming, including after a failed SDL_QueueAudio.
+            if s.playback.waiting && frames_freed > 0 {
+                let bytes = s.queued();
+                self.update_playback(|gate| gate.queued(bytes));
             }
         }
 

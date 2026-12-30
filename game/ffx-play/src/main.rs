@@ -1212,6 +1212,8 @@ fn main() {
         loop {
             dispatch::call(&mut c,pc);
             let Some(path)=save_states::take_resume() else { break };
+            // Freeze the previous timeline while replacing the IOP.
+            let _restore_pause = ps2_rt::sound::pause_for_menu();
             // Stop the renderer before overwriting RAM. Keep the SDL window and
             // the RAM allocation stable for the lifetime of the app.
             {
@@ -1224,6 +1226,7 @@ fn main() {
             if let Err(err)=c.snapshot_load(&path.to_string_lossy()) {
                 fatal(format!("Quick load failed: {err}"));
             }
+            ps2_rt::sound::discard_previous_timeline();
             if let Some(iso)=c.iso.clone() { live_language::state_loaded(&mut c,&mut *iso.borrow_mut()); }
             pc=c.pc;
             eprintln!("QUICK restored vbl={} slot={:?}",c.vblank_frames,path.file_name());

@@ -299,6 +299,13 @@ pub fn pause_for_menu() -> impl Drop {
     Resume
 }
 
+/// Call after snapshot_load has joined the old IOP thread, before resuming.
+#[cfg(any(target_os = "ios", test))]
+pub fn discard_previous_timeline() {
+    let mut out = OUT.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(out) = out.as_mut() { out.discard_previous_timeline(); }
+}
+
 /// Mixes `frames` stereo frames and pushes them to `out`.
 pub fn mix_into(out: &mut audio::AudioOut, frames: usize) {
     let mut buf = vec![0i16; frames * 2];
