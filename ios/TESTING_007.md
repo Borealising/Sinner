@@ -15,6 +15,23 @@ The performance route uses copies of earlier checkpoints from the [0.0.6 playthr
 - A forced GPU validation error on the second startup target at 1440p caused one 512 × 416 retry. Failing the live change from 720p to 2× did the same. The app preserved the requested value and used 1024 × 832 on the next launch. The failing descriptor was deliberate. Real memory exhaustion can still cause iPadOS to terminate the app.
 - MetalFX Spatial scaled the 1024 × 832 scene to the fitted 2731 × 2048 area of a 2732 × 2048 surface. A forced scaler rejection returned to bilinear display. FSR 1 with a 1080p preset used a 960 × 720 scene and a 1440 × 1080 working image.
 
+### Framing on the iPad
+
+We checked 48 frames from the game renderer. Each of the eight combinations of camera and scale covered the Besaid menu, battle commands with shadows enabled, targeting or combat effects, dialogue in Kilika, a movie and the return to 3D. The party names, HP values, command list and English subtitles stayed within the picture where present. All eight movie samples retained a centered 4:3 frame. The samples cover different moments in motion. They cannot rule out clipping in other shots or test how the touch controls overlap the picture.
+
+### Automatic resolution
+
+The test sent a serious thermal signal to the resolution controller for eight samples, then returned the signal to nominal. The iPad itself reported nominal temperature throughout. A separate check compared the renderer’s scene dimensions with the working resolution sent to the upscaler.
+
+| Selection | Internal height in pixels | Working height in pixels |
+| --- | ---: | ---: |
+| 1× Original | 416 | 416 |
+| 2× | 832 | 832 |
+| Auto with MetalFX Spatial | 1440 → 1080 → 1440 | 1440 → 1080 → 1440 |
+| Auto with FSR 1 | 1080 → 720 → 1080 | 1440 → 1080 → 1440 |
+
+The fixed sizes held even when the test requested Auto. MetalFX recreated its scaler at both sizes. All four tests used detailed character models, Retina output and a 60 fps target. The audio callback received every requested sample in these runs.
+
 ## Bridge baseline
 
 Both versions use detailed models, 16:10 expanded vertically, bilinear output at 1366 × 1024, normal game speed and the same scripted pad inputs. The baseline has one run per setting in a fresh process. OS and shader caches may persist. The active comparison takes 51.4 seconds of game time inside a wider 71-second transition window.
@@ -65,12 +82,27 @@ Adaptive buffering starts with 180 ms of headroom. During stable playback the ta
 
 The iPad held buffered sound during both pause menus, a simulated system interruption and simulated output removal. All 214 monitored audio callbacks received the requested frames after those four pauses. Switching to Settings and returning to the app kept all 7,104 queued frames across a 6.08-second pause. The first callback followed Resume by 0.29 ms. The extra buffering control passed 27 programmatic checks across three launches.
 
-Quick Load now pauses output, clears the previous scene’s sound and primes the new queue. One fresh launch and in-process reload of the same bridge checkpoint delivered all 7,717 callback requests. With the same button inputs, the replay after Quick Load exited combat about 7.7 seconds later. Dialogue timing also differed. The pair is excluded from performance comparisons while the cause is under investigation. Keep a separate backup and use save spheres for long-term progress.
+### Quick Load on the bridge
+
+The first 0.0.7 build kept the previous scene’s sound player during an in-process reload. Its command counter had already passed the value that the checkpoint expected. The game waited for a timeout and left combat 7.72 seconds later than it did after a fresh launch. All 7,717 audio requests were filled despite this delay. We excluded that pair from the performance comparison.
+
+[The fix](https://github.com/Borealising/Sinner/commit/af659d76ea303abcdc653444c3aed15abd9fbe77) recreates the sound processor from the snapshot and restores its pending replies. Saving again before the first sound tick also keeps the queued sound state. A [disc-free regression test](../crates/ps2-rt/tests/snapshot_rewind.rs) covers both cases and a snapshot made before sound initialization.
+
+We repeated the fight at 1080p with 60 fps selected, detailed models on and normal speed. The iPad loaded the same checkpoint on launch and through Quick Load in the running app. Both runs received the same inputs over 3,698 PAL ticks. All 16 observations of battle and dialogue state matched. Both left combat at tick 38,151.
+
+| Result | Fresh launch | Quick Load |
+| --- | ---: | ---: |
+| Shown fps in active combat | 59.41 | 59.44 |
+| Game speed | 99.94% | 99.97% |
+| p95 / p99 display interval | 20.85 / 20.85 ms | 20.85 / 20.85 ms |
+| Peak sampled resident memory in combat | 268 MiB | 281 MiB |
+
+The gap between the last submission before the load and the first afterward was 142 ms. The sound driver resumed twice and reported no stalled commands. All 7,718 audio requests were filled. One gap between callbacks on the first pass reached 134 ms. The app was muted during the test, so an audible interruption remains possible. Use save spheres for long-term progress and keep backups.
 
 ## Build and release checks
 
-The [tested source](https://github.com/Borealising/Sinner/commit/cdab5d85e20398d7f3f2de1cf2842829b60237f1) passed the Linux workspace and portable checks with 759 Rust passes, 22 ignored and no failures. The Mac suites reported 502 passes, 19 ignored and no failures, including two additional Metal checks. These totals include repeated targets. Both hosts also passed two portable generation tests. The unsigned preview contained the executable and two metadata files. Source and package scans found no personal files, game images, saves or signing material.
+The [tested source](https://github.com/Borealising/Sinner/commit/af659d76ea303abcdc653444c3aed15abd9fbe77) passed the Linux workspace and portable checks with 763 Rust passes, 22 ignored and no failures. The Mac suites reported 503 passes, 19 ignored and no failures, including two additional Metal checks. These totals include repeated targets. Both hosts also passed two portable generation tests. The unsigned preview contained the executable and two metadata files. All 13 code and constant sections checked against the signed build matched byte for byte. Source and package scans found no personal files, game images, saves or signing material.
 
 ## Still to verify
 
-The sustained 1× and 2× runs, final 60/90/120 fps comparison, visual checks across scenes and upscaler tests under load are still in progress. Physical sleep and wake, real headphone changes, listening tests, other devices and the rest of the story remain open.
+The sustained 1× and 2× runs, final 60/90/120 fps comparison and extended upscaler tests are still in progress. Physical sleep and wake, real headphone changes, listening tests, other devices and the rest of the story remain open.
