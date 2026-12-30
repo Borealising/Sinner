@@ -117,15 +117,19 @@ void of_pad_settings(BOOL sticks,BOOL vibrate) {
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(reset:) name:UIApplicationWillResignActiveNotification object:nil];
     return self;
 }
+- (void)syncPadGeometry {
+    UIInterfaceOrientation orientation=self.window.windowScene.effectiveGeometry.interfaceOrientation;
+    if (CGSizeEqualToSize(self.controlSize,self.bounds.size) && self.controlOrientation==orientation) return;
+    self.controlSize=self.bounds.size;
+    self.controlOrientation=orientation;
+    of_release_buttons();
+    for (UIButton *b in self.subviews) {
+        if ([b isKindOfClass:UIButton.class] && b.tracking) [b cancelTrackingWithEvent:nil];
+    }
+}
 - (void)layoutSubviews {
     [super layoutSubviews];
-    UIInterfaceOrientation orientation=self.window.windowScene.effectiveGeometry.interfaceOrientation;
-    BOOL changed=!CGSizeEqualToSize(self.controlSize,self.bounds.size) || self.controlOrientation!=orientation;
-    if(changed) {
-        self.controlSize=self.bounds.size;
-        self.controlOrientation=orientation;
-        of_release_buttons();
-    }
+    [self syncPadGeometry];
     CGFloat w=self.bounds.size.width,h=self.bounds.size.height;
     CGFloat d=MIN(64,MIN(w/10,h/7)),x=d*1.85,y=h-2.35*d;
     CGPoint centers[]={{w/2-d,h-d},{x,1.5*d+y},{w-x,1.5*d+y},{w/2+d,h-d},
@@ -138,7 +142,6 @@ void of_pad_settings(BOOL sticks,BOOL vibrate) {
     }
     for (UIButton *b in self.subviews) {
         if (![b isKindOfClass:UIButton.class]) continue;
-        if(changed && b.tracking) [b cancelTrackingWithEvent:nil];
         BOOL compact=b.tag<4 || (b.tag>=8 && b.tag<=11);
         b.bounds=CGRectMake(0,0,compact?1.42*d:d*.95,compact?.57*d:d*.95);
         b.center=centers[b.tag]; b.layer.cornerRadius=b.bounds.size.height/2;
@@ -146,5 +149,10 @@ void of_pad_settings(BOOL sticks,BOOL vibrate) {
 }
 @end
 
+
+void of_pad_geometry_changed(UIWindowScene *scene) {
+    PadView *view=(PadView *)zones[0].superview;
+    if (view.window.windowScene==scene) [view syncPadGeometry];
+}
 
 UIView *of_pad(CGRect frame) { return [[PadView alloc] initWithFrame:frame]; }

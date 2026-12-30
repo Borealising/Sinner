@@ -41,6 +41,7 @@ extern void *SDL_Metal_GetLayer(void *);
 static void *metalLayer;
 extern void of_attach(UIView *,UIView *);
 extern UIView *of_pad(CGRect);
+extern void of_pad_geometry_changed(UIWindowScene *);
 void *ios_layer(void) { return metalLayer; }
 void *ios_view(void *window) {
     static void *view;
@@ -77,6 +78,14 @@ UIWindowScene *FaythWindowScene(void) { return currentScene; }
         [delegate performSelector:NSSelectorFromString(@"postFinishLaunch") withObject:nil afterDelay:0];
 #endif
     });
+}
+// A landscape flip changes orientation without necessarily laying out the pad.
+- (void)windowScene:(UIWindowScene *)scene didUpdateCoordinateSpace:(id<UICoordinateSpace>)space
+        interfaceOrientation:(UIInterfaceOrientation)orientation traitCollection:(UITraitCollection *)traits {
+    of_pad_geometry_changed(scene);
+}
+- (void)windowScene:(UIWindowScene *)scene didUpdateEffectiveGeometry:(UIWindowSceneGeometry *)previous API_AVAILABLE(ios(26.0)) {
+    of_pad_geometry_changed(scene);
 }
 - (void)sceneWillResignActive:(UIScene *)scene { extern void of_pause(void); of_pause(); }
 @end
