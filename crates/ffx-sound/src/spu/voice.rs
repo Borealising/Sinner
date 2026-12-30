@@ -97,8 +97,9 @@ impl VoiceSpu {
     }
 
     pub fn key_on(&mut self, ram: &[u8]) {
+        // The loop address is left alone: the game writes it before the note, and many of its
+        // samples hold no loop start mark (the piano then replayed whole notes).
         self.nax = self.ssa;
-        self.lsax = self.ssa;
         self.hist = [0; 2];
         self.counter = 0;
         self.prec = 0;
@@ -210,5 +211,25 @@ impl VoiceSpu {
             *o = (s * self.env) >> 15;
         }
         end_value
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{VoiceSpu, PER_BLOCK};
+
+    #[test]
+    fn key_on_keeps_programmed_loop_unless_a_block_marks_its_own() {
+        let mut ram = [0u8; 48];
+        ram[17] = 3; // End and repeat, with no loop-start marker.
+        let mut voice = VoiceSpu { ssa: 16, lsax: 32, ..Default::default() };
+        voice.key_on(&ram);
+        for _ in 0..PER_BLOCK { assert!(!voice.advance_value(&ram)); }
+        assert!(voice.advance_value(&ram));
+        assert_eq!(voice.nax, 32);
+
+        ram[17] |= 4;
+        voice.key_on(&ram);
+        assert_eq!(voice.lsax, 16);
     }
 }

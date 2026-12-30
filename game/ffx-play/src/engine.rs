@@ -906,7 +906,8 @@ fn loop_value(received: mpsc::Receiver<Request>, window: Option<Display>, progre
         let (mut put_back, mut fps) = (None, std::mem::take(&mut d.state_value.fps));
         match (freeze, kept.take()) {
             (Some([opacity, light]), Some(g)) if opacity >= 128 => {
-                let new_here = std::mem::replace(&mut d.state_value, g);
+                let mut new_here = std::mem::replace(&mut d.state_value, g);
+                send_again(&mut d.state_value.characters_value, &mut new_here.characters_value);
                 put_back = Some((d.state_value.texts.quads.len(), d.state_value.texts.filters, d.state_value.post.clone()));
                 d.state_value.texts.filters = d.state_value.texts.quads.len();
                 d.state_value.texts.quads.extend(new_here.texts.quads);
@@ -1432,8 +1433,8 @@ impl<'a> NextValue<'a> {
             let (va, vb) = (self.steps_value[0].image.vbl, self.steps_value[1].image.vbl);
             let t = ((time_value - va as f64) / (vb - va) as f64).clamp(0.0, 1.0) as f32;
             let shown_value = self.steps_value[0].shown_value;
-            // The blur mixes in the game's previous picture: each of them must be drawn, in order.
-            if !shown_value && self.steps_value[0].image.state_value.post.blur.is_some() { return Some(self.compose(0.0)); }
+            // Blurs and photos: each of the game's pictures must be drawn, in order.
+            if !shown_value && feeds_next(&self.steps_value[0].image.state_value) { return Some(self.compose(0.0)); }
             if self.steps_value[1].join_value.is_none() || wanted_value == 0 {
                 if !shown_value { return Some(self.compose(0.0)); }
                 continue;
@@ -1573,19 +1574,50 @@ impl<'a> NextValue<'a> {
     }
 }
 
+/// Effect that reuses the game's previous picture, or takes a photo of this one: the picture must be drawn as the game made it.
+fn feeds_next(e: &ImageState) -> bool {
+    e.post.blur.is_some() || e.photo_effects.is_some() || e.mists.iter().chain(&e.sorts).any(|s| s.tex0 == effects::TEX0_PREVIOUS)
+}
+
 /// Why a picture cannot be mixed with another one, if so.
 fn alone(i: &Image) -> Option<&'static str> {
     let e = &i.state_value;
-    let reasons = [(i.menu.is_some(), "menu"), (!e.scene_3d, "no 3D scene"), (e.freeze.is_some(), "frozen picture"), (e.video.is_some(), "video"), (e.film.is_some(), "film"), (e.sphere_grid_value.is_some(), "sphere grid"),
-        (e.photo || e.photo_effects.is_some(), "snapshot"), (e.post.chain_on.is_some(), "cross-fade"),
+    let reasons = [(i.menu.is_some(), "menu"), (!e.scene_3d && e.sphere_grid_value.is_none(), "no 3D scene"), (e.freeze.is_some(), "frozen picture"), (e.video.is_some(), "video"), (e.film.is_some(), "film"),
+        (e.photo, "snapshot"), (e.post.chain_on.is_some(), "cross-fade"),
         // Ripple: a picture memory only with its trail.
-        (e.waves.is_some_and(|o| o.trail.is_some_and(|k| k < 1.0)), "ripple trail"), (e.mists.iter().chain(&e.sorts).any(|s| s.tex0 == effects::TEX0_PREVIOUS), "effect using the previous picture")];
+        (e.waves.is_some_and(|o| o.trail.is_some_and(|k| k < 1.0)), "ripple trail")];
     reasons.iter().find(|r| r.0).map(|r| r.1)
+}
+
+/// No sphere grid on either side, or the same one. A memory copy comes with a grid whose geometry has to be built again.
+fn sphere_grids_joinable(a: &ImageState, b: &ImageState) -> bool {
+    match (&a.sphere_grid_value, &b.sphere_grid_value) {
+        (None, None) => true,
+        (Some((a, _)), Some((b, memory))) => memory.is_none() && sphere_grid::joinable(a, b),
+        _ => false,
+    }
 }
 
 /// Two pictures of the same scene.
 fn joinable(a: &ImageState, b: &ImageState) -> bool {
-    b.textures_sorts.is_none() && a.id_map == b.id_map && a.framing == b.framing && a.wide_value == b.wide_value && a.battle == b.battle && a.scenery_value.scenery_off == b.scenery_value.scenery_off
+    sphere_grids_joinable(a, b) && b.textures_sorts.is_none() && a.id_map == b.id_map && a.framing == b.framing && a.wide_value == b.wide_value && a.battle == b.battle && a.scenery_value.scenery_off == b.scenery_value.scenery_off
+}
+
+/// Frozen scene redrawn from the kept picture: models and textures are sent only once, those of the new picture must
+/// not be lost with it. Same actors on both sides: they also take their new look (option changed during the pause).
+fn send_again(kept: &mut CharactersState, new: &mut CharactersState) {
+    if kept.camera == new.camera && kept.instances.iter().map(|i| i.actor).eq(new.instances.iter().map(|i| i.actor)) {
+        kept.instances = std::mem::take(&mut new.instances);
+        kept.models_freed = std::mem::take(&mut new.models_freed);
+        kept.textures_freed = std::mem::take(&mut new.textures_freed);
+    } else {
+        // The kept actors still use what the new picture frees: it stays in memory.
+        kept.models_freed.clear();
+        kept.textures_freed.clear();
+    }
+    kept.new_models = std::mem::take(&mut new.new_models);
+    kept.textures_new = std::mem::take(&mut new.textures_new);
+    kept.texture_reflection = new.texture_reflection.take();
 }
 
 /// Copy of a picture to draw: what is only done once (sends, floors, photos) leaves the original.
@@ -1596,7 +1628,7 @@ fn copy(e: &mut ImageState) -> ImageState {
         textures_new: take(&mut p.textures_new), models_freed: take(&mut p.models_freed), textures_freed: take(&mut p.textures_freed), texture_reflection: p.texture_reflection.take() };
     let layer_value = |f: &mut File2d| File2d { quads: f.quads.clone(), images: take(&mut f.images), filters: f.filters, plateau: f.plateau };
     ImageState { characters_value, backgrounds: layer_value(&mut e.backgrounds), texts: layer_value(&mut e.texts), floors: take(&mut e.floors), photo_effects: e.photo_effects.take(), photo: take(&mut e.photo),
-        textures_sorts: e.textures_sorts.take(), images_sorts: take(&mut e.images_sorts), sphere_grid_value: e.sphere_grid_value.take(), framing: e.framing, id_map: e.id_map, battle: e.battle,
+        textures_sorts: e.textures_sorts.take(), images_sorts: take(&mut e.images_sorts), sphere_grid_value: e.sphere_grid_value.as_mut().map(|(s, memory)| (s.clone(), memory.take())), framing: e.framing, id_map: e.id_map, battle: e.battle,
         view_value: e.view_value, background: e.background, scenery_value: e.scenery_value.clone(), sprites: e.sprites.clone(), halos: e.halos.clone(), sorts: e.sorts.clone(), gradients: e.gradients.clone(), layers: e.layers.clone(),
         rolls: e.rolls.clone(), video: e.video, scene_3d: e.scene_3d, post: e.post.clone(), waves: e.waves, mists: e.mists.clone(), film: e.film.clone(),
         wide_value: e.wide_value, fps: e.fps, freeze: e.freeze }
@@ -1624,6 +1656,7 @@ fn blend_state(state_value: &mut ImageState, a: &ImageState, b: &mut ImageState,
     state_value.sorts = cameras.sprites(&a.sorts, &b.sorts);
     state_value.mists = cameras.sprites(&a.mists, &b.mists);
     state_value.halos = cameras.halos(&a.halos, &b.halos);
+    if let (Some((shown, _)), Some((a, _)), Some((b, _))) = (&mut state_value.sphere_grid_value, &a.sphere_grid_value, &b.sphere_grid_value) { *shown = sphere_grid::blend(a, b, t); }
     if t >= 0.5 { state_value.gradients = b.gradients.clone(); state_value.layers = b.layers.clone(); }
 }
 
