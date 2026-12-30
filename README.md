@@ -2,7 +2,9 @@
 
 Sinner is an experimental iPadOS port of [OpenFayth](https://github.com/mugigi/OpenFayth) for Final Fantasy X. The name comes from Sin.
 
-**0.0.6 · iPad preview** · [Test results](ios/TESTING_006.md) · [Set up on iPad](ios/ON_DEVICE.md) · [Build the app](ios/README.md) · [Roadmap](ios/ROADMAP.md) · [Bridge benchmarks](ios/benchmarks/README.md) · [Upstream changes](ios/UPSTREAM.md) · [Credits](CREDITS.md)
+**0.0.7 · iPad preview** · [iPad checks](ios/TESTING_007.md) · [0.0.6 playthrough](ios/TESTING_006.md) · [Set up on iPad](ios/ON_DEVICE.md) · [Build the app](ios/README.md) · [Roadmap](ios/ROADMAP.md) · [Earlier bridge benchmarks](ios/benchmarks/README.md) · [Upstream changes](ios/UPSTREAM.md) · [Credits](CREDITS.md)
+
+0.0.7 adds fixed 1× and 2× render sizes, recovery from unsupported graphics settings, smoother 60 fps timing and adaptive audio buffering. This is a source preview. [Testing notes](ios/TESTING_007.md) distinguish the completed iPad checks from the remaining work.
 
 ## Getting started
 
@@ -16,15 +18,19 @@ The **portable** build lets you prepare the game on your iPad. You need a signed
 
 ## Graphics and text
 
-Start with **1440p**, **60 fps**, **16:10** and **Expand vertically**. Turn off FSR 1 to select MetalFX Spatial. Enable Retina output under Controls & Display and detailed character models under Graphics. If a scene slows down, try 1080p or enable Auto resolution. The frame rate setting interpolates motion while preserving game timing.
+Choose **Graphics → Internal resolution** for **1× Original**, **2×** or **Height preset**. At 4:3 or with **Expand vertically**, 1× uses 512 × 416 and 2× uses 1024 × 832. The [render size table](ios/README.md#graphics-in-007) also covers 16:10 and 16:9.
+
+Height presets support Auto resolution and FSR 1. Turn FSR 1 off to use MetalFX Spatial. **Retina output** under Controls & Display changes the display resolution. **Frame rate** interpolates motion while keeping normal game timing. To prevent accidental speed changes, set **Gameplay → Fast-forward** to **Off**.
 
 Fresh settings prefer English when available. Try Original, HD (Cabin) or HD Slim (Barlow Condensed) text. With a replacement font and MetalFX Spatial, **Native text (Beta)** redraws supported interface layers at output resolution. [Language and text setup](ios/README.md#text-and-language-in-005) explains the disc requirements.
 
 ## Playing and saving
 
-Tap Pause to change graphics, controls, sound or gameplay settings. Quick Save creates a new snapshot. Quick Load can reopen a recent snapshot from startup or during play. Use normal save spheres for long-term progress and keep a separate copy of the card and snapshots outside the app. FFX Recomp snapshots use a different format.
+Tap Pause to change graphics, controls, sound or gameplay settings. If you hear gaps, turn on **Audio & Language → Extra audio buffering**.
 
-On a 12.9-inch M2 iPad Pro, [the 0.0.6 playthrough](ios/TESTING_006.md) reached the **Great Hall in Kilika Temple** from New Game. Saves reopened after in-place updates. Luca, the Blitzball tournament and the rest of the story remain untested. See the [roadmap](ios/ROADMAP.md) for sustained performance and audio tests.
+Quick Save creates a new snapshot. Quick Load can reopen a recent snapshot from startup or during play. Use normal save spheres for long-term progress and keep a separate copy of the card and snapshots outside the app. FFX Recomp snapshots use a different format.
+
+On a 12.9-inch M2 iPad Pro, [the 0.0.6 playthrough](ios/TESTING_006.md) reached the **Great Hall in Kilika Temple** from New Game. Saves reopened after in-place updates. Luca, the Blitzball tournament and the rest of the story remain untested. See the [roadmap](ios/ROADMAP.md) for the 0.0.8 story test and remaining 0.1 checks.
 
 ## Origin
 

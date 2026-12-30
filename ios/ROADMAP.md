@@ -16,8 +16,8 @@ For **0.1**, a player with an iPad and an English Europe/Australia PAL image (SC
 | Version | What to verify |
 | --- | --- |
 | **0.0.5 · Published preview** | [Build locally](README.md), choose a language and text style, compare camera modes and try the opening battles. Test quick saves and memory cards separately. See [current evidence](#tested-so-far). |
-| **[0.0.6 · iPad preview](TESTING_006.md)** | Prepare English PAL and Metal pipelines on iPad. Play from New Game to Kilika Temple, save and resume after updates. The [original plan](https://github.com/Borealising/Sinner/issues/8) extends beyond this checkpoint. |
-| 0.0.7 | Add fixed 1× and 2× render sizes and verify them over 30 minutes each. Compare detailed models at 60, 90 and 120 fps on the bridge. Check sound, heat, memory, frame pacing, Auto, FSR 1 and MetalFX fallback. |
+| **[0.0.6 · Kilika checkpoint](TESTING_006.md)** | Prepare English PAL and Metal pipelines on iPad. Play from New Game to Kilika Temple, save and resume after updates. The [original plan](https://github.com/Borealising/Sinner/issues/8) extends beyond this checkpoint. |
+| **[0.0.7 · iPad preview](TESTING_007.md)** | Test fixed 1× and 2× render sizes for at least 30 minutes each. Compare detailed models at 60, 90 and 120 fps on the bridge. Check sound, heat, memory, frame pacing, Auto, FSR 1 and MetalFX fallback. |
 | 0.0.8 | Play from New Game through the ending, including the Kilika trials, Luca and both halves of the required Blitzball match. Verify the Sphere Grid, equipment, required minigames and scene transitions. Reproduce blockers from local saves. |
 | 0.0.9 | Test the release candidate from a clean checkout and as an upgrade. Replay fixes and publish the device and disc compatibility table with gaps marked. |
 | **0.1** | Pass all seven checks below on the iPad-built game. A save-loss or progression bug takes priority over the planned order. |
@@ -42,6 +42,7 @@ After the 0.0.5 tag, [the model loader fix](https://github.com/Borealising/Sinne
 
 | Hardware | Edition | Evidence at release |
 | --- | --- | --- |
+| 12.9-inch M2 iPad Pro | English PAL (SCES_504.90) | [0.0.7](TESTING_007.md) verified fixed scales, graphics recovery, short 60 fps comparisons, audio timing and app switching. |
 | 12.9-inch M2 iPad Pro | English PAL (SCES_504.90) | [0.0.6](TESTING_006.md) imported locally and reached Kilika Temple. Tested checkpoint recovery and landscape changes. |
 | 12.9-inch M2 iPad Pro | English PAL (SCES_504.90) | 0.0.5 booted in English. New Game reached Sphere Grid selection and the opening scene. |
 | 12.9-inch M2 iPad Pro | French PAL (SCES_504.91) | Earlier builds reached the bridge and first save sphere. Card and snapshot tests used disposable progress. [0.0.4 measurements](benchmarks/README.md) cover short battles only. |

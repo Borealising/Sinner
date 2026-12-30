@@ -2,7 +2,7 @@
 
 This experimental port builds on OpenFayth 1.2.5 with [selected fixes through 1.3.5](UPSTREAM.md). Keep the generated sources, signed application, disc and personal data private. The port uses the upstream GPL-3.0-or-later terms. SDL 2.32.10 is built separately under its own license.
 
-For 0.0.6, start with [on-device setup](ON_DEVICE.md). That build uses an empty, signed app with a Files importer and requires no disc on the build computer. The commands below describe the alternate Mac-translated build. Use a separate parent directory for each configuration to keep the generated files and Xcode products apart.
+For the portable iPad builds, start with [on-device setup](ON_DEVICE.md). That build uses an empty, signed app with a Files importer and requires no disc on the build computer. The commands below describe the alternate Mac-translated build. Use a separate parent directory for each configuration to keep the generated files and Xcode products apart.
 
 ## Local build
 
@@ -30,15 +30,33 @@ ios/install.sh
 
 The app looks for Documents/game.iso. The touch buttons emulate a PS2 pad. Cross confirms and Circle cancels in the English and French PAL versions. Choose Play on the native startup panel. Tap the pause button at the top center to reopen it while playing. Revert discards pending edits. Play or Resume applies them. Game menu opens the original interface for save states and GPU tests. Select still works in the title screen and during a game pause.
 
-Resolution selects the target size. FSR 1 renders the 3D scene one resolution step lower. It is available from 480p up. Choose 4:3, 16:10 or 16:9 under Camera view. Expand vertically keeps the wider horizontal field while filling a 4:3 viewport in supported 3D scenes. Scripted shots can expose gaps. Frame rate selects an interpolation target. Some effects and fast-forward can suspend interpolation. The screen's refresh rate also limits what you see. Graphics includes detailed models and shadows. Controls & Display includes touch opacity, button visibility, fonts and a performance counter. Audio & Language and Gameplay contain the volume, language, speed and balance settings.
+## Graphics in 0.0.7
+
+In **Graphics → Internal resolution**, select a fixed scale or **Height preset**. Choose **Play** or **Resume** to apply it. The dimensions shown under the selector describe the 3D scene before upscaling.
+
+| Camera view | 1× Original | 2× |
+| --- | --- | --- |
+| 4:3 | 512 × 416 | 1024 × 832 |
+| 16:10 | 614 × 416 | 1228 × 832 |
+| 16:9 | 684 × 416 | 1368 × 832 |
+| Either wide view with Expand vertically | 512 × 416 | 1024 × 832 |
+
+The original pixels are rectangular. A 4:3 scene fills a 4:3 area on the display. Expanded framing keeps the wide camera’s horizontal view and reveals more of the scene above and below. Text, menus, painted backgrounds and movies can use a different size or framing.
+
+- **1× Original** and **2×** hold the selected scene size. Selecting a fixed scale turns FSR 1 off. Auto resolution only acts on height presets. Display filters and Retina output are independent of the render size.
+- **Height preset** offers 480p, 720p, 1080p, 1440p and 2160p. FSR 1 renders one step below the selected height and upscales to it. For example, 1080p with FSR 1 uses a 720-line scene. The 832-line fixed scale stays out of this sequence.
+- If the GPU rejects a larger render target, Sinner retries once at 1× with reduced effects. The pause panel explains the fallback and keeps your saved choice. Apply another size or relaunch to try again. If the smaller target also fails, graphics setup can stop. Reducing the resolution cannot prevent every system memory termination.
+
+Choose 4:3, 16:10 or 16:9 under Camera view. Some scripted shots can expose gaps in expanded view. Frame rate selects an interpolation target. Some effects and fast-forward can suspend interpolation. The screen's refresh rate also limits what you see. Graphics includes detailed models and shadows. Controls & Display includes touch opacity, button visibility, fonts and a performance counter. Audio & Language and Gameplay contain the volume, language, speed and balance settings.
 
 Back up progress before updating. From Pause, Quick Save creates a numbered file under Documents/states. Quick Load at startup or during play lists the latest 20 snapshots and asks before replacing the current session. Use only trusted snapshots from the same disc and build. Use in-game save spheres for lasting progress in Documents/memcard0. Keep test progress separate from long-term saves.
 
-## iPad controls and graphics in 0.0.4
+## iPad controls and display
 
 - Drag either analog stick beyond its ring for full travel. Double-tap and hold for L3 or R3. The separate L3/R3 buttons also work. Controls & Display offers automatic hiding with a gamepad or keyboard. The pause button stays visible. Haptic feedback appears on devices that report hardware support.
-- WASD moves the left stick. Arrows control the D-pad. Z, X, C and V map to Square, Cross, Circle and Triangle. Q/E and 1/3 control the shoulders. Return and Space send Start and Select. Escape requests Pause during play and Resume on the main pause panel. Leaving the active scene releases the touch buttons and requests Pause.
-- Auto resolution is optional. It lowers working resolution under sustained slowdown or serious heat, with the selected resolution as the ceiling. A minute of nominal temperature and steady performance permits a step back up. FSR stops at the PS2 minimum. Very high resolutions can still exhaust memory before Auto intervenes.
+- WASD moves the left stick. Arrows control the D-pad. Z, X, C and V map to Square, Cross, Circle and Triangle. Q/E and 1/3 control the shoulders. Return and Space send Start and Select. Escape requests Pause during play and Resume on the main pause panel. Leaving the active scene releases the touch buttons and requests Pause. Losing the active audio output or receiving a system interruption also requests Pause. Choose Resume when you are ready. Opening the pause panel or the alternate game menu holds the buffered sound.
+- Adaptive audio buffering starts with 180 ms of queued sound and reduces the target to 100 ms during steady play. Turn on **Audio & Language → Extra audio buffering** if you hear gaps. This keeps the 180 ms target. Choose **Resume** to apply the change. Quick Load clears the previous scene’s audio and waits for new sound.
+- Auto resolution is optional. It lowers working resolution under sustained slowdown or serious heat, with the selected resolution as the ceiling. A minute of nominal temperature and steady performance permits a step back up. Auto can reach 416 lines. At that minimum there is no smaller input for FSR 1.
 - With FSR 1 off, choose Bilinear, Crisp, Nearest, Bicubic, Bicubic + Sharpen or MetalFX Spatial on supported devices. Smooth edges is available with Bilinear. MetalFX is experimental. It scales smaller images to the fitted display area and uses bilinear sampling for downscaling. It waits for the engine and MetalFX queues in sequence, which can affect timing. Controls & Display → Retina output enables full panel resolution at a higher GPU cost.
 - Quick Save creates a preview when a frame is available. Older states without pictures still load. Back Up Memory Card copies the current in-game card into a dated folder in Documents/Card Backups. This is a manual copy. It leaves live saves alone and excludes quick saves. To protect against app deletion, copy memcard0, states and Card Backups to another location using Files while the app is closed. No automatic restore is performed.
 
