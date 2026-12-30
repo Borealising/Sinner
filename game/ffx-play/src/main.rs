@@ -253,7 +253,10 @@ impl Sdl {
             let full_value = if std::env::var("FFX_PLAY_FULLSCREEN").map(|v| v == "1").unwrap_or(false) { SDL_WINDOW_FULLSCREEN_DESKTOP } else { 0 };
             let gl = if cfg!(target_os="ios") { 0x20000000 } else if engine::gles() { SDL_WINDOW_OPENGL } else if cfg!(target_os = "android") { SDL_WINDOW_VULKAN } else { 0 };
             // The native engine draws in the window itself; SDL only keeps the events.
-            let win = create_window(title.as_ptr(), SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED, ww, wh, SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE | full_value | gl);
+            // SDL replaces UIKit's placeholder view with the Metal root. Show
+            // the iPad window in ios_view only after this replacement.
+            let visibility = if cfg!(target_os = "ios") { 0x0000_0008 /* SDL_WINDOW_HIDDEN */ } else { SDL_WINDOW_SHOWN };
+            let win = create_window(title.as_ptr(), SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED, ww, wh, visibility | SDL_WINDOW_RESIZABLE | full_value | gl);
             if win.is_null() {
                 return Err(format!("SDL_CreateWindow({ww}x{wh}): {}", sdlerr(f_err)));
             }

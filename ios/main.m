@@ -35,6 +35,7 @@ static int play(int argc,char **argv) {
 }
 int main(int argc,char **argv) { return SDL_UIKitRunApp(argc,argv,play); }
 
+extern void SDL_ShowWindow(void *);
 extern void *SDL_Metal_CreateView(void *);
 extern void *SDL_Metal_GetLayer(void *);
 static void *metalLayer;
@@ -51,6 +52,7 @@ void *ios_view(void *window) {
         UIView *controls=of_pad(v.bounds);
         [v addSubview:controls];
         of_attach(v,controls);
+        SDL_ShowWindow(window);
         fprintf(stderr,"Metal view %.0fx%.0f\n",v.bounds.size.width,v.bounds.size.height);
     }
     return view;
