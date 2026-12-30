@@ -439,6 +439,11 @@ impl Thread {
                 Err(p) => p.downcast_ref::<String>().cloned().or_else(|| p.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_else(|| "unexpected stop".into()),
             };
             eprintln!("ENGINE FAILED: {error_value}");
+            #[cfg(target_os = "ios")]
+            {
+                extern "C" { fn of_shaders_failed(); }
+                unsafe { of_shaders_failed(); }
+            }
             if let Ok(mut e) = FAILURE.lock() { *e = Some(error_value); }
             share_value.stop.store(true, Ordering::Release);
         }).unwrap();
@@ -836,6 +841,10 @@ fn loop_value(received: mpsc::Receiver<Request>, window: Option<Display>, progre
     };
     // An isolated driver error must not stop the game; a driver that refuses everything must say so instead of a black screen.
     let errors_value = AtomicU32::new(0);
+    #[cfg(target_os = "ios")]
+    let errors_value = Arc::new(errors_value);
+    #[cfg(target_os = "ios")]
+    let startup_errors = Arc::clone(&errors_value);
     engine_value.device.on_uncaptured_error(Box::new(move |e: wgpu::Error| {
         let n = errors_value.fetch_add(1, Ordering::Relaxed);
         if n < 10 { eprintln!("ENGINE GPU ERROR: {e}"); }
@@ -882,16 +891,16 @@ fn loop_value(received: mpsc::Receiver<Request>, window: Option<Display>, progre
         VideoLayer::prepare(&engine_value);
         SphereGrid::prepare(&engine_value);
     }
-    eprintln!("ENGINE shaders ready in {} ms", depart_shaders.elapsed().as_millis());
+    eprintln!("ENGINE shader preparation took {} ms", depart_shaders.elapsed().as_millis());
     let mut video: Option<(u32, Option<(Video, VideoLayer, i64)>)> = None;
     let common_value = iso.read_data(effects::COMMON_EFFECTS_FILE).map_err(|e| e.to_string())?;
     let mut current_value: Option<(u32, Option<Scene>)> = None;
     let mut advance_value = Advance::launch(&path_value, &iso.inputs, common_value.to_vec());
     #[cfg(target_os = "ios")]
     {
-        extern "C" { fn of_shaders_ready(); }
+        extern "C" { fn of_shaders_prepared(errors: u32); }
         // The C bridge schedules the update on UIKit's main queue.
-        unsafe { of_shaders_ready(); }
+        unsafe { of_shaders_prepared(startup_errors.load(Ordering::Relaxed)); }
     }
     let (mut images, mut cpu, start_data) = (0u32, std::time::Duration::ZERO, std::time::Instant::now());
     let mut last_filtered = false;

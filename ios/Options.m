@@ -14,20 +14,40 @@ uint32_t of_selected_slot(void) { return selectedSlot; }
 #endif
 #if SINNER_PORTABLE
 static __weak UILabel *launchStatus;
-static BOOL shadersReady;
+static __weak UIButton *playButton, *menuButton, *quickButton;
+static enum { Preparing, Prepared, GraphicsWarning, GraphicsFailed } launchState;
 static NSString *buildStatus(void) {
-    return shadersReady ? @"English PAL  ·  Game and Metal shaders ready"
-                        : @"English PAL  ·  Preparing Metal shaders…";
+    switch (launchState) {
+        case Preparing: return @"English PAL  ·  Preparing Metal shaders…";
+        case Prepared: return @"English PAL  ·  Game and Metal shaders ready";
+        case GraphicsWarning: return @"Metal reported a setup error. Check session.log in Files if graphics look wrong.";
+        case GraphicsFailed: return @"Graphics setup failed. Close and reopen Sinner. Details are in session.log in Files.";
+    }
+}
+static BOOL canStart(void) {
+    return launchState == Prepared || launchState == GraphicsWarning;
+}
+static void updateLaunchActions(void) {
+    launchStatus.text = buildStatus();
+    playButton.enabled = menuButton.enabled = quickButton.enabled = canStart();
 }
 #endif
 
-// Renderer work finishes on a worker thread. The startup sheet can appear
-// either before or after warm-up, and can close while that work completes.
-void of_shaders_ready(void) {
+// The startup sheet may open before or after the renderer reports its result.
+void of_shaders_prepared(uint32_t errors) {
 #if SINNER_PORTABLE
     dispatch_async(dispatch_get_main_queue(), ^{
-        shadersReady = YES;
-        launchStatus.text = buildStatus();
+        launchState = errors ? GraphicsWarning : Prepared;
+        updateLaunchActions();
+    });
+#endif
+}
+
+void of_shaders_failed(void) {
+#if SINNER_PORTABLE
+    dispatch_async(dispatch_get_main_queue(), ^{
+        launchState = GraphicsFailed;
+        updateLaunchActions();
     });
 #endif
 }
@@ -273,6 +293,10 @@ static void padPrefs(void) {
     else [self finish:1];
 }
 - (void)finish:(int)action {
+#if SINNER_PORTABLE
+    // Escape and the quick-load confirmation can also dismiss the sheet.
+    if (_mode == 1 && !canStart()) return;
+#endif
     NSMutableString *text=[NSMutableString string];
     for (NSString *key in _values) {
         if ([key isEqual:@"camera"] || [_initial[key] isEqual:_values[key]]) continue;
@@ -393,7 +417,13 @@ static void padPrefs(void) {
         [_body addArrangedSubview:group(actions)];
         UIButton *load=button(@"Quick Load",@"clock.arrow.circlepath",NO,^{[weak open:6];});
         load.accessibilityIdentifier=@"quickLoad";
-        if (_mode==1) [_body addArrangedSubview:load];
+        if (_mode==1) {
+#if SINNER_PORTABLE
+            playButton=go; menuButton=legacy; quickButton=load;
+            updateLaunchActions();
+#endif
+            [_body addArrangedSubview:load];
+        }
         else {
             UIButton *save=button(@"Quick Save",@"square.and.arrow.down",NO,^{[weak finish:3];});
             save.accessibilityIdentifier=@"quickSave";
