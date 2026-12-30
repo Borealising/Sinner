@@ -151,7 +151,34 @@ static void resetKeyboard(void) {
     SDL_ResetKeyboard();
     SDL_FlushEvent(0x300); // SDL_KEYDOWN
 }
+// SDL pumps the main run loop. A missed display callback never blocks it.
+extern void of_display_tick(double age);
+@interface SinnerDisplayClock : NSObject
+@end
+@implementation SinnerDisplayClock
++ (void)tick:(CADisplayLink *)link {
+    double period=link.targetTimestamp-link.timestamp;
+    of_display_tick(fabs(period-1./60)<.0005 ? CACurrentMediaTime()-link.timestamp : -1);
+}
+@end
+void of_track_display(bool enabled) {
+    static CADisplayLink *link;
+    if (enabled) {
+        UIWindowScene *scene=surface.window.windowScene;
+        enabled=scene && !gear.hidden && scene.activationState==UISceneActivationStateForegroundActive;
+    }
+    if (enabled && !link) {
+        link=[CADisplayLink displayLinkWithTarget:SinnerDisplayClock.class selector:@selector(tick:)];
+        link.preferredFrameRateRange=CAFrameRateRangeMake(60,60,60);
+        [link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+    } else if (!enabled && link) {
+        [link invalidate];
+        link=nil;
+        of_display_tick(-1);
+    }
+}
 void of_pause(void) {
+    of_track_display(false);
     of_release_buttons();
     if(surface) resetKeyboard();
     if(surface && !gear.hidden && !request) request=2;

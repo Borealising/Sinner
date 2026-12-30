@@ -405,14 +405,17 @@ pub fn ipad_options(pump: impl Fn()) -> i32 {
     use std::ffi::{c_char, CStr, CString};
     extern "C" {
         fn of_request() -> i32;
+        fn of_track_display(enabled: bool);
         fn of_present(mode: i32, settings: *const c_char, packs: u32, voices: bool);
         fn of_result() -> i32;
         fn of_changes() -> *const c_char;
     }
     let mode = unsafe { of_request() };
+    let original = choice();
+    let align = mode == 0 && original.pace_smooth() == 60 && !ps2_rt::frame_pacing::PASS.load(Relaxed);
+    unsafe { of_track_display(align); }
     if mode == 0 { return 0; }
     let _audio_pause = ps2_rt::sound::pause_for_menu();
-    let original = choice();
     let text = CString::new(original.text_value()).unwrap();
     let packs = languages().1.iter().fold(languages().0.map_or(0, |l| (l.id() as u32) << 8), |bits, l| bits | 1 << l.id());
     unsafe { of_present(mode, text.as_ptr(), packs, ffx_assets::voices::available()); }

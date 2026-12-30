@@ -1467,6 +1467,60 @@ struct NextValue<'a> {
     alone: (&'static str, &'static str, u32),
 }
 
+// The main run loop publishes the most recent display time. Rendering
+// never waits for a callback, including while SDL is busy pumping events.
+#[cfg(target_os = "ios")]
+static DISPLAY_TIME: std::sync::OnceLock<(std::time::Instant, AtomicU64)> = std::sync::OnceLock::new();
+
+#[cfg(target_os = "ios")]
+#[no_mangle]
+pub extern "C" fn of_display_tick(age: f64) {
+    let now = std::time::Instant::now();
+    let (origin, sample) = DISPLAY_TIME.get_or_init(|| (now, 0.into()));
+    let stamp = if (-0.002..0.050).contains(&age) {
+        let seconds = now.duration_since(*origin).as_secs_f64() - age;
+        (seconds.max(0.0) * 1e6).round() as u64
+    } else { 0 };
+    sample.store(stamp, Ordering::Relaxed);
+}
+
+#[cfg(any(target_os = "ios", test))]
+// Start the next draw just after a refresh. On the M2 iPad Pro this
+// kept ordinary frames away from the alternating short/long display intervals.
+const DISPLAY_PHASE: f64 = 0.001800;
+
+#[cfg(any(target_os = "ios", test))]
+fn ios_display_adjustment(deadline: f64, stamp_us: u64) -> f64 {
+    // Keep the next render near the same point in the panel's cycle.
+    // A stale or invalid sample leaves the normal timer unchanged.
+    let age = deadline - stamp_us as f64 * 1e-6;
+    if stamp_us == 0 || !(0.0..0.080).contains(&age) { return 0.0; }
+    let delta = age - DISPLAY_PHASE;
+    ((delta * 60.0).round() / 60.0 - delta).clamp(-0.00025, 0.00025)
+}
+
+#[cfg(test)]
+#[test]
+fn ios_display_clock_tracks_drift_and_expires() {
+    assert_eq!(ios_display_adjustment(0.020, 0), 0.0);
+    assert_eq!(ios_display_adjustment(1.100, 1_000_000), 0.0);
+    assert_eq!(ios_display_adjustment(1.000, 1_100_000), 0.0);
+    let panel = 1.0 / 59.9655;
+    let mut deadline = 1.0;
+    for i in 0..600 {
+        let tick = (deadline / 0.020_f64).floor() * 0.020;
+        let stamp = ((tick / panel).floor() * panel * 1e6).round() as u64;
+        deadline += 1.0 / 60.0;
+        let adjustment = ios_display_adjustment(deadline, stamp);
+        assert!(adjustment.abs() <= 0.00025);
+        deadline += adjustment;
+        if i > 40 {
+            let phase = deadline - DISPLAY_PHASE;
+            assert!((phase - (phase / panel).round() * panel).abs() < 0.00005);
+        }
+    }
+}
+
 // Longer waits can wake several milliseconds late on iPad. At 60 fps leave
 // a short final wait. Both waits can receive work and use the same deadline.
 #[cfg(any(target_os = "ios", test))]
@@ -1544,6 +1598,14 @@ impl<'a> NextValue<'a> {
             let wanted_value = self.level_step.pace();
             let step = 1.0 / if wanted_value == 0 { 60 } else { wanted_value } as f64;
             self.next_data = if self.next_data + step < now_value { now_value + step } else { self.next_data + step };
+            #[cfg(target_os = "ios")]
+            if self.pace == 60 && wanted_value == 60 {
+                if let Some((origin, sample)) = DISPLAY_TIME.get() {
+                    let deadline = self.depart + std::time::Duration::from_secs_f64(self.next_data);
+                    let elapsed = deadline.saturating_duration_since(*origin).as_secs_f64();
+                    self.next_data += ios_display_adjustment(elapsed, sample.load(Ordering::Relaxed));
+                }
+            }
             let time_value = self.clock.show_value(now_value, self.lag);
             while self.steps_value.len() >= 2 && (time_value >= self.steps_value[1].image.vbl as f64 || self.steps_value.len() > 3) { self.advance_value(); }
             if !self.ready.is_empty() || self.steps_value.len() < 2 { continue; }
