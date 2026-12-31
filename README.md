@@ -2,11 +2,13 @@
 
 Sinner is an experimental iPadOS port of [OpenFayth](https://github.com/mugigi/OpenFayth) for Final Fantasy X. The name comes from Sin.
 
-**[Download the 0.0.7 iPad IPA](https://github.com/Borealising/Sinner/releases/download/v0.0.7/Sinner-0.0.7-iPadOS.ipa)** · [Release notes](https://github.com/Borealising/Sinner/releases/tag/v0.0.7) · [SHA-256](https://github.com/Borealising/Sinner/releases/download/v0.0.7/Sinner-0.0.7-iPadOS.ipa.sha256) · [Setup and signing](ios/ON_DEVICE.md)
+**[Download the 0.0.8 Pre 2 iPad IPA](https://github.com/Borealising/Sinner/releases/download/v0.0.8-pre.2/Sinner-0.0.8-pre.2-iPadOS.ipa)** · [Release notes](https://github.com/Borealising/Sinner/releases/tag/v0.0.8-pre.2) · [SHA-256](https://github.com/Borealising/Sinner/releases/download/v0.0.8-pre.2/Sinner-0.0.8-pre.2-iPadOS.ipa.sha256) · [Setup and signing](https://github.com/Borealising/Sinner/blob/v0.0.8-pre.2/ios/ON_DEVICE.md)
+
+**iPad fullscreen hotfix** · If the picture only filled the left side of the screen or the pause button was off-center, update to Pre 2. Sinner now fits the game view and touch controls to the landscape window and keeps your camera settings.
 
 The **unsigned preview** targets arm64 iPads with iPadOS 17 or later. It needs signing before installation. We tested a developer-signed build on one M2 iPad Pro. Installation through AltStore Classic remains unverified.
 
-0.0.7 adds fixed 1× and 2× render sizes, recovery from unsupported graphics settings, smoother 60 fps timing, adaptive audio buffering and a Quick Load audio fix. See the [iPad test results](ios/TESTING_007.md) and [0.0.6 playthrough](ios/TESTING_006.md).
+[0.0.7](https://github.com/Borealising/Sinner/releases/tag/v0.0.7) added fixed 1× and 2× render sizes, recovery from unsupported graphics settings, smoother 60 fps timing, adaptive audio buffering and a Quick Load audio fix. See the [iPad test results](ios/TESTING_007.md) and [0.0.6 playthrough](ios/TESTING_006.md).
 
 ## Getting started
 
