@@ -4,7 +4,7 @@ Sinner can prepare the game and Metal pipelines on the iPad from one English PAL
 
 ## For players
 
-**[Download the unsigned 0.0.8 Pre 2 IPA](https://github.com/Borealising/Sinner/releases/download/v0.0.8-pre.2/Sinner-0.0.8-pre.2-iPadOS.ipa)** · [Checksum](https://github.com/Borealising/Sinner/releases/download/v0.0.8-pre.2/Sinner-0.0.8-pre.2-iPadOS.ipa.sha256) · [Release notes](https://github.com/Borealising/Sinner/releases/tag/v0.0.8-pre.2)
+**[Download the unsigned 0.0.8 Pre 3 IPA](https://github.com/Borealising/Sinner/releases/download/v0.0.8-pre.3/Sinner-0.0.8-pre.3-iPadOS.ipa)** · [Checksum](https://github.com/Borealising/Sinner/releases/download/v0.0.8-pre.3/Sinner-0.0.8-pre.3-iPadOS.ipa.sha256) · [Release notes](https://github.com/Borealising/Sinner/releases/tag/v0.0.8-pre.3)
 
 The IPA contains the empty app. You can skip the Xcode build steps when using the download. Back up your saves before switching signing methods. A different bundle ID can create a separate installation without your imported game or saves. Keep the old installation until you have checked the new one.
 
@@ -20,6 +20,8 @@ The IPA contains the empty app. You can skip the Xcode build steps when using th
 4. Open Sinner, tap **Choose ISO in Files** and select the ISO. If you updated a previous installation under the same app identifier, **Import existing game.iso** checks the disc already in Documents. Sinner tries a space-saving local clone for this upgrade and can fall back to copying. Keep the app in the foreground as it checks the file. Cancel stops the current import. If setup is interrupted, reopen the app and choose the file again.
 5. The startup panel shows when the Metal shaders are ready. Choose **Play** after setup. Wait through the initial black screen. Press Start to reach the title and select New Game. For a first test on the M2 iPad Pro, try **2×**, 60 fps, bilinear filtering, detailed character models and **Gameplay → Fast-forward → Off**. See the [iPad measurements and limitations](TESTING_007.md).
 
+To pause, tap near the top center and then tap the pause icon. On a controller press **Select** (**−** on Switch). Use the D-pad or left stick to navigate the [Glass pause menu](README.md#glass-pause-menu).
+
 Sinner verifies its installed copy each launch. To choose a replacement, tap **Cancel** during verification and choose another ISO. A new import replaces a previous installation only after validation. The app never writes to the selected original. It stores the imported ISO under Application Support, excluded from backup. Keep your source disc and a separate copy of your saves. The memory card and snapshots stay in the app’s Documents folder, separate from the imported disc. Different bundle IDs have separate data. Deleting the app can remove all of its data.
 
 ## How it works
@@ -30,7 +32,7 @@ This approach costs memory and can take longer to boot than the translated build
 
 ## Building the empty app
 
-Use a fresh source tree in its own parent folder. For 0.0.8 Pre 2, run `git clone --branch v0.0.8-pre.2 https://github.com/Borealising/Sinner.git` and enter the Sinner directory. The [Mac prerequisites](README.md#local-build) still apply to developers preparing the app. Use Python 3.10 or newer and the iOS Rust target. No disc is needed to build this version.
+Use a fresh source tree in its own parent folder. For 0.0.8 Pre 3, run `git clone --branch v0.0.8-pre.3 https://github.com/Borealising/Sinner.git` and enter the Sinner directory. The [Mac prerequisites](README.md#local-build) still apply to developers preparing the app. Use Python 3.10 or newer and the iOS Rust target. No disc is needed to build this version.
 
 For a local, unsigned test package, run the following from the source root.
 
@@ -56,6 +58,8 @@ python3 -B tools/test_portable.py
 python3 tools/generate.py --portable
 cargo test --locked --manifest-path game/Cargo.toml --profile quick -p ffx-dispatch -p ffx-play
 ```
+
+For the Glass menu, pair a physical Switch controller with the iPad. A virtual SDL controller skips UIKit’s extra button events. During play, press **B** and confirm that the game handles it and Glass stays closed. Press **−** to open Glass, navigate with the D-pad, then press **−** on the main panel to resume. Check that a held button causes only one transition. With a keyboard connected, check Escape and F2 separately. The session log identifies pause requests from Select and keyboard shortcuts.
 
 Test setup with a small file, a same-size invalid image, cancellation and a forced restart during import. Verify the previous copy and card survive. Repeat with a valid local file. Start without a snapshot, save at a sphere, quit, reopen and load from the game menu. Test a second device before defining the minimum hardware. A complete playthrough and distribution approval remain open.
 

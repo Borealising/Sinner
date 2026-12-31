@@ -1,0 +1,37 @@
+diff --git a/src/video/uikit/SDL_uikitview.m b/src/video/uikit/SDL_uikitview.m
+index 676fedb..ebf3ce4 100644
+--- a/src/video/uikit/SDL_uikitview.m
++++ b/src/video/uikit/SDL_uikitview.m
+@@ -382,8 +382,9 @@ extern int SDL_AppleTVRemoteOpenedAsJoystick;
+     }
+ #endif
+
+-#ifndef SDL_JOYSTICK_DISABLED
+-    /* Presses from Apple TV remote */
++#if TARGET_OS_TV && !defined(SDL_JOYSTICK_DISABLED)
++    /* Only the TV remote needs keyboard emulation. On iPadOS, a keyless
++       controller press already goes through SDL's game controller driver. */
+     if (!SDL_AppleTVRemoteOpenedAsJoystick) {
+         switch (press.type) {
+         case UIPressTypeUpArrow:
+diff --git a/src/video/uikit/SDL_uikitviewcontroller.m b/src/video/uikit/SDL_uikitviewcontroller.m
+index dee4b19..05d283f 100644
+--- a/src/video/uikit/SDL_uikitviewcontroller.m
++++ b/src/video/uikit/SDL_uikitviewcontroller.m
+@@ -334,7 +334,15 @@ SDL_HideHomeIndicatorHintChanged(void *userdata, const char *name, const char *o
+
+ - (NSArray *)keyCommands
+ {
+-    NSMutableArray *commands = [[NSMutableArray alloc] init];
++    NSMutableArray *commands;
++#if !TARGET_OS_TV
++    /* Controller navigation is not a hardware keyboard shortcut. Real
++       keyboard presses also have a UIKey in the view's presses handler. */
++    if (!SDL_HasGCKeyboard()) {
++        return @[];
++    }
++#endif
++    commands = [[NSMutableArray alloc] init];
+     [commands addObject:[UIKeyCommand keyCommandWithInput:UIKeyInputUpArrow modifierFlags:kNilOptions action:@selector(handleCommand:)]];
+     [commands addObject:[UIKeyCommand keyCommandWithInput:UIKeyInputDownArrow modifierFlags:kNilOptions action:@selector(handleCommand:)]];
+     [commands addObject:[UIKeyCommand keyCommandWithInput:UIKeyInputLeftArrow modifierFlags:kNilOptions action:@selector(handleCommand:)]];

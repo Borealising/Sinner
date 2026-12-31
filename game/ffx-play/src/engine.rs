@@ -610,7 +610,11 @@ impl Thread {
                 let done_value = (images2 - images).max(1) as f64;
                 let ms = start_data.elapsed().as_secs_f64() * 1e3 / done_value;
                 eprintln!("BENCH {name_value}: {ms:.2} ms per frame, including {:.2} ms CPU preparation ({done_value} frames)", (cpu2 - cpu).as_secs_f64() * 1e3 / done_value);
-                if rank == 0 { resume = format!("{ms:.0} {}", crate::ui_text::pick(["ms per frame", "ms per frame", "ms pro Bild", "ms per immagine", "ms por imagen"])); }
+                if rank == 0 {
+                    let unit = crate::ui_text::pick(["ms per frame", "ms per frame", "ms pro Bild", "ms per immagine", "ms por imagen"]);
+                    // Simple scenes such as the logos can take less than one millisecond.
+                    resume = if cfg!(target_os = "ios") { format!("{ms:.2} {unit}") } else { format!("{ms:.0} {unit}") };
+                }
             }
             Ok(())
         })();

@@ -9,7 +9,7 @@ For the portable iPad builds, start with [on-device setup](ON_DEVICE.md). That b
 Use a new folder on an Apple silicon Mac with Xcode, a signed-in development team, an iPad on iPadOS 17 or later, CMake 3.24 or newer, Python 3.9 or later and rustup. Keep the checkout in a dedicated parent directory. The scripts use sibling directories SDL, sdlbuild and apple. Run the following in that parent directory.
 
 ```sh
-git clone --branch v0.0.8-pre.2 https://github.com/Borealising/Sinner.git
+git clone --branch v0.0.8-pre.3 https://github.com/Borealising/Sinner.git
 cd Sinner
 rustup toolchain install 1.100.1 --profile minimal --target aarch64-apple-ios
 export RUSTUP_TOOLCHAIN=1.100.1
@@ -20,7 +20,9 @@ ios/prepare.sh "$ISO"
 ios/install.sh "$ISO"
 ```
 
-Use a dedicated bundle ID. Installation uses automatic development signing with Xcode. Keep the same team and bundle ID for subsequent updates. Once the disc is present, use the following commands to rebuild and install in place.
+Use a dedicated bundle ID. Installation uses automatic development signing with Xcode. Keep the same team and bundle ID for subsequent updates. When an SDL patch changes, rerun `ios/prepare.sh "$ISO"` or `ios/prepare.sh --portable` for your build type before installing. This rebuilds the iPad input code, including the Switch controller fix in build 11.
+
+For ordinary app changes with the disc already installed, rebuild and install in place.
 
 ```sh
 ios/compile.sh
@@ -28,7 +30,25 @@ ios/build.sh
 ios/install.sh
 ```
 
-The app looks for Documents/game.iso. The touch buttons emulate a PS2 pad. Cross confirms and Circle cancels in the English and French PAL versions. Choose Play on the native startup panel. Tap the pause button at the top center to reopen it while playing. Revert discards pending edits. Play or Resume applies them. Game menu opens the original interface for save states and GPU tests. Select still works in the title screen and during a game pause.
+The app looks for Documents/game.iso. Choose **Play** on the startup panel. The touch buttons emulate a PS2 pad. Cross confirms and Circle cancels in the English and French PAL versions.
+
+## Glass pause menu
+
+In 0.0.8 Pre 3 (build 11), the Glass panel handles pause, saves, settings and the graphics test. The game’s own Start button still skips the logos and works in the game. Play and Resume apply pending settings. Revert discards them.
+
+- **Touch** · Tap near the top center to show the pause icon, then tap the icon. It hides after three seconds. This works when the rest of the touch controls are hidden.
+- **Controller** · Press **Select** to open Glass or resume. Use **−** on a Switch controller, **View** on Xbox or **Back** on older controllers. During play, **B** keeps its in-game action. In Glass, Select cancels a confirmation or applies a valid draft in the shortcut editor.
+- **Keyboard** · Escape or F2 opens the panel. Escape goes back in a submenu or resumes from the main panel. Space and the touch Select button retain the original in-game Select action, including battle help.
+
+| Controller | Action in Glass |
+| --- | --- |
+| D-pad or left stick | Move up and down. Use left and right to adjust values or move between adjacent buttons. |
+| A / Cross | Choose, toggle or open a list |
+| B / Circle | Go back, cancel a prompt or resume from the main pause panel |
+| L1 / R1 | Jump five controls |
+| Y / Triangle | Finish editing a shortcut or use Done in a submenu. Revert pending changes on the main panel. |
+
+**Graphics → Run Graphics Test** measures the paused scene offscreen using the active settings. The result is time per frame for that scene. Detailed timings go to session.log. **Controls & Display → Sinner updates** checks public GitHub release metadata on request. Checking on launch is optional and off by default. Installation stays manual.
 
 ## Button shortcuts and optional cheats
 
@@ -53,7 +73,7 @@ In **Graphics → Internal resolution**, select a fixed scale or **Height preset
 | 16:9 | 684 × 416 | 1368 × 832 |
 | Either wide view with Expand vertically | 512 × 416 | 1024 × 832 |
 
-For a full 4:3 iPad screen with a wide camera, choose **16:10** or **16:9** and turn on **Expand vertically (Beta)**. With expansion off, a wide picture leaves space above and below. In either mode, the pause button should sit at the horizontal center of the window at launch and after you return to the app.
+For a full 4:3 iPad screen with a wide camera, choose **16:10** or **16:9** and turn on **Expand vertically (Beta)**. With expansion off, a wide picture leaves space above and below. In either mode the hidden pause target stays centered at the top of the window.
 
 The original pixels are rectangular. A 4:3 scene fills a 4:3 area on the display. Expanded framing keeps the wide camera’s horizontal view and reveals more of the scene above and below. Text, menus, painted backgrounds and movies can use a different size or framing.
 
@@ -63,12 +83,12 @@ The original pixels are rectangular. A 4:3 scene fills a 4:3 area on the display
 
 Choose 4:3, 16:10 or 16:9 under Camera view. Some scripted shots can expose gaps in expanded view. Frame rate selects an interpolation target. Some effects and fast-forward can suspend interpolation. The screen's refresh rate also limits what you see. Graphics includes detailed models and shadows. Controls & Display includes touch opacity, button visibility, fonts and a performance counter. Audio & Language and Gameplay contain the volume, language, speed and balance settings.
 
-Back up progress before updating. From Pause, Quick Save creates a numbered file under Documents/states. Quick Load at startup or during play lists the latest 20 snapshots and asks before replacing the current session. Use only trusted snapshots from the same disc and build. Use in-game save spheres for lasting progress in Documents/memcard0. Keep test progress separate from long-term saves.
+Back up progress before updating. From Pause, Quick Save creates a numbered file under Documents/states. Quick Load at startup or during play shows the newest snapshots first. Choose **Show Older Saves** to see more. Select a snapshot to load it or use **•••** to manage it. Replacing a snapshot requires a live game. Loading, replacing and deleting each require confirmation. The PCSX2 converter only accepts French PAL states and stays unavailable on the English disc. Use only trusted snapshots from the same disc and build. Use in-game save spheres for lasting progress in Documents/memcard0. Keep test progress separate from long-term saves.
 
 ## iPad controls and display
 
-- Drag either analog stick beyond its ring for full travel. Double-tap and hold for L3 or R3. The separate L3/R3 buttons also work. Controls & Display offers automatic hiding with a gamepad or keyboard. The pause button stays visible. Haptic feedback appears on devices that report hardware support.
-- WASD moves the left stick. Arrows control the D-pad. Z, X, C and V map to Square, Cross, Circle and Triangle. Q/E and 1/3 control the shoulders. Return and Space send Start and Select. Escape requests Pause during play and Resume on the main pause panel. Leaving the active scene releases the touch buttons and requests Pause. Losing the active audio output or receiving a system interruption also requests Pause. Choose Resume when you are ready. Opening the pause panel or the alternate game menu holds the buffered sound.
+- Drag either analog stick beyond its ring for full travel. Double-tap and hold for L3 or R3. The separate L3/R3 buttons also work. Controls & Display offers automatic hiding with a gamepad or keyboard. Haptic feedback appears on devices that report hardware support.
+- WASD moves the left stick. Arrows control the D-pad. Z, X, C and V map to Square, Cross, Circle and Triangle. Q/E and 1/3 control the shoulders. Return and Space send Start and Select. Escape requests Pause during play and Resume on the main pause panel. Leaving the active scene releases the touch buttons and requests Pause. Losing the active audio output or receiving a system interruption also requests Pause. Choose Resume when you are ready. The Glass panel holds buffered sound until play resumes.
 - Adaptive audio buffering starts with 180 ms of queued sound and reduces the target to 100 ms during steady play. Turn on **Audio & Language → Extra audio buffering** if you hear gaps. This keeps the 180 ms target. Choose **Resume** to apply the change. Quick Load clears the previous scene’s audio and waits for new sound.
 - Auto resolution is optional. It lowers working resolution under sustained slowdown or serious heat, with the selected resolution as the ceiling. A minute of nominal temperature and steady performance permits a step back up. Auto can reach 416 lines. At that minimum there is no smaller input for FSR 1.
 - With FSR 1 off, choose Bilinear, Crisp, Nearest, Bicubic, Bicubic + Sharpen or MetalFX Spatial on supported devices. Smooth edges is available with Bilinear. MetalFX is experimental. It scales smaller images to the fitted display area and uses bilinear sampling for downscaling. It waits for the engine and MetalFX queues in sequence, which can affect timing. Controls & Display → Retina output enables full panel resolution at a higher GPU cost.

@@ -2,13 +2,13 @@
 
 Sinner is an experimental iPadOS port of [OpenFayth](https://github.com/mugigi/OpenFayth) for Final Fantasy X. The name comes from Sin.
 
-**[Download the 0.0.8 Pre 2 iPad IPA](https://github.com/Borealising/Sinner/releases/download/v0.0.8-pre.2/Sinner-0.0.8-pre.2-iPadOS.ipa)** · [Release notes](https://github.com/Borealising/Sinner/releases/tag/v0.0.8-pre.2) · [SHA-256](https://github.com/Borealising/Sinner/releases/download/v0.0.8-pre.2/Sinner-0.0.8-pre.2-iPadOS.ipa.sha256) · [Setup and signing](https://github.com/Borealising/Sinner/blob/v0.0.8-pre.2/ios/ON_DEVICE.md)
+**[Download the 0.0.8 Pre 3 iPad IPA](https://github.com/Borealising/Sinner/releases/download/v0.0.8-pre.3/Sinner-0.0.8-pre.3-iPadOS.ipa)** · [Release notes](https://github.com/Borealising/Sinner/releases/tag/v0.0.8-pre.3) · [SHA-256](https://github.com/Borealising/Sinner/releases/download/v0.0.8-pre.3/Sinner-0.0.8-pre.3-iPadOS.ipa.sha256) · [Setup and signing](https://github.com/Borealising/Sinner/blob/v0.0.8-pre.3/ios/ON_DEVICE.md)
 
-**iPad fullscreen hotfix** · If the picture only filled the left side of the screen or the pause button was off-center, update to Pre 2. Sinner now fits the game view and touch controls to the landscape window and keeps your camera settings.
+**Pre 3 brings controller navigation to the [Glass pause menu](ios/README.md#glass-pause-menu).** Press **Select** to pause or resume. On a Nintendo Switch controller, use **−**. **B** stays available during play. On the touchscreen, tap near the top center to reveal the pause button, then tap it to open Glass.
 
 The **unsigned preview** targets arm64 iPads with iPadOS 17 or later. It needs signing before installation. We tested a developer-signed build on one M2 iPad Pro. Installation through AltStore Classic remains unverified.
 
-**0.0.8 Pre 1** brings [selected OpenFayth 1.3.6 changes](ios/UPSTREAM.md) to iPad. It fixes Auron’s battle pose with detailed models and reduces work for realistic shadows. Set up [button shortcuts and optional cheats](ios/README.md#button-shortcuts-and-optional-cheats) in the pause panel. Back up your saves before testing.
+Pre 3 includes the Pre 2 landscape fullscreen fix and [selected OpenFayth 1.3.6 changes](ios/UPSTREAM.md) from Pre 1. It fixes Auron’s battle pose with detailed models and reduces work for realistic shadows. Set up [button shortcuts and optional cheats](ios/README.md#button-shortcuts-and-optional-cheats) in the pause panel. Back up your saves before testing.
 
 [0.0.7](https://github.com/Borealising/Sinner/releases/tag/v0.0.7) added fixed 1× and 2× render sizes, recovery from unsupported graphics settings, smoother 60 fps timing, adaptive audio buffering and a Quick Load audio fix. See the [iPad test results](ios/TESTING_007.md) and [0.0.6 playthrough](ios/TESTING_006.md).
 
@@ -20,7 +20,7 @@ The **portable** build lets you prepare the game on your iPad. You need a signed
 2. Keep the app open while it verifies the disc. Sinner prepares the program in memory and builds the Metal pipelines on your iPad. Keep your original image and a separate save backup.
 3. Tap **Play**, wait for the opening logos and press Start to reach the title screen. Choose **New Game** or **Load**.
 
-The download includes the empty app. [Building it from source](ios/ON_DEVICE.md#building-the-empty-app) requires a Mac with Xcode. Independent setup and recovery on another iPad remain a [0.1 goal](https://github.com/Borealising/Sinner/issues/9). Keep disc images, generated programs, signed apps, saves and raw logs private.
+[Building the empty app from source](ios/ON_DEVICE.md#building-the-empty-app) requires a Mac with Xcode. Independent setup and recovery on another iPad remain a [0.1 goal](https://github.com/Borealising/Sinner/issues/9). Keep disc images, generated programs, signed apps, saves and raw logs private.
 
 ## Graphics and text
 
@@ -32,7 +32,7 @@ Fresh settings prefer English when available. Try Original, HD (Cabin) or HD Sli
 
 ## Playing and saving
 
-Tap Pause to change graphics, controls, sound or gameplay settings. If you hear gaps, turn on **Audio & Language → Extra audio buffering**.
+Use the D-pad or left stick in Glass to change graphics, controls, sound or gameplay settings. The highlighted control follows your selection. Choose **Resume** to apply changes. If you hear gaps, turn on **Audio & Language → Extra audio buffering**.
 
 Quick Save creates a new snapshot. Quick Load can reopen a recent snapshot from startup or during play. Use normal save spheres for long-term progress and keep a separate copy of the card and snapshots outside the app. FFX Recomp snapshots use a different format.
 

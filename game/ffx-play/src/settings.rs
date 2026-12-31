@@ -325,7 +325,9 @@ pub const FPS_SIZE: [f32; 2] = [232.0, 20.0];
 /// How to open the menu, shown during the logos. With a keyboard only, F2 opens it at any time.
 pub fn image_hint(keyboard: bool) -> Image {
     use crate::ui_text::{pick, F2, SELECT, START};
-    let text = if keyboard { format!("{F2}  Menu") } else {
+    let text = if cfg!(target_os = "ios") {
+        "Pause  ·  Select on controller or tap top center".to_owned()
+    } else if keyboard { format!("{F2}  Menu") } else {
         pick(["{e}  Menu     En jeu :  {a}  puis  {e}", "{e}  Menu     In game:  {a}  then  {e}", "{e}  Menü     Im Spiel:  {a}  dann  {e}",
             "{e}  Menu     In gioco:  {a}  poi  {e}", "{e}  Menú     En partida:  {a}  y luego  {e}"]).replace("{e}", SELECT).replace("{a}", START)
     };
@@ -527,15 +529,18 @@ mod tests {
 pub extern "C" fn sinner_shortcut_conflict(a: u16, b: u16) -> bool { collide(a, b) }
 
 // UIKit owns its pending edits. Only the game thread may publish a Choice.
-// Reuse the file parser so both menus use identical bounds and persistence.
+// Keep SDL and UIKit responding while the game and its audio are stopped.
 #[cfg(target_os = "ios")]
-pub fn ipad_options(pump: impl Fn()) -> i32 {
+pub fn ipad_options(sdl: &mut crate::Sdl, engine: Option<&crate::engine::Thread>, vbl: u64) -> i32 {
     use std::ffi::{c_char, CStr, CString};
     extern "C" {
         fn of_request() -> i32;
         fn of_track_display(enabled: bool);
         fn of_present(mode: i32, settings: *const c_char, packs: u32, voices: bool,
-                      shortcuts: *const c_char, sigils: i32);
+                      shortcuts: *const c_char, sigils: i32, card_busy: bool, can_measure: bool);
+        fn of_gamepad_available(available: bool);
+        fn of_pad_command(buttons: u16);
+        fn of_show_measurement(text: *const c_char);
         fn of_result() -> i32;
         fn of_changes() -> *const c_char;
     }
@@ -551,13 +556,40 @@ pub fn ipad_options(pump: impl Fn()) -> i32 {
     let sigils = if mode == 2 && crate::engine::active_value() && crate::engine::front_screen().is_none() {
         ffx_rewritten::mods::owned_sigils().map_or(-1, i32::from)
     } else { -1 };
-    unsafe { of_present(mode, text.as_ptr(), packs, ffx_assets::voices::available(), catalogue.as_ptr(), sigils); }
+    let held = sdl.read_pad_gc();
+    let axes = sdl.external_sticks();
+    sdl.glass.enter(held, axes);
+    let can_measure = mode == 2 && engine.is_some() && crate::engine::active_value();
+    unsafe {
+        of_present(mode, text.as_ptr(), packs, ffx_assets::voices::available(), catalogue.as_ptr(),
+                   sigils, ps2_rt::memcard::snapshot_busy(), can_measure);
+    }
     let action = loop {
         let n = unsafe { of_result() };
-        if n != 0 { break n; }
-        pump();
+        if n == 7 {
+            // A measurement stays in the sheet. The engine restores its
+            // settings afterwards and the player's pending edits stay local.
+            let summary = match engine.filter(|_| can_measure) {
+                Some(worker) => worker.measurement(vbl, &|| unsafe { (sdl.f_pump)() })
+                    .unwrap_or_else(|_| "The graphics test could not finish.".into()),
+                None => "Start playing to measure a scene.".into(),
+            };
+            let summary = CString::new(summary).unwrap();
+            unsafe { of_show_measurement(summary.as_ptr()); }
+        } else if n != 0 { break n; }
+        unsafe { (sdl.f_pump)(); }
+        let buttons = sdl.read_pad_gc();
+        let axes = sdl.external_sticks();
+        let pressed = sdl.glass.menu(buttons, axes, std::time::Instant::now());
+        unsafe {
+            of_gamepad_available(!sdl.gc.is_null());
+            if pressed != 0 { of_pad_command(pressed); }
+        }
         std::thread::sleep(std::time::Duration::from_millis(7));
     };
+    let held = sdl.read_pad_gc();
+    let axes = sdl.external_sticks();
+    sdl.glass.leave(held, axes);
     // The Objective-C owner retains this UTF-8 buffer through the next presentation.
     let changes = unsafe { CStr::from_ptr(of_changes()) }.to_string_lossy();
     if !changes.is_empty() {

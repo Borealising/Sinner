@@ -163,6 +163,33 @@ static RESUME: Mutex<Option<PathBuf>> = Mutex::new(None);
 #[cfg(target_os="ios")]
 pub fn take_resume() -> Option<PathBuf> { RESUME.lock().unwrap().take() }
 
+/// Keep the filename and thumbnail rules identical to the other front ends.
+#[cfg(target_os = "ios")]
+#[no_mangle]
+pub extern "C" fn sinner_delete_slot(k: u32) -> bool {
+    !ps2_rt::memcard::snapshot_busy() && delete_value(k as usize).is_ok()
+}
+
+#[cfg(target_os = "ios")]
+pub fn load_selection(import: bool) -> Result<(), String> {
+    use std::ffi::{c_char, CStr};
+    extern "C" {
+        fn of_selected_slot() -> u32;
+        fn of_selected_import() -> *const c_char;
+    }
+    if ps2_rt::memcard::snapshot_busy() { return Err("Card in use".into()); }
+    if !import { return choose(&file_value(unsafe { of_selected_slot() } as usize)); }
+    let ptr = unsafe { of_selected_import() };
+    if ptr.is_null() { return Err("No state selected".into()); }
+    // Only accept an existing regular file in the state's own directory.
+    let name = unsafe { CStr::from_ptr(ptr) }.to_str().map_err(|_| "Invalid filename")?;
+    let path = pcsx2_list().into_iter().find(|p| {
+        p.file_name().and_then(|s| s.to_str()) == Some(name)
+            && p.symlink_metadata().is_ok_and(|m| m.is_file())
+    }).ok_or("Missing PCSX2 state")?;
+    choose(&path)
+}
+
 /// State to resume on game exit; a PCSX2 state is converted first.
 pub fn choose(p: &Path) -> Result<(), String> {
     let ready = if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("p2s")) {

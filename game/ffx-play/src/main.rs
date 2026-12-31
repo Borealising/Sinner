@@ -15,6 +15,8 @@ mod save_states;
 mod launcher;
 mod live_language;
 mod menu;
+#[cfg(any(target_os = "ios", test))]
+mod glass;
 mod gpu;
 mod measurements;
 mod engine;
@@ -168,6 +170,8 @@ struct Sdl {
     gc: *mut c_void,
     /// Counter to look for a gamepad plugged in during play.
     gc_scan: u32,
+    #[cfg(target_os = "ios")]
+    glass: glass::Controller,
     // symbols
     f_poll: FnPollEvent,
     f_keys: FnKeyboardState,
@@ -298,6 +302,8 @@ impl Sdl {
                 win,
                 gc,
                 gc_scan: 0,
+                #[cfg(target_os = "ios")]
+                glass: glass::Controller::default(),
                 f_poll: sym(&lib, b"SDL_PollEvent\0")?,
                 f_keys: sym(&lib, b"SDL_GetKeyboardState\0")?,
                 f_num_joysticks,
@@ -397,15 +403,23 @@ impl Sdl {
             }
         }
         let _ = keys;
-        m |= self.read_pad_gc();
+        let physical = self.read_pad_gc();
+        #[cfg(not(target_os = "ios"))]
+        { m |= physical; }
         #[cfg(target_os="ios")]
         unsafe {
             extern "C" {
                 fn of_gamepad_available(available: bool);
                 fn ios_buttons() -> u16;
+                fn of_pause();
             }
             of_gamepad_available(!self.gc.is_null());
-            m |= ios_buttons();
+            let (buttons, select) = self.glass.play(physical);
+            if select || keys.contains(&SC_ESCAPE) || keys.contains(&SC_F2) {
+                eprintln!("Glass pause requested by {}", if select { "controller Select" } else { "keyboard shortcut" });
+                of_pause();
+            }
+            m |= buttons | ios_buttons();
         }
         m
     }
@@ -434,6 +448,8 @@ impl Sdl {
     /// (0x00..0xff, 0x80 = center), dead zone of about 12%. `None` without a gamepad.
     fn read_sticks(&mut self) -> Option<[u8; 4]> {
         let raw = self.external_sticks();
+        #[cfg(target_os = "ios")]
+        let raw = self.glass.sticks(raw);
         #[cfg(target_os = "ios")]
         {
             extern "C" { fn ios_sticks(bytes: *mut u8) -> bool; }
@@ -701,6 +717,7 @@ fn box_error(msg: &str) {
     }
 }
 
+#[cfg(not(target_os = "ios"))]
 /// Trials: `FFX_MENU_TEST=<vbl>:<keys>` opens the menu at this VBL (H, B, G, D: arrows; f: picture without the menu).
 fn trial_menu(vbl: u64) -> Option<String> {
     static TRIAL: std::sync::LazyLock<Option<(u64, String)>> = std::sync::LazyLock::new(|| {
@@ -753,6 +770,7 @@ struct App {
     /// Settings menu requested: it opens at the next picture finished by the game.
     menu_request: bool,
     /// SELECT has been released since the last time: holding it opens the menu only once.
+    #[cfg(not(target_os = "ios"))]
     select_free: bool,
 }
 
@@ -787,6 +805,7 @@ impl App {
             ppm_dir: std::env::var("FFX_PLAY_PPM_DIR").unwrap_or_else(|_| ".".into()),
             title_t: None, fps: None, measurements_value: Default::default(),
             menu_request: false,
+            #[cfg(not(target_os = "ios"))]
             select_free: false,
             trigger: Default::default(),
             passage: Default::default(),
@@ -821,15 +840,10 @@ impl App {
 
     /// Settings menu. The game waits here, stopped on a finished picture; the engine redraws it at each change.
     /// Returns true if the player quits the game.
+    #[cfg(not(target_os = "ios"))]
     fn menu(&mut self, vbl: u64, speed: &str) -> bool {
         let (Some(sdl), Some(engine_value)) = (self.sdl.as_mut(), self.engine_value.as_ref()) else { return false };
-        #[cfg(target_os = "ios")]
-        let _audio_pause = {
-            extern "C" { fn of_track_display(enabled: bool); }
-            unsafe { of_track_display(false); }
-            ps2_rt::sound::pause_for_menu()
-        };
-        let computer = !cfg!(target_os = "ios") && self.quit_pad.is_none();
+        let computer = self.quit_pad.is_none();
         let mut menu = menu::Menu::new_value(computer, self.pad | BTN_SELECT | BTN_START, engine::front_screen().is_some());
         let (mut quit_value, mut open_value, mut held, mut size_value) = (false, true, 0u32, [0, 0]);
         // Game picture without the menu, for the thumbnail of a save.
@@ -889,6 +903,7 @@ impl App {
     }
 
     /// Trials without a window: plays `buttons_value` in the menu and writes one picture per key (`menu_<n>.ppm`).
+    #[cfg(not(target_os = "ios"))]
     fn trial_menu(&mut self, vbl: u64, buttons_value: &str) {
         let Some(engine_value) = self.engine_value.as_ref() else { return };
         let mut menu = menu::Menu::new_value(true, 0, engine::front_screen().is_some());
@@ -920,27 +935,39 @@ impl App {
         if let Some(sdl) = self.sdl.as_mut() {
             quit = sdl.poll(&mut keys);
             #[cfg(target_os = "ios")]
-            let action = settings::ipad_options(|| unsafe { (sdl.f_pump)() });
+            let sampled = sdl.read_pad(&keys);
+            #[cfg(target_os = "ios")]
+            let action = settings::ipad_options(sdl, self.engine_value.as_ref(), f.stats.vbl);
             #[cfg(target_os = "ios")]
             if action != 0 {
                 // Don't replay pending shortcuts or count time in UIKit toward a scene skip.
                 keys.clear();
                 self.trigger.interrupt();
                 self.passage = Default::default();
+                self.pad = 0;
+                self.sticks = None;
+                self.fps = None;
+            } else {
+                self.pad = sampled;
+                self.sticks = sdl.read_sticks();
             }
             #[cfg(target_os = "ios")]
             match action {
-                2 => self.menu_request = true,
-                3 => { preview = save_states::request_value(save_states::new_value()); save = preview.is_some(); }
-                4 => {
-                    // Unwind generated game calls before replacing CPU, audio and rendering state.
+                3 | 5 => {
                     extern "C" { fn of_selected_slot() -> u32; }
-                    let k = unsafe { of_selected_slot() } as usize;
-                    match save_states::choose(&save_states::file_value(k)) {
+                    let k = if action == 3 { save_states::new_value() } else { (unsafe { of_selected_slot() }) as usize };
+                    preview = save_states::request_value(k);
+                    save = preview.is_some();
+                }
+                4 | 8 => {
+                    // Unwind generated game calls before replacing CPU, audio and rendering state.
+                    match save_states::load_selection(action == 8) {
                         Ok(()) => { self.quit=true; act.quit=true; return; }
-                        Err(_) => save_states::announce("Quick save unavailable or damaged".to_owned()),
+                        Err(_) if action == 8 => save_states::announce("Unsupported or damaged PCSX2 state"),
+                        Err(_) => save_states::announce("Quick save unavailable or damaged"),
                     }
                 }
+                6 => quit = true,
                 _ => {}
             }
             for sc in &keys {
@@ -948,31 +975,33 @@ impl App {
                     SC_F1 => toggle = true,
                     SC_F5 => save = true,
                     SC_F6 => { save_states::request_value(save_states::new_value()); save = true; }
+                    #[cfg(not(target_os = "ios"))]
                     SC_F11 => sdl.full_toggle_screen(),
+                    #[cfg(not(target_os = "ios"))]
                     SC_F2 => self.menu_request = true,
                     #[cfg(not(target_os = "ios"))]
                     SC_ESCAPE => quit = true,
-                    #[cfg(target_os = "ios")]
-                    SC_ESCAPE => {
-                        extern "C" { fn of_pause(); }
-                        unsafe { of_pause(); }
-                    }
                     _ => {}
                 }
             }
-            let before_value = self.pad;
-            self.pad = sdl.read_pad(&keys);
-            self.sticks = sdl.read_sticks();
-            // SELECT is used by the game itself (help in battle): while playing, it opens the menu during the pause or with START held only.
-            if self.pad & !before_value & BTN_SELECT != 0 && (self.pad & BTN_START != 0 || engine::game_in_pause()) { self.menu_request = true; }
-            if self.menu_request { self.pad &= !BTN_SELECT; }
+            #[cfg(not(target_os = "ios"))]
+            {
+                let before_value = self.pad;
+                self.pad = sdl.read_pad(&keys);
+                self.sticks = sdl.read_sticks();
+                // Elsewhere SELECT opens the menu in a game pause or with START held.
+                if self.pad & !before_value & BTN_SELECT != 0 && (self.pad & BTN_START != 0 || engine::game_in_pause()) { self.menu_request = true; }
+                if self.menu_request { self.pad &= !BTN_SELECT; }
+            }
         }
-        // Where the game cannot be paused (logos, title screen, cutscenes, films), SELECT alone opens our menu. START stays
-        // the game's own button: it skips the logos and leaves the title screen. Cross skips the logos too.
+        // START stays with the game. On other platforms SELECT alone also
+        // opens the menu at the logos, title screen, cutscenes and films.
         let front = if engine::active_value() { engine::front_screen() } else { None };
         // Phones and handhelds show or have the buttons themselves.
         engine::KEYBOARD_ONLY.store(!cfg!(target_os = "ios") && self.quit_pad.is_none() && self.sdl.as_ref().is_some_and(|s| s.gc.is_null()), std::sync::atomic::Ordering::Relaxed);
+        #[cfg(not(target_os = "ios"))]
         let select_free = std::mem::replace(&mut self.select_free, self.pad & BTN_SELECT == 0);
+        #[cfg(not(target_os = "ios"))]
         if self.pad & BTN_SELECT != 0 && select_free && engine::active_value() && !engine::game_in_pause() && (front.is_some() || engine::scene_in_course() != settings::Scene::Player) {
             self.menu_request = true;
             self.pad &= !BTN_SELECT;
@@ -1013,6 +1042,7 @@ impl App {
         if ps2_rt::frame_pacing::PASS.swap(pass, std::sync::atomic::Ordering::Relaxed) != pass { eprintln!("MODS vbl {}: scene skip {}", f.stats.vbl, if pass { "on".into() } else { format!("off ({})", engine::reason_stop()) }); }
         if fired == Some(settings::Fired::Speed) { let (shown, log) = settings::toggle_speed(); eprintln!("MODS vbl {}: {log}", f.stats.vbl); save_states::announce(shown); }
         // Two seconds of SELECT + START: the only exit of a console without keyboard.
+        #[cfg(not(target_os = "ios"))]
         if let Some(n) = self.quit_pad.as_mut() {
             const OUTPUT: u16 = BTN_SELECT | BTN_START;
             *n = if self.pad & OUTPUT == OUTPUT { *n + 1 } else { 0 };
@@ -1056,12 +1086,15 @@ impl App {
             if frontend::stats_stdout() { println!("PERF vbl={vbl} fps={:.0} speed={:.0}% gpu={} cpu={:.0}% ram={}MB", self.fps.map_or(0.0, |f| f.2), f.stats.speed_pct, self.measurements_value.gpu.map_or("?".into(), |g| format!("{g}%")), self.measurements_value.cpu, self.measurements_value.ram); }
         }
         let speed = format!("{:.0} FPS  GPU {} %  CPU {:.0} %  RAM {} {}", self.fps.map_or(0.0, |f| f.2), self.measurements_value.gpu.map_or("?".into(), |g| g.to_string()), self.measurements_value.cpu, self.measurements_value.ram, ui_text::megabytes());
+        #[cfg(not(target_os = "ios"))]
         let finished = self.engine_value.as_ref().is_some_and(|m| m.image_finished());
         let sending = self.engine_value
             .get_or_insert_with(|| engine::Thread::start_value(sdl.and_then(|s| engine::display_value(&s.lib, s.win))))
             .image(vbl, ppm, size_value, &speed, &pump);
         if let Err(e) = sending { fatal(format!("the graphics engine stopped: {e}. Update your graphics driver. To report the problem, keep logs (keep_logs=1 in openfayth.ini) and attach the last one.")); }
+        #[cfg(not(target_os = "ios"))]
         if let Some(buttons_value) = trial_menu(vbl) { self.trial_menu(vbl, &buttons_value); }
+        #[cfg(not(target_os = "ios"))]
         if self.menu_request && finished {
             self.menu_request = false;
             quit |= self.menu(vbl, &speed);
