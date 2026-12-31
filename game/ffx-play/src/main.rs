@@ -1271,7 +1271,7 @@ fn main() {
         let mut pc=entry;
         loop {
             dispatch::call(&mut c,pc);
-            let Some(path)=save_states::take_resume() else { break };
+            let Some((path, data))=save_states::take_resume() else { break };
             // Freeze the previous timeline while replacing the IOP.
             let _restore_pause = ps2_rt::sound::pause_for_menu();
             // Stop the renderer before overwriting RAM. Keep the SDL window and
@@ -1285,7 +1285,7 @@ fn main() {
             c.steps_left=u64::MAX/2;
             ps2_rt::frame_pacing::PASS.store(false,std::sync::atomic::Ordering::Relaxed);
             ffx_rewritten::mods::reset_sigils();
-            if let Err(err)=c.snapshot_load(&path.to_string_lossy()) {
+            if let Err(err)=c.snapshot_load_bytes(&path.to_string_lossy(), &data) {
                 fatal(format!("Quick load failed: {err}"));
             }
             ps2_rt::sound::discard_previous_timeline();

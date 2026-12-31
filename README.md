@@ -2,13 +2,13 @@
 
 Sinner is an experimental iPadOS port of [OpenFayth](https://github.com/mugigi/OpenFayth) for Final Fantasy X. The name comes from Sin.
 
-**[Download the 0.0.8 Pre 3 iPad IPA](https://github.com/Borealising/Sinner/releases/download/v0.0.8-pre.3/Sinner-0.0.8-pre.3-iPadOS.ipa)** · [Release notes](https://github.com/Borealising/Sinner/releases/tag/v0.0.8-pre.3) · [SHA-256](https://github.com/Borealising/Sinner/releases/download/v0.0.8-pre.3/Sinner-0.0.8-pre.3-iPadOS.ipa.sha256) · [Setup and signing](https://github.com/Borealising/Sinner/blob/v0.0.8-pre.3/ios/ON_DEVICE.md)
+**[Download the 0.0.8 iPad IPA](https://github.com/Borealising/Sinner/releases/download/v0.0.8/Sinner-0.0.8-iPadOS.ipa)** · [Release notes](https://github.com/Borealising/Sinner/releases/tag/v0.0.8) · [SHA-256](https://github.com/Borealising/Sinner/releases/download/v0.0.8/Sinner-0.0.8-iPadOS.ipa.sha256) · [Setup and signing](https://github.com/Borealising/Sinner/blob/v0.0.8/ios/ON_DEVICE.md)
 
-**Pre 3 brings controller navigation to the [Glass pause menu](ios/README.md#glass-pause-menu).** Press **Select** to pause or resume. On a Nintendo Switch controller, use **−**. **B** stays available during play. On the touchscreen, tap near the top center to reveal the pause button, then tap it to open Glass.
+**0.0.8 brings controller navigation to the [Glass pause menu](ios/README.md#glass-pause-menu).** Press **Select** to pause or resume. On a Nintendo Switch controller, use **−**. **B** stays available during play. On the touchscreen, tap near the top center to reveal the pause button, then tap it to open Glass.
 
 The **unsigned preview** targets arm64 iPads with iPadOS 17 or later. It needs signing before installation. We tested a developer-signed build on one M2 iPad Pro. Installation through AltStore Classic remains unverified.
 
-Pre 3 includes the Pre 2 landscape fullscreen fix and [selected OpenFayth 1.3.6 changes](ios/UPSTREAM.md) from Pre 1. It fixes Auron’s battle pose with detailed models and reduces work for realistic shadows. Set up [button shortcuts and optional cheats](ios/README.md#button-shortcuts-and-optional-cheats) in the pause panel. Back up your saves before testing.
+This release includes the landscape fullscreen fix and [selected OpenFayth 1.3.6 changes](ios/UPSTREAM.md) from Pre 1. It fixes Auron’s battle pose with detailed models and reduces work for realistic shadows. Set up [button shortcuts and optional cheats](ios/README.md#button-shortcuts-and-optional-cheats) in the pause panel. Back up your saves before testing.
 
 [0.0.7](https://github.com/Borealising/Sinner/releases/tag/v0.0.7) added fixed 1× and 2× render sizes, recovery from unsupported graphics settings, smoother 60 fps timing, adaptive audio buffering and a Quick Load audio fix. See the [iPad test results](ios/TESTING_007.md) and [0.0.6 playthrough](ios/TESTING_006.md).
 
@@ -36,7 +36,7 @@ Use the D-pad or left stick in Glass to change graphics, controls, sound or game
 
 Quick Save creates a new snapshot. Quick Load can reopen a recent snapshot from startup or during play. Use normal save spheres for long-term progress and keep a separate copy of the card and snapshots outside the app. FFX Recomp snapshots use a different format.
 
-On a 12.9-inch M2 iPad Pro, [the 0.0.6 playthrough](ios/TESTING_006.md) reached the **Great Hall in Kilika Temple** from New Game. Saves reopened after in-place updates. Luca, the Blitzball tournament and the rest of the story remain untested. See the [roadmap](ios/ROADMAP.md) for the 0.0.8 story test and remaining 0.1 checks.
+The [0.0.8 test report](ios/TESTING_008.md) covers the Kilika trials, the required Blitzball match in Luca and Quick Load checks. Development builds used scripted inputs and separate saves. The [0.1 roadmap](ios/ROADMAP.md) tracks the full iPad playthrough and installation checks still ahead.
 
 ## Origin
 

@@ -9,7 +9,7 @@ For the portable iPad builds, start with [on-device setup](ON_DEVICE.md). That b
 Use a new folder on an Apple silicon Mac with Xcode, a signed-in development team, an iPad on iPadOS 17 or later, CMake 3.24 or newer, Python 3.9 or later and rustup. Keep the checkout in a dedicated parent directory. The scripts use sibling directories SDL, sdlbuild and apple. Run the following in that parent directory.
 
 ```sh
-git clone --branch v0.0.8-pre.3 https://github.com/Borealising/Sinner.git
+git clone --branch v0.0.8 https://github.com/Borealising/Sinner.git
 cd Sinner
 rustup toolchain install 1.100.1 --profile minimal --target aarch64-apple-ios
 export RUSTUP_TOOLCHAIN=1.100.1
@@ -34,7 +34,7 @@ The app looks for Documents/game.iso. Choose **Play** on the startup panel. The 
 
 ## Glass pause menu
 
-In 0.0.8 Pre 3 (build 11), the Glass panel handles pause, saves, settings and the graphics test. The game’s own Start button still skips the logos and works in the game. Play and Resume apply pending settings. Revert discards them.
+In 0.0.8 (build 12), the Glass panel handles pause, saves, settings and the graphics test. The game’s own Start button still skips the logos and works in the game. Play and Resume apply pending settings. Revert discards them.
 
 - **Touch** · Tap near the top center to show the pause icon, then tap the icon. It hides after three seconds. This works when the rest of the touch controls are hidden.
 - **Controller** · Press **Select** to open Glass or resume. Use **−** on a Switch controller, **View** on Xbox or **Back** on older controllers. During play, **B** keeps its in-game action. In Glass, Select cancels a confirmation or applies a valid draft in the shortcut editor.
@@ -83,7 +83,7 @@ The original pixels are rectangular. A 4:3 scene fills a 4:3 area on the display
 
 Choose 4:3, 16:10 or 16:9 under Camera view. Some scripted shots can expose gaps in expanded view. Frame rate selects an interpolation target. Some effects and fast-forward can suspend interpolation. The screen's refresh rate also limits what you see. Graphics includes detailed models and shadows. Controls & Display includes touch opacity, button visibility, fonts and a performance counter. Audio & Language and Gameplay contain the volume, language, speed and balance settings.
 
-Back up progress before updating. From Pause, Quick Save creates a numbered file under Documents/states. Quick Load at startup or during play shows the newest snapshots first. Choose **Show Older Saves** to see more. Select a snapshot to load it or use **•••** to manage it. Replacing a snapshot requires a live game. Loading, replacing and deleting each require confirmation. The PCSX2 converter only accepts French PAL states and stays unavailable on the English disc. Use only trusted snapshots from the same disc and build. Use in-game save spheres for lasting progress in Documents/memcard0. Keep test progress separate from long-term saves.
+Back up progress before updating. Quick Load now checks the header, memory sizes and block layout before closing a live session. A structurally valid file can still contain incompatible game data. From Pause, Quick Save creates a numbered file under Documents/states. Quick Load at startup or during play shows the newest snapshots first. Choose **Show Older Saves** to see more. Select a snapshot to load it or use **•••** to manage it. Replacing a snapshot requires a live game. Loading, replacing and deleting each require confirmation. The PCSX2 converter only accepts French PAL states and stays unavailable on the English disc. Use only trusted snapshots from the same disc and build. Use in-game save spheres for lasting progress in Documents/memcard0. Keep test progress separate from long-term saves.
 
 ## iPad controls and display
 

@@ -158,10 +158,16 @@ pub fn suit() {
     });
 }
 
+#[cfg(not(target_os = "ios"))]
 static RESUME: Mutex<Option<PathBuf>> = Mutex::new(None);
 
+#[cfg(target_os = "ios")]
+type Prepared = (PathBuf, Vec<u8>);
+#[cfg(target_os = "ios")]
+static RESUME: Mutex<Option<Prepared>> = Mutex::new(None);
+
 #[cfg(target_os="ios")]
-pub fn take_resume() -> Option<PathBuf> { RESUME.lock().unwrap().take() }
+pub fn take_resume() -> Option<Prepared> { RESUME.lock().unwrap().take() }
 
 /// Keep the filename and thumbnail rules identical to the other front ends.
 #[cfg(target_os = "ios")]
@@ -190,6 +196,27 @@ pub fn load_selection(import: bool) -> Result<(), String> {
     choose(&path)
 }
 
+/// Read once, while the active session can still reject the load. A file
+/// edited, replaced or removed in Files later cannot change what we restore.
+#[cfg(any(target_os = "ios", test))]
+fn read_for_resume(path: &Path) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    let meta = path.symlink_metadata().map_err(|e| e.to_string())?;
+    let len = meta.len();
+    if !meta.is_file() || !(32 * 1024 * 1024..=256 * 1024 * 1024).contains(&len) {
+        return Err("Invalid save file".into());
+    }
+    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let mut data = Vec::new();
+    data.try_reserve_exact(len as usize + 1).map_err(|_| "Not enough memory for Quick Load")?;
+    file.take(len + 1).read_to_end(&mut data).map_err(|e| e.to_string())?;
+    if data.len() as u64 != len {
+        return Err("Save file changed during Quick Load".into());
+    }
+    ps2_rt::snapshot::validate_layout(&data).map_err(|_| "Damaged or incompatible save file")?;
+    Ok(data)
+}
+
 /// State to resume on game exit; a PCSX2 state is converted first.
 pub fn choose(p: &Path) -> Result<(), String> {
     let ready = if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("p2s")) {
@@ -198,20 +225,10 @@ pub fn choose(p: &Path) -> Result<(), String> {
         s
     } else { p.to_path_buf() };
     #[cfg(target_os = "ios")]
-    {
-        // Reject mismatched or truncated snapshots before leaving the active session.
-        use std::io::Read;
-        let meta = std::fs::symlink_metadata(&ready).map_err(|e| e.to_string())?;
-        if !meta.is_file() || !(32*1024*1024..=256*1024*1024).contains(&meta.len()) {
-            return Err("invalid save file".into());
-        }
-        let mut header = [0; 24];
-        std::fs::File::open(&ready).and_then(|mut f| f.read_exact(&mut header)).map_err(|e| e.to_string())?;
-        if header[..8] != ps2_rt::snapshot::MAGIC || header[8..12] != ps2_rt::snapshot::VERSION.to_le_bytes()
-            || header[16..24] != meta.len().to_le_bytes() {
-            return Err("damaged file".into());
-        }
-    }
+    let ready = {
+        let bytes = read_for_resume(&ready)?;
+        (ready, bytes)
+    };
     #[cfg(not(target_os = "ios"))]
     if !std::fs::read(&ready).is_ok_and(|d| d.starts_with(b"FFXSNAP\0") && d.get(16..24).is_some_and(|t| t == (d.len() as u64).to_le_bytes())) { return Err("damaged file".into()); }
     *RESUME.lock().unwrap() = Some(ready);
@@ -220,6 +237,9 @@ pub fn choose(p: &Path) -> Result<(), String> {
 
 /// All at the end of the program: relaunches it on the chosen state. Only returns if there is none, or if the relaunch fails.
 pub fn relaunch() {
+    #[cfg(target_os = "ios")]
+    let Some((p, _)) = take_resume() else { return };
+    #[cfg(not(target_os = "ios"))]
     let Some(p) = RESUME.lock().unwrap().take() else { return };
     #[cfg(any(target_os = "android", target_os = "ios"))]
     {
@@ -268,6 +288,43 @@ mod tests {
         for f in ["state_0.ffxsnap", "state_07.ffxsnap", "state_3.ppm", "state_x.ffxsnap", "other.ffxsnap"] { assert_eq!(number_value(Path::new(f)), None); }
         let a = new_value();
         assert_eq!(new_value(), a + 1); // the first one is not written yet
+    }
+
+    #[test]
+    fn quick_load_keeps_checked_bytes_and_rejects_bad_files() {
+        use std::fs;
+        let _only = TRIAL_FOLDER.lock().unwrap();
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("sinner-resume-{}-{unique}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let file = dir.join("state_1.ffxsnap");
+        assert!(read_for_resume(&dir).is_err());
+        assert!(read_for_resume(&file).is_err());
+        fs::write(&file, b"short").unwrap();
+        assert!(read_for_resume(&file).is_err());
+        fs::File::create(&file).unwrap().set_len(256 * 1024 * 1024 + 1).unwrap();
+        assert!(read_for_resume(&file).is_err());
+
+        ps2_rt::Ctx::new().snapshot_save(file.to_str().unwrap()).unwrap();
+        #[cfg(unix)]
+        {
+            let link = dir.join("state_2.ffxsnap");
+            std::os::unix::fs::symlink(&file, &link).unwrap();
+            assert!(read_for_resume(&link).is_err());
+            fs::remove_file(link).unwrap();
+        }
+        let bytes = read_for_resume(&file).unwrap();
+        use std::io::{Seek, SeekFrom, Write};
+        let mut edited = fs::OpenOptions::new().write(true).open(&file).unwrap();
+        edited.seek(SeekFrom::Start(12)).unwrap();
+        edited.write_all(&[0; 4]).unwrap();
+        drop(edited);
+        assert!(read_for_resume(&file).is_err());
+        fs::remove_file(&file).unwrap();
+        fs::remove_dir(dir).unwrap();
+        // The file has gone away but the selected buffer is still intact.
+        ps2_rt::snapshot::validate_layout(&bytes).unwrap();
     }
 
     #[test]

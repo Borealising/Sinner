@@ -206,7 +206,7 @@ impl<'a> R<'a> {
         Ok(u64::from_le_bytes(self.take(8)?.try_into().unwrap()))
     }
     pub fn usize(&mut self) -> io::Result<usize> {
-        Ok(self.u64()? as usize)
+        usize::try_from(self.u64()?).map_err(|_| inv("snapshot length overflow".into()))
     }
     pub fn f32(&mut self) -> io::Result<f32> {
         Ok(f32::from_bits(self.u32()?))
@@ -487,6 +487,101 @@ fn read_opt_pair(r: &mut R) -> io::Result<Option<(u32, u32)>> {
     } else {
         Ok(None)
     }
+}
+
+/// Check the file structure without mutating CPU, audio, graphics or card state.
+/// This is a framing check, not a checksum of the individual payloads. The
+/// caller can keep these bytes until the renderer is ready to restore them.
+pub fn validate_layout(data: &[u8]) -> io::Result<usize> {
+    if data.len() < HEADER_LEN {
+        return Err(inv(format!("snapshot too short ({} bytes)", data.len())));
+    }
+    let hdr = &data[..HEADER_LEN];
+    if hdr[0..8] != MAGIC {
+        return Err(inv(format!(
+            "invalid magic {:?} (expected \"FFXSNAP\")",
+            String::from_utf8_lossy(&hdr[0..8])
+        )));
+    }
+    let rd32 = |o: usize| u32::from_le_bytes(hdr[o..o + 4].try_into().unwrap());
+    let rd64 = |o: usize| u64::from_le_bytes(hdr[o..o + 8].try_into().unwrap());
+    let ver = rd32(8);
+    if ver != VERSION {
+        return Err(inv(format!(
+            "version {} not supported (this runtime reads version {})",
+            ver, VERSION
+        )));
+    }
+    if rd32(12) != ENDIAN_MARK {
+        return Err(inv("invalid byte marker (file from another machine?)".into()));
+    }
+    let total = rd64(16);
+    if total != data.len() as u64 {
+        return Err(inv(format!(
+            "total size {} in header, file of {} bytes",
+            total,
+            data.len()
+        )));
+    }
+    if rd32(24) as usize != RAM_SIZE {
+        return Err(inv(format!(
+            "unexpected RDRAM size {} (runtime: {})",
+            rd32(24),
+            RAM_SIZE
+        )));
+    }
+    if rd32(28) as usize != SPR_SIZE {
+        return Err(inv(format!(
+            "unexpected scratchpad size {} (runtime: {})",
+            rd32(28),
+            SPR_SIZE
+        )));
+    }
+    if rd32(32) as usize != VRAM_SIZE {
+        return Err(inv(format!(
+            "unexpected VRAM size {} (runtime: {})",
+            rd32(32),
+            VRAM_SIZE
+        )));
+    }
+    let nblocks = rd32(36) as usize;
+
+    let mut r = R::new(&data[HEADER_LEN..]);
+    let required = [b"CORE", b"RAM ", b"IO  ", b"VU0 ", b"VU1S", b"VIF1", b"GS  ", b"GLOB"];
+    for tag in required {
+        let body = expect_block(&mut r, tag)?;
+        match tag {
+            b"RAM " => expect_len(tag, body, RAM_SIZE + SPR_SIZE)?,
+            b"IO  " => {
+                let mut io = R::new(body);
+                let entries = io.u64()?;
+                if io.remaining() % 8 != 0 || entries != (io.remaining() / 8) as u64 {
+                    return Err(inv("invalid IO entry count".into()));
+                }
+            }
+            b"GLOB" => expect_len(tag, body, 6 * 8 + 2 * 4)?,
+            _ if body.is_empty() => return Err(inv("empty required block".into())),
+            _ => {}
+        }
+    }
+
+    // A state made before IOP startup can omit the audio blocks. PCSX2
+    // imports can include SONP and omit ALRM. Keep the loader order.
+    let mut count = required.len() + 1; // include END
+    for tag in [b"SPU2", b"IOPE", b"SONN", b"SONP", b"PADM", b"ALRM"] {
+        if r.b[r.o..].starts_with(tag) {
+            expect_block(&mut r, tag)?;
+            count += 1;
+        }
+    }
+    expect_len(b"END ", expect_block(&mut r, b"END ")?, 0)?;
+    if r.remaining() != 0 {
+        return Err(inv("trailing data after END".into()));
+    }
+    if count != nblocks {
+        return Err(inv(format!("expected {nblocks} blocks, found {count}")));
+    }
+    Ok(count)
 }
 
 // --------------------------------------------------------------------- Ctx
@@ -825,6 +920,13 @@ impl Ctx {
     /// file) leaves the context partly written: the caller must
     /// stop execution, as `ffx-run` does.
     pub fn snapshot_load(&mut self, path: &str) -> io::Result<()> {
+        self.snapshot_load_bytes(path, &std::fs::read(path)?)
+    }
+
+    /// Restore from the same immutable buffer that the front end checked.
+    /// The path is only used for diagnostics. As with snapshot_load, a
+    /// payload decoding error after layout validation can be destructive.
+    pub fn snapshot_load_bytes(&mut self, path: &str, data: &[u8]) -> io::Result<()> {
         self.lle_join_up();
         // VIF1/VU1/GS state: owned by the GS thread (FFX_MTVU); the queue is
         // drained before overwriting the state, and nothing is sent from here.
@@ -835,61 +937,8 @@ impl Ctx {
                 "FFX_SCHED_FIX=3: snapshot refused (host thread stacks cannot be saved)",
             ));
         }
-        let data = std::fs::read(path)?;
-        if data.len() < HEADER_LEN {
-            return Err(inv(format!("snapshot too short ({} bytes)", data.len())));
-        }
-        let hdr = &data[..HEADER_LEN];
-        if hdr[0..8] != MAGIC {
-            return Err(inv(format!(
-                "invalid magic {:?} (expected \"FFXSNAP\")",
-                String::from_utf8_lossy(&hdr[0..8])
-            )));
-        }
-        let rd32 = |o: usize| u32::from_le_bytes(hdr[o..o + 4].try_into().unwrap());
-        let rd64 = |o: usize| u64::from_le_bytes(hdr[o..o + 8].try_into().unwrap());
-        let ver = rd32(8);
-        if ver != VERSION {
-            return Err(inv(format!(
-                "version {} not supported (this runtime reads version {})",
-                ver, VERSION
-            )));
-        }
-        if rd32(12) != ENDIAN_MARK {
-            return Err(inv("invalid byte marker (file from another machine?)".into()));
-        }
-        let total = rd64(16) as usize;
-        if total != data.len() {
-            return Err(inv(format!(
-                "total size {} in header, file of {} bytes",
-                total,
-                data.len()
-            )));
-        }
-        if rd32(24) as usize != RAM_SIZE {
-            return Err(inv(format!(
-                "unexpected RDRAM size {} (runtime: {})",
-                rd32(24),
-                RAM_SIZE
-            )));
-        }
-        if rd32(28) as usize != SPR_SIZE {
-            return Err(inv(format!(
-                "unexpected scratchpad size {} (runtime: {})",
-                rd32(28),
-                SPR_SIZE
-            )));
-        }
-        if rd32(32) as usize != VRAM_SIZE {
-            return Err(inv(format!(
-                "unexpected VRAM size {} (runtime: {})",
-                rd32(32),
-                VRAM_SIZE
-            )));
-        }
-        let nblocks = rd32(36) as usize;
+        let nblocks = validate_layout(data)?;
 
-        // Read into a temporary context: `self` is only replaced at the end.
         let mut r = R::new(&data[HEADER_LEN..]);
 
         // ---- CORE

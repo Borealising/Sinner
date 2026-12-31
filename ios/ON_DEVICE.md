@@ -4,7 +4,7 @@ Sinner can prepare the game and Metal pipelines on the iPad from one English PAL
 
 ## For players
 
-**[Download the unsigned 0.0.8 Pre 3 IPA](https://github.com/Borealising/Sinner/releases/download/v0.0.8-pre.3/Sinner-0.0.8-pre.3-iPadOS.ipa)** · [Checksum](https://github.com/Borealising/Sinner/releases/download/v0.0.8-pre.3/Sinner-0.0.8-pre.3-iPadOS.ipa.sha256) · [Release notes](https://github.com/Borealising/Sinner/releases/tag/v0.0.8-pre.3)
+**[Download the unsigned 0.0.8 IPA](https://github.com/Borealising/Sinner/releases/download/v0.0.8/Sinner-0.0.8-iPadOS.ipa)** · [Checksum](https://github.com/Borealising/Sinner/releases/download/v0.0.8/Sinner-0.0.8-iPadOS.ipa.sha256) · [Release notes](https://github.com/Borealising/Sinner/releases/tag/v0.0.8)
 
 The IPA contains the empty app. You can skip the Xcode build steps when using the download. Back up your saves before switching signing methods. A different bundle ID can create a separate installation without your imported game or saves. Keep the old installation until you have checked the new one.
 
@@ -32,7 +32,7 @@ This approach costs memory and can take longer to boot than the translated build
 
 ## Building the empty app
 
-Use a fresh source tree in its own parent folder. For 0.0.8 Pre 3, run `git clone --branch v0.0.8-pre.3 https://github.com/Borealising/Sinner.git` and enter the Sinner directory. The [Mac prerequisites](README.md#local-build) still apply to developers preparing the app. Use Python 3.10 or newer and the iOS Rust target. No disc is needed to build this version.
+Use a fresh source tree in its own parent folder. For 0.0.8, run `git clone --branch v0.0.8 https://github.com/Borealising/Sinner.git` and enter the Sinner directory. The [Mac prerequisites](README.md#local-build) still apply to developers preparing the app. Use Python 3.10 or newer and the iOS Rust target. No disc is needed to build this version.
 
 For a local, unsigned test package, run the following from the source root.
 
