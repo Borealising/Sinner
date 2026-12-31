@@ -128,11 +128,33 @@ static NSArray *deviceKeys(void) {
     return @[@"hideButtons",@"padOpacity",@"showSticks",@"hapticTouch",@"hideGamepad",@"hideKeyboard",@"autoScale",@"displayFilter",@"retinaOutput",@"nativeText",@"extraAudioBuffer"];
 }
 static BOOL automatic,retinaOutput;
-// SDL's cached window size may still reflect the portrait launch orientation.
-// Use the active Metal view after layout. Called from the main (game) thread.
+// SDL installs the Metal view as the window's root. Its frame can still be
+// portrait after a landscape launch. Repair the view itself, so the drawable,
+// the pause button and touch input all share the same coordinate space.
+void of_sync_window(UIWindowScene *scene) {
+    UIWindow *window=surface.window;
+    if (!scene || window.windowScene!=scene || window.rootViewController.viewIfLoaded!=surface) return;
+    if (!surface.superview || !CGAffineTransformIsIdentity(surface.transform)) return;
+    CGRect bounds=window.bounds;
+    if (CGRectIsEmpty(bounds)) return;
+    CGRect frame=[window convertRect:bounds toView:surface.superview];
+    if (!CGRectEqualToRect(surface.frame,frame)) {
+        surface.frame=frame;
+        [surface setNeedsLayout];
+        [surface layoutIfNeeded];
+    }
+    fprintf(stderr,"DISPLAY window %.0fx%.0f Metal %.0fx%.0f\n",
+            bounds.size.width,bounds.size.height,surface.bounds.size.width,surface.bounds.size.height);
+}
+
+// The game runs on the main thread. A late SDL keyboard or fullscreen
+// update can also change the view outside the scene delegate callbacks.
 void of_window(int *w,int *h) {
-    if(!surface || !surface.window) return;
-    CGFloat scale=retinaOutput?surface.window.windowScene.screen.scale:1;
+    UIWindow *window=surface.window;
+    if(!window) return;
+    if (!CGSizeEqualToSize(surface.bounds.size,window.bounds.size))
+        of_sync_window(window.windowScene);
+    CGFloat scale=retinaOutput?window.windowScene.screen.scale:1;
     int width=lround(surface.bounds.size.width*scale),height=lround(surface.bounds.size.height*scale);
     if(width>0 && height>0) {
         static int lastW,lastH;

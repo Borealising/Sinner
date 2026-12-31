@@ -9,7 +9,7 @@ For the portable iPad builds, start with [on-device setup](ON_DEVICE.md). That b
 Use a new folder on an Apple silicon Mac with Xcode, a signed-in development team, an iPad on iPadOS 17 or later, CMake 3.24 or newer, Python 3.9 or later and rustup. Keep the checkout in a dedicated parent directory. The scripts use sibling directories SDL, sdlbuild and apple. Run the following in that parent directory.
 
 ```sh
-git clone --branch v0.0.8-pre.1 https://github.com/Borealising/Sinner.git
+git clone --branch v0.0.8-pre.2 https://github.com/Borealising/Sinner.git
 cd Sinner
 rustup toolchain install 1.100.1 --profile minimal --target aarch64-apple-ios
 export RUSTUP_TOOLCHAIN=1.100.1
@@ -32,7 +32,7 @@ The app looks for Documents/game.iso. The touch buttons emulate a PS2 pad. Cross
 
 ## Button shortcuts and optional cheats
 
-In 0.0.8 Pre 1, open **Controls & Display → Button Shortcuts → Add Shortcut**. Pick an action, choose buttons and tap **Done**. Tap **Play** or **Resume** to apply the changes. You can use touch buttons, a controller or mapped keyboard keys. Tap an assigned action to edit or clear it.
+Open **Controls & Display → Button Shortcuts → Add Shortcut**. Pick an action, choose buttons and tap **Done**. Tap **Play** or **Resume** to apply the changes. You can use touch buttons, a controller or mapped keyboard keys. Tap an assigned action to edit or clear it.
 
 - The 31 new actions start unassigned. A single button keeps its normal game action. Use a combination to reduce unintended input. Two shortcuts cannot use the same combination or include all the buttons of another shortcut.
 - **Quick Save** creates a new slot. Hold **Quick Load** for one second to load the newest quick save. This discards progress made since that snapshot. Use the pause panel to choose a specific slot.
@@ -52,6 +52,8 @@ In **Graphics → Internal resolution**, select a fixed scale or **Height preset
 | 16:10 | 614 × 416 | 1228 × 832 |
 | 16:9 | 684 × 416 | 1368 × 832 |
 | Either wide view with Expand vertically | 512 × 416 | 1024 × 832 |
+
+For a full 4:3 iPad screen with a wide camera, choose **16:10** or **16:9** and turn on **Expand vertically (Beta)**. With expansion off, a wide picture leaves space above and below. In either mode, the pause button should sit at the horizontal center of the window at launch and after you return to the app.
 
 The original pixels are rectangular. A 4:3 scene fills a 4:3 area on the display. Expanded framing keeps the wide camera’s horizontal view and reveals more of the scene above and below. Text, menus, painted backgrounds and movies can use a different size or framing.
 

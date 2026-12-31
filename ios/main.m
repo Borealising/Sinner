@@ -20,6 +20,10 @@ static int play(int argc,char **argv) {
         if(access("game.iso",R_OK)) {fprintf(stderr,"Missing Documents/game.iso\n"); return 2;}
         setenv("FFX_ISO",[folder stringByAppendingPathComponent:@"game.iso"].fileSystemRepresentation,1);
 #endif
+        // SDL treats a resizable window as supporting portrait too. Its
+        // legacy status-bar check can then swap a landscape view's axes.
+        // Match the two orientations advertised by Info.plist.
+        setenv("SDL_IOS_ORIENTATIONS","LandscapeLeft LandscapeRight",1);
         setenv("FFX_PLAY_FULLSCREEN","1",1);
         setenv("FFX_PLAY_STATS_STDOUT","1",1);
         // A state reload needs a fresh process. Consume the request only once.
@@ -76,6 +80,7 @@ static void observeAudioSession(void) {
 }
 extern UIView *of_pad(CGRect);
 extern void of_pad_geometry_changed(UIWindowScene *);
+extern void of_sync_window(UIWindowScene *);
 void *ios_layer(void) { return metalLayer; }
 void *ios_view(void *window) {
     static void *view;
@@ -89,6 +94,7 @@ void *ios_view(void *window) {
         of_attach(v,controls);
         observeAudioSession();
         SDL_ShowWindow(window);
+        of_sync_window(v.window.windowScene);
         fprintf(stderr,"Metal view %.0fx%.0f\n",v.bounds.size.width,v.bounds.size.height);
     }
     return view;
@@ -114,13 +120,21 @@ UIWindowScene *FaythWindowScene(void) { return currentScene; }
 #endif
     });
 }
-// A landscape flip changes orientation without necessarily laying out the pad.
+// UIKit can deliver the new scene geometry before sizing the SDL root view.
+// A landscape flip also needs to release held touches if the size is unchanged.
+- (void)updateGameWindow:(UIWindowScene *)scene {
+    of_pad_geometry_changed(scene);
+    dispatch_async(dispatch_get_main_queue(), ^{ of_sync_window(scene); });
+}
+- (void)sceneDidBecomeActive:(UIScene *)scene {
+    [self updateGameWindow:(UIWindowScene *)scene];
+}
 - (void)windowScene:(UIWindowScene *)scene didUpdateCoordinateSpace:(id<UICoordinateSpace>)space
         interfaceOrientation:(UIInterfaceOrientation)orientation traitCollection:(UITraitCollection *)traits {
-    of_pad_geometry_changed(scene);
+    [self updateGameWindow:scene];
 }
 - (void)windowScene:(UIWindowScene *)scene didUpdateEffectiveGeometry:(UIWindowSceneGeometry *)previous API_AVAILABLE(ios(26.0)) {
-    of_pad_geometry_changed(scene);
+    [self updateGameWindow:scene];
 }
 - (void)sceneWillResignActive:(UIScene *)scene { of_pause(); }
 @end
