@@ -916,7 +916,6 @@ impl App {
         let mut quit = false;
         let mut toggle = false;
         let mut save = false;
-        #[cfg(target_os = "ios")]
         let mut preview = None;
         if let Some(sdl) = self.sdl.as_mut() {
             quit = sdl.poll(&mut keys);
@@ -926,6 +925,7 @@ impl App {
             if action != 0 {
                 // Don't replay pending shortcuts or count time in UIKit toward a scene skip.
                 keys.clear();
+                self.trigger.interrupt();
                 self.passage = Default::default();
             }
             #[cfg(target_os = "ios")]
@@ -978,17 +978,40 @@ impl App {
             self.pad &= !BTN_SELECT;
         }
         if front == Some(engine::Front::Logos) && self.pad & BTN_CROSS != 0 { self.pad = self.pad & !BTN_CROSS | BTN_START; }
-        let mods = settings::choice().mods;
+        let choice = settings::choice();
+        let mods = choice.mods;
         if trial_combination(f.stats.vbl) { self.pad |= mods.buttons_value; }
-        let (pad, done_value) = self.trigger.turn(self.pad, &mods);
+        if self.menu_request { self.trigger.interrupt(); }
+        let (pad, fired) = self.trigger.turn(self.pad, &choice, std::time::Instant::now());
         self.pad = pad;
+        match fired {
+            Some(settings::Fired::Hold) => save_states::announce("Hold for one second to load"),
+            Some(settings::Fired::Action(k)) => {
+                let window = !cfg!(target_os = "ios") && self.quit_pad.is_none();
+                match menu::Menu::shortcut(window, front.is_some(), k) {
+                    menu::NextValue::Record(slot) => {
+                        preview = save_states::request_value(slot);
+                        save |= preview.is_some();
+                    }
+                    menu::NextValue::Charge(path) => match save_states::choose(&path) {
+                        #[cfg(target_os = "ios")]
+                        Ok(()) => { self.quit = true; act.quit = true; return; }
+                        #[cfg(not(target_os = "ios"))]
+                        Ok(()) => quit = true,
+                        Err(_) => save_states::announce("Quick save unavailable or damaged"),
+                    },
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
         // Cross held: the cutscene scrolls. The pause keeps control.
         if trial_pass(f.stats.vbl) { self.pad |= BTN_CROSS; }
         let scene = if engine::game_in_pause() || self.menu_request { settings::Scene::Player } else { engine::scene_in_course() };
         let (pad, pass) = self.passage.turn(self.pad, mods.skip_value, scene, std::time::Instant::now());
         self.pad = pad;
         if ps2_rt::frame_pacing::PASS.swap(pass, std::sync::atomic::Ordering::Relaxed) != pass { eprintln!("MODS vbl {}: scene skip {}", f.stats.vbl, if pass { "on".into() } else { format!("off ({})", engine::reason_stop()) }); }
-        if done_value { let (shown, log) = settings::toggle_speed(); eprintln!("MODS vbl {}: {log}", f.stats.vbl); save_states::announce(shown); }
+        if fired == Some(settings::Fired::Speed) { let (shown, log) = settings::toggle_speed(); eprintln!("MODS vbl {}: {log}", f.stats.vbl); save_states::announce(shown); }
         // Two seconds of SELECT + START: the only exit of a console without keyboard.
         if let Some(n) = self.quit_pad.as_mut() {
             const OUTPUT: u16 = BTN_SELECT | BTN_START;
@@ -1009,7 +1032,6 @@ impl App {
             let _ = std::fs::create_dir_all(&self.ppm_dir);
             format!("{}/vbl_{vbl:05}.ppm", self.ppm_dir)
         });
-        #[cfg(target_os = "ios")]
         let ppm = preview.or(ppm);
         let sdl = self.sdl.as_ref();
         let size_value = sdl.map_or([0, 0], |s| s.window_size());
@@ -1043,6 +1065,7 @@ impl App {
         if self.menu_request && finished {
             self.menu_request = false;
             quit |= self.menu(vbl, &speed);
+            self.trigger.interrupt();
         }
 
         act.pad = self.pad;
@@ -1224,9 +1247,11 @@ fn main() {
                 let mut screen=app.borrow_mut();
                 screen.engine_value=None;
                 *screen=App::with_window(screen.sdl.take());
+                screen.trigger.interrupt();
             }
             c.steps_left=u64::MAX/2;
             ps2_rt::frame_pacing::PASS.store(false,std::sync::atomic::Ordering::Relaxed);
+            ffx_rewritten::mods::reset_sigils();
             if let Err(err)=c.snapshot_load(&path.to_string_lossy()) {
                 fatal(format!("Quick load failed: {err}"));
             }

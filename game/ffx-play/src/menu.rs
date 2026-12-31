@@ -36,12 +36,83 @@ enum Line {
     LanguageValue,
     /// Language of the game's texts (language packs).
     TextLanguage,
-    DetailedModels, Encounters, Sensor, Enemies, Damage, Defense, Ap, ApAll, Skip, Speed, Buttons,
+    DetailedModels, Encounters, Sensor, Enemies, Damage, Defense, Ap, ApAll, AlBhed, Skip, Speed, Buttons,
     /// Recall of a command: nothing to change.
     Help(&'static str, &'static str),
 }
 
-/// What Cross does on a save.
+/// The controller editor and the game use this same list. Keys are compatible
+/// with OpenFayth. Only expose actions that Sinner can actually perform.
+pub struct Shortcut {
+    pub key: &'static str,
+    pub title: &'static str,
+    line: Line,
+}
+
+impl Shortcut {
+    pub fn requires_hold(&self) -> bool { self.line == Line::ChargeFast }
+
+    #[cfg(any(target_os = "ios", test))]
+    fn category(&self) -> &'static str {
+        match self.line {
+            Line::FastSave | Line::ChargeFast => "Quick saves",
+            Line::Volume(_) | Line::LanguageValue | Line::TextLanguage => "Audio & language",
+            Line::Encounters | Line::Sensor | Line::Enemies | Line::Damage | Line::Defense
+                | Line::Ap | Line::ApAll | Line::AlBhed => "Gameplay",
+            _ => "Graphics & display",
+        }
+    }
+}
+
+/// Each row contains the settings key, button title and group. The speed
+/// binding predates shortcuts and always has a button assigned.
+#[cfg(any(target_os = "ios", test))]
+pub fn shortcut_catalogue() -> String {
+    let mut text = String::from("mod_buttons\tFast-forward\tGameplay\n");
+    for a in SHORTCUTS {
+        text.push_str(&format!("shortcut_{}\t{}\t{}\n", a.key, a.title, a.category()));
+    }
+    text
+}
+
+const fn binding(key: &'static str, title: &'static str, line: Line) -> Shortcut {
+    Shortcut { key, title, line }
+}
+
+pub const SHORTCUTS: &[Shortcut] = &[
+    binding("quick_save", "Quick Save", Line::FastSave),
+    binding("quick_load", "Quick Load", Line::ChargeFast),
+    binding("resolution", "Render resolution", Line::Resolution),
+    binding("widescreen", "Widescreen", Line::Format),
+    binding("frame_rate", "Frame rate", Line::Smooth),
+    binding("fps_counter", "FPS counter", Line::Fps),
+    binding("fsr", "FSR upscaling", Line::Fsr),
+    binding("antialias", "Smooth edges", Line::Outlines),
+    binding("anisotropy", "Anisotropic filter", Line::Textures),
+    binding("hd_textures", "Texture packs", Line::Pack),
+    binding("shadows", "Realistic shadows", Line::Shadows),
+    binding("shadows_on_characters", "Receive on characters", Line::ShadowsOnCharacters),
+    binding("shadows_by_characters", "Cast by characters", Line::ShadowsCharacters),
+    binding("shadows_by_scenery", "Cast by scenery", Line::ShadowsScenery),
+    binding("shadow_strength", "Shadow strength", Line::ShadowsForce),
+    binding("language", "Game text", Line::TextLanguage),
+    binding("voices", "Japanese voices", Line::LanguageValue),
+    binding("font", "Text style", Line::FontValue),
+    binding("volume", "Master volume", Line::Volume(0)),
+    binding("music", "Music volume", Line::Volume(1)),
+    binding("effects", "Effects volume", Line::Volume(2)),
+    binding("voices_volume", "Voice volume", Line::Volume(3)),
+    binding("detailed", "Detailed character models", Line::DetailedModels),
+    binding("encounters", "Random encounters", Line::Encounters),
+    binding("sensor", "Sensor", Line::Sensor),
+    binding("enemies", "Enemy strength", Line::Enemies),
+    binding("damage", "Damage dealt", Line::Damage),
+    binding("defense", "Party defense", Line::Defense),
+    binding("ap", "AP earned", Line::Ap),
+    binding("ap_all", "AP for everyone", Line::ApAll),
+    binding("al_bhed", "Translate Al Bhed", Line::AlBhed),
+];
+
 /// Next (or previous) value of a list, looping; the first one if the current value is not in it.
 fn next_in(values: &[u16], current: u16, notch: &dyn Fn(usize, usize) -> usize) -> u16 {
     values[notch(values.iter().position(|&n| n == current).unwrap_or(0), values.len())]
@@ -123,7 +194,11 @@ pub struct Menu {
 impl Menu {
     /// `window`: full screen makes sense (computer). `before_value`: buttons already pressed, to ignore until their release.
     pub fn new_value(window: bool, before_value: u16, title: bool) -> Menu {
-        Menu { window, title, tab_value: 0, here_value: Some(0), first_data: 0, before_value, held_value: 0, action: 0, confirm: false, entry_value: None, measurement: String::new(), states: save_states::list_value(), pcsx2: save_states::pcsx2_list(), preview: None }
+        Menu { states: save_states::list_value(), pcsx2: save_states::pcsx2_list(), ..Self::empty(window, before_value, title) }
+    }
+
+    fn empty(window: bool, before_value: u16, title: bool) -> Menu {
+        Menu { window, title, tab_value: 0, here_value: Some(0), first_data: 0, before_value, held_value: 0, action: 0, confirm: false, entry_value: None, measurement: String::new(), states: Vec::new(), pcsx2: Vec::new(), preview: None }
     }
 
     fn tabs(&self) -> [(Tab, &'static str); 7] {
@@ -153,7 +228,7 @@ impl Menu {
                 l
             }
             Tab::Audio => (0..4).map(Volume).chain([TextLanguage, LanguageValue]).collect(),
-            Tab::Mods => vec![DetailedModels, Encounters, Sensor, Enemies, Damage, Defense, Ap, ApAll, Skip, Speed, Buttons],
+            Tab::Mods => vec![DetailedModels, Encounters, Sensor, Enemies, Damage, Defense, Ap, ApAll, AlBhed, Skip, Speed, Buttons],
             Tab::Commands => {
                 let open = pick(["Ouvrir ce menu", "Open this menu", "Dieses Menü öffnen", "Apri questo menu", "Abrir este menú"]);
                 let start_select = "\u{e00b} \u{e00c}";
@@ -198,6 +273,10 @@ impl Menu {
             if buttons != 0 || seen_value == 0 { return NextValue::NothingValue; }
             self.entry_value = None;
             let mut c = choice();
+            if let Some(i) = c.shortcuts.iter().position(|&mask| settings::collide(mask, seen_value)) {
+                save_states::announce(format!("Buttons conflict with {}", SHORTCUTS[i].title));
+                return NextValue::Redraw;
+            }
             c.mods.buttons_value = seen_value;
             rule(c);
             return NextValue::Redraw;
@@ -228,7 +307,40 @@ impl Menu {
         // One notch to the right or left, looping.
         let notch = |i: usize, n: usize| if right_value { (i + 1) % n } else { (i + n - 1) % n };
         let mut c = choice();
-        match &lines_value[here_value] {
+        let line = &lines_value[here_value];
+        let before = c;
+        if self.change(line, &mut c, right_value) {
+            if c != before { rule(c); }
+            return NextValue::Redraw;
+        }
+        match line {
+            Line::FullScreen => return NextValue::FullScreen,
+            Line::State(_) if !valid => { (self.action, self.confirm) = (notch(self.action, actions().len()), false); return NextValue::Redraw; }
+            // To the left of a line without a value: back to the tabs.
+            _ if left_value => { (self.here_value, self.confirm) = (None, false); return NextValue::Redraw; }
+            _ if !valid => return NextValue::NothingValue,
+            Line::Buttons => { self.entry_value = Some((false, 0)); return NextValue::Redraw; }
+            Line::Measurement => return NextValue::Measurement,
+            Line::Resume => return NextValue::Close,
+            Line::Quit => return self.confirmed(NextValue::QuitValue),
+            Line::FastSave | Line::NewState => return NextValue::Record(save_states::new_value()),
+            Line::ChargeFast => return match self.states.first().map(|e| e.k) { Some(k) => self.load(save_states::file_value(k)), None => NextValue::NothingValue },
+            Line::State(k) => {
+                if self.action == 0 { return self.load(save_states::file_value(*k)); }
+                let s = self.confirmed(match self.action { 1 => NextValue::Record(*k), _ => NextValue::NothingValue });
+                if s == NextValue::NothingValue { self.delete_value(*k); return NextValue::Redraw; }
+                return s;
+            }
+            Line::Pcsx2(p) => return self.load(p.clone()),
+            _ => NextValue::NothingValue,
+        }
+    }
+
+    /// The ordinary menu and shortcuts cycle the same settings.
+    fn change(&self, line: &Line, c: &mut settings::Choice, right_value: bool) -> bool {
+        let left_value = !right_value;
+        let notch = |i: usize, n: usize| if right_value { (i + 1) % n } else { (i + n - 1) % n };
+        match line {
             Line::Resolution => {
                 // Console: its screen is 720 lines high, more would not be visible.
                 let n = if self.window || cfg!(target_os = "ios") { RESOLUTIONS.len() } else { 3 };
@@ -253,18 +365,19 @@ impl Menu {
             Line::Volume(i) => c.volumes[*i] = if left_value { c.volumes[*i].saturating_sub(10) } else { (c.volumes[*i] + 10).min(100) },
             Line::TextLanguage => {
                 let (disc, packs) = crate::settings::languages();
-                if packs.is_empty() { return NextValue::Redraw; }
+                if packs.is_empty() { return true; }
                 // 0 (the disc), then each pack found.
                 let ids: Vec<u8> = std::iter::once(0).chain(packs.iter().map(|l| l.id())).collect();
                 let n = ids.len();
                 let i = ids.iter().position(|&v| v == c.language && Some(v) != disc.map(|d| d.id())).unwrap_or(0);
                 c.language = ids[(i + if left_value { n - 1 } else { 1 }) % n];
             }
-            Line::LanguageValue if !voices::available() => return NextValue::Redraw,
+            Line::LanguageValue if !voices::available() => return true,
             Line::LanguageValue => c.japanese_value = !c.japanese_value,
             Line::Encounters => c.mods.encounters = Mods::ENCOUNTERS[notch(Mods::ENCOUNTERS.iter().position(|&n| n == c.mods.encounters).unwrap_or(0), Mods::ENCOUNTERS.len())],
             Line::DetailedModels => c.mods.detailed = !c.mods.detailed,
             Line::Sensor => c.mods.sensor = !c.mods.sensor,
+            Line::AlBhed => c.mods.al_bhed ^= true,
             Line::ApAll => c.mods.ap_all = !c.mods.ap_all,
             Line::Damage => c.mods.damage = next_in(&Mods::MULTIPLIERS, c.mods.damage, &notch),
             Line::Defense => c.mods.defense = next_in(&Mods::MULTIPLIERS, c.mods.defense, &notch),
@@ -272,28 +385,52 @@ impl Menu {
             Line::Enemies => c.mods.enemies = next_in(&Mods::ENEMIES, c.mods.enemies, &notch),
             Line::Skip => c.mods.skip_value = !c.mods.skip_value,
             Line::Speed => c.mods.speed = Mods::SPEEDS[notch(Mods::SPEEDS.iter().position(|&n| n == c.mods.speed).unwrap_or(0), Mods::SPEEDS.len())],
-            Line::FullScreen => return NextValue::FullScreen,
-            Line::State(_) if !valid => { (self.action, self.confirm) = (notch(self.action, actions().len()), false); return NextValue::Redraw; }
-            // To the left of a line without a value: back to the tabs.
-            _ if left_value => { (self.here_value, self.confirm) = (None, false); return NextValue::Redraw; }
-            _ if !valid => return NextValue::NothingValue,
-            Line::Buttons => { self.entry_value = Some((false, 0)); return NextValue::Redraw; }
-            Line::Measurement => return NextValue::Measurement,
-            Line::Resume => return NextValue::Close,
-            Line::Quit => return self.confirmed(NextValue::QuitValue),
-            Line::FastSave | Line::NewState => return NextValue::Record(save_states::new_value()),
-            Line::ChargeFast => return match self.states.first().map(|e| e.k) { Some(k) => self.load(save_states::file_value(k)), None => NextValue::NothingValue },
-            Line::State(k) => {
-                if self.action == 0 { return self.load(save_states::file_value(*k)); }
-                let s = self.confirmed(match self.action { 1 => NextValue::Record(*k), _ => NextValue::NothingValue });
-                if s == NextValue::NothingValue { self.delete_value(*k); return NextValue::Redraw; }
-                return s;
-            }
-            Line::Pcsx2(p) => return self.load(p.clone()),
-            Line::Help(..) => return NextValue::NothingValue,
+            _ => return false,
         }
-        rule(c);
-        NextValue::Redraw
+        true
+    }
+
+    /// Dispatch a binding without scanning save directories on every toggle.
+    pub fn shortcut(window: bool, title: bool, index: usize) -> NextValue {
+        let shortcut = &SHORTCUTS[index];
+        let line = &shortcut.line;
+        match line {
+            Line::FastSave if title => return NextValue::NothingValue,
+            Line::FastSave | Line::ChargeFast if ps2_rt::memcard::snapshot_busy() => {
+                save_states::announce("Memory card busy. Try again after saving.");
+                return NextValue::NothingValue;
+            }
+            Line::FastSave => return NextValue::Record(save_states::new_value()),
+            Line::ChargeFast => {
+                if let Some(slot) = save_states::list_value().first() {
+                    return NextValue::Charge(save_states::file_value(slot.k));
+                }
+                save_states::announce("No quick save yet");
+                return NextValue::NothingValue;
+            }
+            _ => {}
+        }
+        let menu = Menu::empty(window, 0, title);
+        let mut c = choice();
+        let before = c;
+        match line {
+            Line::Volume(i) if c.volumes[*i] == 100 => c.volumes[*i] = 0,
+            // A shortcut toggles encounters off and back to the game default.
+            Line::Encounters => c.mods.encounters = if c.mods.encounters == 0 { Mods::NONE.encounters } else { 0 },
+            _ => { menu.change(line, &mut c, true); }
+        }
+        if c == before {
+            save_states::announce(match line {
+                Line::Fsr => "Choose a resolution in pixels to use FSR",
+                Line::LanguageValue => "Japanese voice data unavailable",
+                Line::TextLanguage => "No additional text packs installed",
+                _ => "Setting unavailable",
+            });
+        } else {
+            rule(c);
+            save_states::announce(format!("{} · {}", shortcut.title, menu.texts(line, false).1));
+        }
+        NextValue::NothingValue
     }
 
     fn delete_value(&mut self, k: usize) {
@@ -442,6 +579,8 @@ impl Menu {
                 pick(["Les dégâts reçus sont divisés d'autant.", "Damage taken is divided by this number.", "Erlittener Schaden wird dadurch geteilt.", "I danni subiti sono divisi per questo numero.", "El daño recibido se divide por este número."]), true),
             Line::Ap => (pick(["PC gagnés", "AP earned", "Erhaltene AP", "PA ottenuti", "PH ganados"]), times(c.mods.ap),
                 pick(["Points de Compétences multipliés à la fin du combat.", "Ability Points multiplied at the end of a battle.", "Abilitypunkte am Kampfende vervielfacht.", "Punti Abilità moltiplicati a fine scontro.", "Puntos de habilidad multiplicados tras el combate."]), true),
+            Line::AlBhed => ("Translate Al Bhed", yes(c.mods.al_bhed),
+                "Read Al Bhed without changing which primers you have collected.", true),
             Line::ApAll => (pick(["PC pour toute l'équipe", "AP for the whole team", "AP für alle", "PA a tutta la squadra", "PH para todo el equipo"]), yes(c.mods.ap_all),
                 pick(["Les absents du combat gagnent aussi les Points de Compétences.", "Those who did not fight earn Ability Points too.", "Auch wer nicht kämpft, erhält Abilitypunkte.", "Anche chi non combatte ottiene i Punti Abilità.", "Quienes no lucharon también ganan los puntos."]), true),
             Line::Skip => (pick(["Passer les cinématiques", "Skip cutscenes", "Sequenzen überspringen", "Salta filmati", "Saltar escenas"]), yes(c.mods.skip_value),
@@ -481,7 +620,7 @@ impl Menu {
         Some(match line_value {
             Line::Outlines => c.smooth, Line::Pack => c.hd, Line::Shadows => c.shadows_value, Line::FullScreen => full_screen,
             Line::ShadowsOnCharacters => c.shadow.on_characters, Line::ShadowsCharacters => c.shadow.of_characters, Line::ShadowsScenery => c.shadow.of_scenery,
-            Line::FontScope(i) => c.font_scope[*i], Line::Sensor => c.mods.sensor, Line::DetailedModels => c.mods.detailed, Line::ApAll => c.mods.ap_all, Line::Updates => c.updates, Line::Skip => c.mods.skip_value,
+            Line::FontScope(i) => c.font_scope[*i], Line::Sensor => c.mods.sensor, Line::DetailedModels => c.mods.detailed, Line::ApAll => c.mods.ap_all, Line::AlBhed => c.mods.al_bhed, Line::Updates => c.updates, Line::Skip => c.mods.skip_value,
             _ => return None,
         })
     }
@@ -590,6 +729,54 @@ impl Menu {
 mod tests {
     use super::*;
     use ffx_assets::language_pack::Language;
+
+    #[test]
+    fn ipad_catalogue_matches_the_actions_and_excludes_item_grants() {
+        let text = shortcut_catalogue();
+        let mut rows = text.lines();
+        assert_eq!(rows.next(), Some("mod_buttons\tFast-forward\tGameplay"));
+        for shortcut in SHORTCUTS {
+            let fields = rows.next().unwrap().split('\t').collect::<Vec<_>>();
+            assert_eq!(fields.len(), 3);
+            assert_eq!(fields[0], format!("shortcut_{}", shortcut.key));
+            assert_eq!(fields[1], shortcut.title);
+            assert!(!fields[2].is_empty() && !fields[0].contains("sigil"));
+        }
+        assert!(rows.next().is_none());
+    }
+
+    #[test]
+    fn shortcut_actions_use_new_slots_and_respect_setting_limits() {
+        let _only = save_states::TRIAL_FOLDER.lock().unwrap();
+        let folder = std::env::temp_dir().join(format!("sinner_shortcuts_{}", std::process::id()));
+        std::env::set_var("FFX_STATES", &folder);
+        std::env::set_var("FFX_SETTINGS", "/dev/null");
+        std::fs::create_dir_all(&folder).unwrap();
+        let initial = choice();
+        let index = |key| SHORTCUTS.iter().position(|a| a.key == key).unwrap();
+        let fire = |key| Menu::shortcut(true, false, index(key));
+        assert_eq!(Menu::shortcut(true, true, index("quick_save")), NextValue::NothingValue);
+        assert_eq!(fire("quick_load"), NextValue::NothingValue);
+        std::fs::write(save_states::file_value(7), b"test").unwrap();
+        assert!(matches!(fire("quick_save"), NextValue::Record(n) if n > 7));
+        assert_eq!(fire("quick_load"), NextValue::Charge(save_states::file_value(7)));
+        let base = settings::Choice { mods: Mods::NONE, volumes: [100; 4], lines_value: 832, fsr: false, ..initial };
+        rule(base);
+        fire("fsr");
+        assert!(!choice().fsr);
+        fire("volume");
+        assert_eq!(choice().volumes, [0, 100, 100, 100]);
+        fire("encounters");
+        assert_eq!(choice().mods.encounters, 0);
+        fire("encounters");
+        assert_eq!(choice().mods.encounters, 100);
+        fire("al_bhed");
+        assert!(ffx_rewritten::mods::AL_BHED.load(std::sync::atomic::Ordering::Relaxed));
+        fire("al_bhed");
+        assert!(!choice().mods.al_bhed);
+        rule(initial);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
 
     /// Every tab name, line, value, help sentence, hint and the font sample fit, in the five languages, with letters that
     /// the menu font has.

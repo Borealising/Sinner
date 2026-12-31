@@ -999,7 +999,8 @@ static MC: OnceLock<Mutex<Mc>> = OnceLock::new();
 
 // Snapshots contain EE descriptors, but not the host files or their current offsets.
 // Do not create a card just to check a snapshot in another tool.
-pub(crate) fn snapshot_busy() -> bool {
+/// A card file is open. Avoid snapshots and one-time inventory changes until it closes.
+pub fn snapshot_busy() -> bool {
     MC.get().is_some_and(|mc| !mc.lock().unwrap_or_else(|e| e.into_inner()).files.is_empty())
 }
 

@@ -2,6 +2,21 @@
 
 Sinner keeps its [OpenFayth 1.2.5 base](https://github.com/mugigi/OpenFayth/tree/1bf1b9267a8c882ab0ef7dd1a02b064d3cd37701). We reviewed [upstream through 1.3.5](https://github.com/mugigi/OpenFayth/compare/1bf1b9267a8c882ab0ef7dd1a02b064d3cd37701...b8d544b8605458ee1d3952013a83a6a511fcadf4) and adapted the following changes from mugigi/OpenFayth under GPL-3.0-or-later.
 
+## 0.0.8 Pre 1
+
+Sinner adapts the iPad changes from [OpenFayth 1.3.6](https://github.com/mugigi/OpenFayth/commit/06de79ec90cb2edf26fefe44f1f8b659ee57e976). The Mac setup application and desktop updater remain upstream. Sinner keeps its own iPad setup and Glass interface.
+
+- Auron’s detailed model uses the battle torso when he moves his arm out of his coat. The rest of the model stays detailed. The English PAL disc still uses its original file numbering.
+- Realistic shadows reuse static scenery, update moving scenery independently, and halve the mask width and height at scene heights of 1,000 pixels or more. Targets are allocated on demand. If the GPU rejects an allocation, the game keeps its original shadows.
+- The [button editor](README.md#button-shortcuts-and-optional-cheats) covers 31 supported actions. It uses the upstream settings keys. Desktop window controls and actions for cheats absent from Sinner are omitted.
+- Al Bhed translation is optional and leaves the primer inventory unchanged. Each of the seven sigils requires individual confirmation in a live session. Loading a snapshot clears pending grants.
+
+### Checks for this prerelease
+
+On a Mac, the portable interpreter reopened separate copies of two English PAL battle snapshots. Both runs exercised the alternate torso with detailed models. The 1080p run used a half-resolution shadow mask. At 720p the mask stayed at full resolution with shadows on characters. These were short functional checks.
+
+On an M2 iPad Pro, a development-signed update from 0.0.7 reopened the existing English PAL import, prepared the shaders and reached the startup panel. Quick saves, previews and memory card files matched their backups byte for byte. The new controls, item grants and a full playthrough still need hands-on iPad testing. Installation through AltStore remains unverified.
+
 ## What 0.0.6 and 0.0.7 share
 
 On 30 December 2026, OpenFayth’s main branch was ten commits ahead of the common base. Sinner [adapted six sets of changes](https://github.com/Borealising/Sinner/commit/8914a14760f3776c805fd84f4e697a199125f41a) for its iPad runtime. The [two commits after 1.3.5](https://github.com/mugigi/OpenFayth/compare/73e294a9e8d76878c7bc1a886b308cf2eae2c66b...b8d544b8605458ee1d3952013a83a6a511fcadf4) update the dependency lockfile, Mac build runner and desktop setup packer. Neither changes gameplay on iPad.

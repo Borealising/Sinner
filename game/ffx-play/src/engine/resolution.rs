@@ -91,7 +91,7 @@ mod tests {
         Choice { lines_value, wide_value: false, wide_ten: false, expand_y: false, smooth: false, aniso: 1, fps: 0,
             menu_hint: true, updates: false, font_value: 0, font_scope: [true; 3], smooth_value: 0, volumes: [100; 4],
             japanese_value: false, language: 0, hd: false, shadows_value: true, shadow: Default::default(),
-            fsr: false, mods: crate::settings::Mods::NONE }
+            fsr: false, mods: crate::settings::Mods::NONE, shortcuts: [0; crate::menu::SHORTCUTS.len()] }
     }
 
     #[test]

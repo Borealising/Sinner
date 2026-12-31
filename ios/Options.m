@@ -254,6 +254,21 @@ static void padPrefs(void) {
     padView.alpha=[d objectForKey:@"padOpacity"]?[d integerForKey:@"padOpacity"]/100.:1;
 }
 
+// Bit positions match the runtime controller mask. START, SELECT and the
+// directional pad remain available for navigation.
+extern bool sinner_shortcut_conflict(uint16_t a, uint16_t b);
+static NSArray<NSString *> *buttonNames(void) {
+    return @[@"L3",@"R3",@"L2",@"R2",@"L1",@"R1",@"Triangle",@"Circle",@"Cross",@"Square"];
+}
+static uint16_t buttonBit(NSUInteger i) { return 1u << (i < 2 ? i + 1 : i + 6); }
+static NSString *buttonSummary(uint16_t mask) {
+    NSMutableArray *names=[NSMutableArray array];
+    [buttonNames() enumerateObjectsUsingBlock:^(NSString *name, NSUInteger i, BOOL *stop){
+        if (mask & buttonBit(i)) [names addObject:name];
+    }];
+    return [names componentsJoinedByString:@" + "];
+}
+
 @interface FaythOptions : UIViewController
 @property(nonatomic,strong) NSMutableDictionary<NSString*,NSNumber*> *values;
 @property(nonatomic,copy) NSDictionary *initial;
@@ -263,12 +278,16 @@ static void padPrefs(void) {
 @property(nonatomic,strong) NSNumber *lastHeight;
 @property uint32_t packs;
 @property BOOL voices;
+@property(nonatomic,copy) NSArray<NSArray<NSString *> *> *bindings; // key, title, category
+@property(nonatomic,copy) NSArray<NSString *> *editingBinding;
+@property uint16_t draft;
+@property int sigils; // -1 when inventory is unavailable
 @end
 
 @implementation FaythOptions
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.title = @[_mode==1?PLAYER_NAME:@"Paused",@"Graphics",@"Controls & Display",@"Audio & Language",@"Gameplay",@"Speed buttons",@"Quick Load"][_page];
+    self.title = @[_mode==1?PLAYER_NAME:@"Paused",@"Graphics",@"Controls & Display",@"Audio & Language",@"Gameplay",_editingBinding[1]?:@"Buttons",@"Quick Load",@"Button Shortcuts",@"Celestial Weapon Sigils"][_page];
     self.view.backgroundColor=UIColor.clearColor;
     if (@available(iOS 26.0,*)) {} else self.view.backgroundColor=ink();
     self.view.tintColor=aqua();
@@ -298,9 +317,13 @@ static void padPrefs(void) {
 }
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
-    if (!_page) [self render];
+    if (!_page || _page==7) [self render];
 }
 - (void)done {
+    if (_page==5) {
+        if ([self bindingProblem]) return;
+        _values[_editingBinding[0]]=@(_draft);
+    }
     if (_page) [self.navigationController popViewControllerAnimated:YES];
     else [self finish:1];
 }
@@ -321,10 +344,30 @@ static void padPrefs(void) {
         resetKeyboard(); gear.hidden=NO; padPrefs(); result=action;
     }];
 }
-- (void)open:(int)page {
+- (FaythOptions *)child:(int)page {
     FaythOptions *p=[FaythOptions new];
     p.page=page; p.mode=_mode; p.values=_values; p.initial=_initial; p.packs=_packs; p.voices=_voices;
-    [self.navigationController pushViewController:p animated:YES];
+    p.bindings=_bindings; p.sigils=_sigils;
+    return p;
+}
+- (void)open:(int)page {
+    [self.navigationController pushViewController:[self child:page] animated:YES];
+}
+- (void)editBinding:(NSArray<NSString *> *)entry {
+    FaythOptions *editor=[self child:5];
+    editor.editingBinding=entry;
+    editor.draft=_values[entry[0]].unsignedShortValue;
+    [self.navigationController pushViewController:editor animated:YES];
+}
+- (NSString *)bindingProblem {
+    if (!_draft && [_editingBinding[0] isEqual:@"mod_buttons"])
+        return @"Choose at least one button for fast-forward.";
+    for (NSArray<NSString *> *entry in _bindings) {
+        if ([entry[0] isEqual:_editingBinding[0]]) continue;
+        if (sinner_shortcut_conflict(_draft,_values[entry[0]].unsignedShortValue))
+            return [NSString stringWithFormat:@"Conflicts with %@ (%@). Choose a different combination.",entry[1],buttonSummary(_values[entry[0]].unsignedShortValue)];
+    }
+    return nil;
 }
 - (UIStackView *)card:(NSString *)heading {
     UIStackView *s=stack(@[],YES);
@@ -541,7 +584,10 @@ static void padPrefs(void) {
             [self menu:@"shadow_strength" title:@"Strength" values:@[@0,@1,@2] labels:@[@"Light",@"Normal",@"Strong"] in:s];
         }
         break;
-    case 2:
+    case 2: {
+        UIButton *shortcuts=button(@"Button Shortcuts",@"gamecontroller",NO,^{[weak open:7];});
+        shortcuts.accessibilityIdentifier=@"shortcuts";
+        [_body addArrangedSubview:shortcuts];
         s=[self card:@"Touch controls"];
         [self toggle:@"hideButtons" title:@"Hide touch buttons" in:s];
         if(!_values[@"hideButtons"].boolValue) [self slider:@"padOpacity" title:@"Opacity" in:s];
@@ -570,6 +616,7 @@ static void padPrefs(void) {
             [self toggle:@"font_icons" title:@"Icons and damage" in:s];
         }
         break;
+    }
     case 3: {
         s=[self card:@"Volume"];
         [self slider:@"volume" title:@"Master" in:s];
@@ -599,7 +646,7 @@ static void padPrefs(void) {
         [self menu:@"mod_encounters" title:@"Random encounters" values:@[@0,@50,@100,@200] labels:nil in:s];
         [self toggle:@"mod_skip" title:@"Hold × to skip cutscenes" in:s];
         [self menu:@"mod_speed" title:@"Fast-forward" values:@[@100,@150,@200,@300,@400,@600,@800] labels:@[@"Off",@"1.5×",@"2×",@"3×",@"4×",@"6×",@"8×"] in:s];
-        [_body addArrangedSubview:button(@"Speed buttons",@"gamecontroller",NO,^{[weak open:5];})];
+        [_body addArrangedSubview:button(@"Speed buttons",@"gamecontroller",NO,^{[weak editBinding:weak.bindings.firstObject];})];
         s=[self card:@"Battle"];
         [self toggle:@"mod_sensor" title:@"Sensor" in:s];
         [self toggle:@"mod_ap_all" title:@"AP for everyone" in:s];
@@ -608,7 +655,16 @@ static void padPrefs(void) {
         [self menu:@"mod_damage" title:@"Damage dealt" values:rates labels:nil in:s];
         [self menu:@"mod_defense" title:@"Party defense" values:rates labels:nil in:s];
         [self menu:@"mod_ap" title:@"AP earned" values:rates labels:nil in:s];
-        [self note:@"100% uses the original game balance." in:s]; break;
+        [self note:@"100% uses the original game balance." in:s];
+        s=[self card:@"Optional cheats"];
+        [self toggle:@"cheat_al_bhed" title:@"Translate Al Bhed" in:s];
+        [self note:@"Read all Al Bhed dialogue. You can still find and collect the primers." in:s];
+        UIButton *sigils=button(@"Celestial Weapon Sigils",@"seal",NO,^{[weak open:8];});
+        sigils.accessibilityIdentifier=@"sigils";
+        sigils.enabled=_mode==2 && _sigils>=0;
+        [s addArrangedSubview:sigils];
+        [self note:sigils.enabled?@"Give one sigil at a time. Saving keeps it in your inventory.":@"Pause during play when the memory card is idle to give a sigil." in:s];
+        break;
     }
     case 6: {
         s=[self card:@"Recent quick saves"];
@@ -654,17 +710,105 @@ static void padPrefs(void) {
         break;
     }
     case 5: {
-        s=[self card:@"Fast-forward shortcut"];
-        [self note:@"Press the selected buttons together to toggle speed. Keep at least one button selected." in:s];
-        NSArray *names=@[@"L3",@"R3",@"L2",@"R2",@"L1",@"R1",@"Triangle",@"Circle",@"Cross",@"Square"];
-        for(int i=0;i<10;i++){
-            int bit=1<<(i<2?i+1:i+6);
-            UISwitch *v=[UISwitch new]; v.on=(_values[@"mod_buttons"].intValue & bit)!=0;
-            v.enabled=_values[@"mod_buttons"].intValue!=bit; v.accessibilityLabel=names[i];
+        // Back abandons this draft. Done commits a valid combination to the
+        // parent sheet only. Revert still restores all original bindings.
+        NSString *key=_editingBinding[0];
+        NSString *problem=[self bindingProblem];
+        self.navigationItem.rightBarButtonItem.enabled=problem==nil;
+        s=[self card:_draft?buttonSummary(_draft):@"Unassigned"];
+        if (problem) {
+            UILabel *warning=label(problem,UIFontTextStyleSubheadline,UIColor.systemOrangeColor);
+            warning.accessibilityIdentifier=@"shortcutConflict";
+            [s addArrangedSubview:warning];
+        } else if (!_draft) {
+            [self note:_values[key].intValue?@"Tap Done to remove this shortcut.":@"Choose one or more buttons, then tap Done." in:s];
+        } else if (!(_draft & (_draft-1))) {
+            [self note:@"A single button also performs its normal in-game action." in:s];
+        } else {
+            [self note:@"Press the selected buttons together." in:s];
+        }
+        if ([key isEqual:@"shortcut_quick_load"]) [self note:@"Hold for one second to load the latest quick save. Unsaved progress will be lost." in:s];
+        if ([key isEqual:@"mod_buttons"]) [self note:@"Set the fast-forward speed in Gameplay." in:s];
+        [buttonNames() enumerateObjectsUsingBlock:^(NSString *name, NSUInteger i, BOOL *stop){
+            uint16_t bit=buttonBit(i);
+            UISwitch *v=[UISwitch new];
+            v.on=(self.draft & bit)!=0; v.accessibilityLabel=name;
+            v.accessibilityIdentifier=[@"shortcutButton-" stringByAppendingString:name];
             [v addAction:[UIAction actionWithHandler:^(UIAction *a){
-                [weak change:@"mod_buttons" to:@(weak.values[@"mod_buttons"].intValue ^ bit)];
+                weak.draft ^= bit;
+                [weak render];
             }] forControlEvents:UIControlEventValueChanged];
-            [self row:names[i] control:v in:s];
+            [self row:name control:v in:s];
+        }];
+        if (![key isEqual:@"mod_buttons"] && _draft) {
+            UIButton *clear=button(@"Clear Shortcut",@"xmark.circle",NO,^{weak.draft=0; [weak render];});
+            clear.accessibilityIdentifier=@"clearShortcut";
+            [s addArrangedSubview:clear];
+        }
+        break;
+    }
+    case 7: {
+        s=[self card:@"Assigned buttons"];
+        [self note:@"Use a controller, touch buttons or their keyboard equivalents. Tap a shortcut to change it. Fast-forward keeps its buttons even when turned off." in:s];
+        NSMutableArray<NSString *> *categories=[NSMutableArray array];
+        NSMutableDictionary<NSString *,NSMutableArray *> *groups=[NSMutableDictionary dictionary];
+        for (NSArray<NSString *> *entry in _bindings) {
+            NSString *key=entry[0], *name=entry[1], *group=entry[2];
+            uint16_t mask=_values[key].unsignedShortValue;
+            if (mask) {
+                UIButton *edit=button(name,@"gamecontroller",NO,^{[weak editBinding:entry];});
+                UIButtonConfiguration *c=edit.configuration;
+                c.subtitle=buttonSummary(mask);
+                c.titleAlignment=UIButtonConfigurationTitleAlignmentLeading;
+                edit.configuration=c; edit.contentHorizontalAlignment=UIControlContentHorizontalAlignmentLeading;
+                edit.accessibilityIdentifier=key; edit.accessibilityLabel=name; edit.accessibilityValue=c.subtitle;
+                [s addArrangedSubview:edit];
+            } else {
+                if (!groups[group]) { [categories addObject:group]; groups[group]=[NSMutableArray array]; }
+                [groups[group] addObject:[UIAction actionWithTitle:name image:nil identifier:nil handler:^(UIAction *a){
+                    [weak editBinding:entry];
+                }]];
+            }
+        }
+        NSMutableArray *menus=[NSMutableArray array];
+        for (NSString *group in categories) {
+            [menus addObject:[UIMenu menuWithTitle:group children:groups[group]]];
+        }
+        if (menus.count) {
+            UIButtonConfiguration *c=style(YES); c.title=@"Add Shortcut"; c.image=[UIImage systemImageNamed:@"plus"];
+            UIButton *add=[UIButton buttonWithConfiguration:c primaryAction:nil];
+            add.accessibilityIdentifier=@"addShortcut";
+            add.menu=[UIMenu menuWithChildren:menus]; add.showsMenuAsPrimaryAction=YES;
+            [add.heightAnchor constraintGreaterThanOrEqualToConstant:46].active=YES;
+            [_body insertArrangedSubview:add atIndex:0];
+        }
+        [self note:@"Quick Save creates a new slot. Hold Quick Load for one second to return to the latest quick save." in:_body];
+        break;
+    }
+    case 8: {
+        s=[self card:@"Key items"];
+        [self note:@"Each sigil belongs to a Celestial Weapon. Make a separate save before giving one if you want to earn it later." in:s];
+        // Same order as SIGILS in ffx-rewritten. Never persist a grant as a setting.
+        NSArray *names=@[@"Sun",@"Moon",@"Saturn",@"Jupiter",@"Mercury",@"Mars",@"Venus"];
+        NSArray *characters=@[@"Tidus",@"Yuna",@"Kimahri",@"Wakka",@"Rikku",@"Auron",@"Lulu"];
+        for (int i=0;i<7;i++) {
+            NSString *title=[NSString stringWithFormat:@"%@ Sigil · %@", names[i],characters[i]];
+            BOOL owned=(_sigils & (1 << i))!=0;
+            UIButton *give=button(owned?@"Owned":@"Give",owned?@"checkmark":@"plus",NO,^{
+                NSString *prompt=[NSString stringWithFormat:@"Give %@ the %@ Sigil?",characters[i],names[i]];
+                UIAlertController *alert=[UIAlertController alertControllerWithTitle:prompt
+                    message:@"This adds the sigil to your inventory and applies your settings. Your next save will keep the sigil."
+                    preferredStyle:UIAlertControllerStyleAlert];
+                [alert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+                [alert addAction:[UIAlertAction actionWithTitle:@"Give & Resume" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a){
+                    [weak finish:10+i];
+                }]];
+                [weak presentViewController:alert animated:YES completion:nil];
+            });
+            give.enabled=!owned && _mode==2 && _sigils>=0;
+            give.accessibilityIdentifier=[@"sigil-" stringByAppendingString:names[i]];
+            give.accessibilityLabel=[NSString stringWithFormat:@"%@, %@",title,owned?@"Owned":@"Give"];
+            [self row:title control:give in:s];
         }
         break;
     }
@@ -694,13 +838,20 @@ void of_attach(UIView *view,UIView *pad) {
 int of_request(void) { return request; }
 int of_result(void) { return result; }
 const char *of_changes(void) { return changes.UTF8String; }
-void of_present(int mode,const char *text,uint32_t packs,bool voices) {
+void of_present(int mode,const char *text,uint32_t packs,bool voices,const char *catalogue,int sigils) {
     request=0; result=0; changes=@"";
     UIViewController *host=surface.window.rootViewController;
     if (!host || host.presentedViewController) { request=mode; result=1; return; }
     of_release_buttons(); resetKeyboard(); gear.hidden=YES; padView.hidden=YES;
     FaythOptions *vc=[FaythOptions new]; vc.mode=mode; vc.packs=packs; vc.voices=voices;
+    vc.sigils=sigils;
+    NSMutableArray *bindings=[NSMutableArray array];
     NSMutableDictionary *d=[NSMutableDictionary dictionary];
+    for (NSString *line in [@(catalogue) componentsSeparatedByString:@"\n"]) {
+        NSArray *entry=[line componentsSeparatedByString:@"\t"];
+        if (entry.count==3) { [bindings addObject:entry]; d[entry[0]]=@0; }
+    }
+    vc.bindings=bindings;
     for (NSString *line in [@(text) componentsSeparatedByString:@"\n"]) {
         NSArray *a=[line componentsSeparatedByString:@"="]; if(a.count==2) d[a[0]]=@([a[1] integerValue]);
     }

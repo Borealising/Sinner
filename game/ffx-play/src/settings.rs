@@ -1,20 +1,23 @@
 //! Player choices, changed during play from the menu (`menu.rs`) and kept in `settings.txt`.
 use ffx_assets::language_pack::{self, Language};
-use crate::{launcher::font, ui_text::{self, pick}};
+use crate::{menu::SHORTCUTS, launcher::font, ui_text::{self, pick}};
 use ffx_engine::{map::Image, sharp_font::{self, NAMES}};
 use ps2_rt::{frame_pacing::SPEED, frontend::{BTN_BOTTOM, BTN_SQUARE, BTN_CROSS, BTN_RIGHT, BTN_LEFT, BTN_TOP, BTN_L1, BTN_L2, BTN_L3, BTN_R1, BTN_R2, BTN_R3, BTN_ROUND, BTN_SELECT, BTN_START, BTN_TRIANGLE}};
 use std::sync::{atomic::{AtomicBool, Ordering::Relaxed}, Mutex};
 
 /// Player choices. `aniso`: 1 = original filter.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Choice { /** Rows of the internal picture: see `RESOLUTIONS`. */ pub lines_value: u16, pub wide_value: bool, pub wide_ten: bool, pub expand_y: bool, pub smooth: bool, pub aniso: u16, /** Textures of the player's pack. */ pub hd: bool, /** Shadows cast by the game's light. */ pub shadows_value: bool, pub shadow: ffx_engine::shadows::Choice, /** Scene computed one notch lower, then enlarged by FSR 1. */ pub fsr: bool, /** FPS corner, 0 = hidden: see `COINS`. */ pub fps: u8, /** Shows during the logos how to open the menu. */ pub menu_hint: bool, /** Ask at the start whether a newer version exists. */ pub updates: bool, /** Text font: 0 = the game's, otherwise `police_nette::NAMES`. */ pub font_value: u8, /** Where that font applies: subtitles, menus, icons and damage. */ pub font_scope: [bool; 3], /** Pictures per second displayed, with in-between pictures; 0 = the game's own. */ pub smooth_value: u16, /** Volumes in percent: master, music, sound effects, voices. */ pub volumes: [u8; 4], /** Japanese voices, if their file is there: see `ffx_assets::language_value`. */ pub japanese_value: bool, /** Text language: 0 = the disc's, else `Language::id` of a pack; applied at once, see `live_language`. */ pub language: u8, /** Mods: see `Mods`. */ pub mods: Mods }
+pub struct Choice { /** Rows of the internal picture: see `RESOLUTIONS`. */ pub lines_value: u16, pub wide_value: bool, pub wide_ten: bool, pub expand_y: bool, pub smooth: bool, pub aniso: u16, /** Textures of the player's pack. */ pub hd: bool, /** Shadows cast by the game's light. */ pub shadows_value: bool, pub shadow: ffx_engine::shadows::Choice, /** Scene computed one notch lower, then enlarged by FSR 1. */ pub fsr: bool, /** FPS corner, 0 = hidden: see `COINS`. */ pub fps: u8, /** Shows during the logos how to open the menu. */ pub menu_hint: bool, /** Ask at the start whether a newer version exists. */ pub updates: bool, /** Text font: 0 = the game's, otherwise `police_nette::NAMES`. */ pub font_value: u8, /** Where that font applies: subtitles, menus, icons and damage. */ pub font_scope: [bool; 3], /** Pictures per second displayed, with in-between pictures; 0 = the game's own. */ pub smooth_value: u16, /** Volumes in percent: master, music, sound effects, voices. */ pub volumes: [u8; 4], /** Japanese voices, if their file is there: see `ffx_assets::language_value`. */ pub japanese_value: bool, /** Text language: 0 = the disc's, else `Language::id` of a pack; applied at once, see `live_language`. */ pub language: u8, /** Mods: see `Mods`. */ pub mods: Mods,
+    /// Optional button masks, zero for unassigned actions.
+    pub shortcuts: [u16; SHORTCUTS.len()],
+}
 
 /// Optional aids: they change the game's rules. `encounters` and `speed` in percent.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Mods { pub encounters: u16, pub sensor: bool, pub ap_all: bool, /** Multipliers in percent: damage dealt, resistance of the party, AP earned, strength of the enemies. */ pub damage: u16, pub defense: u16, pub ap: u16, pub enemies: u16, /** The main characters always wear their detailed model. */ pub detailed: bool, /** Cross held during a cutscene: it scrolls without a picture. */ pub skip_value: bool, /** Speed triggered by `buttons_value`. */ pub speed: u16, /** Buttons to hold together. */ pub buttons_value: u16 }
+pub struct Mods { pub encounters: u16, pub sensor: bool, pub al_bhed: bool, pub ap_all: bool, /** Multipliers in percent: damage dealt, resistance of the party, AP earned, strength of the enemies. */ pub damage: u16, pub defense: u16, pub ap: u16, pub enemies: u16, /** The main characters always wear their detailed model. */ pub detailed: bool, /** Cross held during a cutscene: it scrolls without a picture. */ pub skip_value: bool, /** Speed triggered by `buttons_value`. */ pub speed: u16, /** Buttons to hold together. */ pub buttons_value: u16 }
 
 impl Mods {
-    pub const NONE: Mods = Mods { encounters: 100, sensor: false, ap_all: false, damage: 100, defense: 100, ap: 100, enemies: 100, detailed: false, skip_value: false, speed: 100, buttons_value: BTN_SQUARE | BTN_R2 };
+    pub const NONE: Mods = Mods { encounters: 100, sensor: false, al_bhed: false, ap_all: false, damage: 100, defense: 100, ap: 100, enemies: 100, detailed: false, skip_value: false, speed: 100, buttons_value: BTN_SQUARE | BTN_R2 };
     pub const ENCOUNTERS: [u16; 4] = [100, 50, 0, 200];
     pub const MULTIPLIERS: [u16; 6] = [100, 150, 200, 300, 500, 1000];
     pub const ENEMIES: [u16; 5] = [100, 150, 200, 300, 50];
@@ -105,6 +108,13 @@ impl Choice {
                 "language" => c.language = v.min(5) as u8,
                 "mod_encounters" => c.mods.encounters = Mods::ENCOUNTERS.into_iter().find(|&n| n as u32 == v).unwrap_or(100),
                 "mod_sensor" => c.mods.sensor = v != 0,
+                "cheat_al_bhed" => c.mods.al_bhed = v != 0,
+                key if key.starts_with("shortcut_") => {
+                    // Never turn a damaged combination into a single-button load.
+                    if let Some(k) = SHORTCUTS.iter().position(|a| a.key == &key["shortcut_".len()..]) {
+                        if v & !u32::from(Mods::ALLOWED) == 0 { c.shortcuts[k] = v as u16; }
+                    }
+                }
                 "mod_detailed" => c.mods.detailed = v != 0,
                 "mod_ap_all" => c.mods.ap_all = v != 0,
                 "mod_damage" => c.mods.damage = multiplier(v),
@@ -118,6 +128,15 @@ impl Choice {
                 "check_updates" => c.updates = v != 0,
                 "fps_counter" => c.fps = v.min(4) as u8,
                 _ => {}
+            }
+        }
+        // UIKit sends a delta in arbitrary order. Check the final bindings as
+        // a set, prioritizing the speed binding and then the catalogue order.
+        for k in 0..c.shortcuts.len() {
+            let mask = c.shortcuts[k];
+            if mask != 0 && (collide(mask, c.mods.buttons_value)
+                || c.shortcuts[..k].iter().any(|&other| collide(mask, other))) {
+                c.shortcuts[k] = 0;
             }
         }
         // A scale selection wins regardless of the order of fields in a saved file.
@@ -135,6 +154,9 @@ impl Choice {
         format!("resolution={}\nwidescreen={}\nantialias={}\nanisotropy={}\nhd_textures={}\nshadows={}\nfsr={}\nfps_counter={}\nmenu_hint={}\ncheck_updates={}\nfont={}\nframe_rate={}\njapanese_voices={}\nlanguage={}\n", self.lines_value, self.wide_value as u8, self.smooth as u8, self.aniso, self.hd as u8, self.shadows_value as u8, self.fsr as u8, self.fps, self.menu_hint as u8, self.updates as u8, self.font_value, self.smooth_value, self.japanese_value as u8, self.language) + &std::iter::zip(VOLUMES, self.volumes).map(|(n, v)| format!("{n}={v}\n")).collect::<String>()
             + &format!("shadows_on_characters={}\nshadows_by_characters={}\nshadows_by_scenery={}\nshadow_strength={}\n", self.shadow.on_characters as u8, self.shadow.of_characters as u8, self.shadow.of_scenery as u8, self.shadow.force)
             + &format!("mod_encounters={}\nmod_sensor={}\nmod_ap_all={}\nmod_detailed={}\nmod_skip={}\nmod_speed={}\nmod_buttons={}\nmod_damage={}\nmod_defense={}\nmod_ap={}\nmod_enemies={}\n", m.encounters, m.sensor as u8, m.ap_all as u8, m.detailed as u8, m.skip_value as u8, m.speed, m.buttons_value, m.damage, m.defense, m.ap, m.enemies)
+            + &format!("cheat_al_bhed={}\n", m.al_bhed as u8)
+            + &SHORTCUTS.iter().zip(self.shortcuts).filter(|(_, b)| *b != 0)
+                .map(|(a, b)| format!("shortcut_{}={b}\n", a.key)).collect::<String>()
             + &format!("wide_ten={}\nexpand_y={}\n", self.wide_ten as u8, self.expand_y as u8)
             + &format!("font_subtitles={}\nfont_menus={}\nfont_icons={}\n", self.font_scope[0] as u8, self.font_scope[1] as u8, self.font_scope[2] as u8)
     }
@@ -155,7 +177,7 @@ pub fn languages() -> &'static (Option<Language>, Vec<Language>) {
 /// Choices in force.
 pub fn choice() -> Choice {
     *CHOICE.lock().unwrap().get_or_insert_with(|| {
-        let depart = Choice { lines_value: lines_value(std::env::var("FFX_NATIVE_SCALE").ok().and_then(|v| v.parse().ok()).unwrap_or(1)), wide_value: *ps2_rt::FFX_169, wide_ten: false, expand_y: false, smooth: false, aniso: 1, fps: 0, menu_hint: true, updates: true, font_value: 0, font_scope: [true; 3], smooth_value: 0, volumes: [100; 4], japanese_value: false, language: 0, hd: false, shadows_value: false, shadow: Default::default(), fsr: false, mods: Mods::NONE };
+        let depart = Choice { lines_value: lines_value(std::env::var("FFX_NATIVE_SCALE").ok().and_then(|v| v.parse().ok()).unwrap_or(1)), wide_value: *ps2_rt::FFX_169, wide_ten: false, expand_y: false, smooth: false, aniso: 1, fps: 0, menu_hint: true, updates: true, font_value: 0, font_scope: [true; 3], smooth_value: 0, volumes: [100; 4], japanese_value: false, language: 0, hd: false, shadows_value: false, shadow: Default::default(), fsr: false, mods: Mods::NONE, shortcuts: [0; SHORTCUTS.len()] };
         #[cfg(target_os="ios")]
         let depart = Choice { language: Language::English.id(), ..depart };
         let c = { crate::earlier::carry_over(&file_value(), &crate::save_states::folder()); std::fs::read_to_string(file_value()) }.map_or(depart, |t| Choice::read_data(&t, depart));
@@ -173,6 +195,7 @@ fn apply(c: &Choice) {
     use ffx_rewritten::mods;
     mods::ENCOUNTERS.store(c.mods.encounters, Relaxed);
     mods::SENSOR.store(c.mods.sensor, Relaxed);
+    mods::AL_BHED.store(c.mods.al_bhed, Relaxed);
     if let Ok(disc) = std::env::var("FFX_ISO") { ffx_engine::characters::detailed::set(c.mods.detailed, &disc); }
     mods::AP_FOR_ALL.store(c.mods.ap_all, Relaxed);
     for (place, percent) in [(&mods::DAMAGE, c.mods.damage), (&mods::DEFENSE, c.mods.defense), (&mods::AP, c.mods.ap), (&mods::ENEMIES, c.mods.enemies)] { place.store(percent, Relaxed); }
@@ -185,18 +208,54 @@ fn apply(c: &Choice) {
 /// The player has triggered the chosen speed; never at the start.
 static SPEEDS_UP: AtomicBool = AtomicBool::new(false);
 
-/// Follows the speed combination.
+/// What a combination asks for.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Fired { Speed, /** Index in `SHORTCUTS`. */ Action(usize), /** The buttons of the quick load are down: they must be held. */ Hold }
+
+/// Two combinations that would get in each other's way: the same one, or one inside the other.
+pub fn collide(a: u16, b: u16) -> bool { a != 0 && b != 0 && (a & b == a || a & b == b) }
+
+/// Follows the combinations chosen by the player.
 #[derive(Default)]
-pub struct Trigger { /** Triggered: its buttons stay hidden from the game until they are released. */ held_value: bool }
+pub struct Trigger { /** Triggered: these buttons stay hidden from the game until they are all released. */ held_value: u16, /** Quick load asked for since. */ since: Option<std::time::Instant>,
+    /// Do not re-arm a shortcut still down when leaving a menu or restoring a snapshot.
+    blocked: u16,
+}
 
 impl Trigger {
-    /// One turn: buttons pressed; returns those the game must see, and true if the combination has just been made.
-    pub fn turn(&mut self, buttons: u16, m: &Mods) -> (u16, bool) {
-        if m.speed <= 100 { self.held_value = false; return (buttons, false); }
-        let done_value = !self.held_value && buttons & m.buttons_value == m.buttons_value;
-        self.held_value = done_value || self.held_value && buttons & m.buttons_value != 0;
+    const HELD: std::time::Duration = std::time::Duration::from_millis(1000);
+    pub fn interrupt(&mut self) {
+        self.since = None;
+        self.held_value = 0;
+        self.blocked = Mods::ALLOWED;
+    }
+
+    /// One turn: buttons pressed; returns those the game must see, and what has just been asked for.
+    pub fn turn(&mut self, buttons: u16, c: &Choice, now: std::time::Instant) -> (u16, Option<Fired>) {
+        self.blocked &= buttons;
+        if self.blocked != 0 { return (buttons, None); }
+        if buttons & self.held_value == 0 { self.held_value = 0; }
+        let made = |mask: u16| mask != 0 && buttons & mask == mask;
+        let mut hidden = self.held_value;
+        let mut fired = None;
+        if self.held_value == 0 {
+            let found = if c.mods.speed > 100 && made(c.mods.buttons_value) { Some((c.mods.buttons_value, Fired::Speed)) }
+                else { c.shortcuts.iter().position(|&m| made(m)).map(|k| (c.shortcuts[k], Fired::Action(k))) };
+            match found {
+                Some((mask, Fired::Action(k))) if SHORTCUTS[k].requires_hold() => {
+                    hidden = mask;
+                    match self.since {
+                        None => (self.since, fired) = (Some(now), Some(Fired::Hold)),
+                        Some(t) if now.duration_since(t) >= Self::HELD => (self.held_value, self.since, fired) = (mask, None, Some(Fired::Action(k))),
+                        Some(_) => {}
+                    }
+                }
+                Some((mask, f)) => (self.held_value, hidden, self.since, fired) = (mask, mask, None, Some(f)),
+                None => self.since = None,
+            }
+        }
         // A single button also keeps its role in the game.
-        (if self.held_value && m.buttons_value.count_ones() > 1 { buttons & !m.buttons_value } else { buttons }, done_value)
+        (if hidden.count_ones() > 1 { buttons & !hidden } else { buttons }, fired)
     }
 }
 
@@ -306,10 +365,14 @@ pub fn image_fps(text_value: &str) -> Image {
 mod tests {
     use super::*;
 
+    fn plain() -> Choice {
+        Choice { lines_value: 416, wide_value: false, wide_ten: false, expand_y: false, smooth: false, aniso: 1, fps: 0, menu_hint: true, updates: true, font_value: 0, font_scope: [true; 3], smooth_value: 0, volumes: [100; 4], japanese_value: false, language: 0, hd: false, shadows_value: false, shadow: Default::default(), fsr: false, mods: Mods::NONE, shortcuts: [0; SHORTCUTS.len()] }
+    }
+
     #[test]
     fn choice_guards_and_reread() {
-        let d = Choice { lines_value: 416, wide_value: false, wide_ten: false, expand_y: false, smooth: false, aniso: 1, fps: 0, menu_hint: true, updates: true, font_value: 0, font_scope: [true; 3], smooth_value: 0, volumes: [100; 4], japanese_value: false, language: 0, hd: false, shadows_value: false, shadow: Default::default(), fsr: false, mods: Mods::NONE };
-        let c = Choice { lines_value: 1080, wide_value: true, wide_ten: true, expand_y: true, smooth: true, aniso: 8, fps: 4, menu_hint: false, updates: false, font_value: 8, font_scope: [false, true, false], smooth_value: 144, volumes: [0, 50, 100, 10], japanese_value: true, language: 3, hd: true, shadows_value: true, shadow: ffx_engine::shadows::Choice { on_characters: true, of_characters: false, of_scenery: false, force: 2 }, fsr: true, mods: Mods { encounters: 0, sensor: true, ap_all: true, damage: 150, defense: 200, ap: 1000, enemies: 50, detailed: true, skip_value: true, speed: 200, buttons_value: BTN_L3 } };
+        let d = plain();
+        let c = Choice { lines_value: 1080, wide_value: true, wide_ten: true, expand_y: true, smooth: true, aniso: 8, fps: 4, menu_hint: false, updates: false, font_value: 8, font_scope: [false, true, false], smooth_value: 144, volumes: [0, 50, 100, 10], japanese_value: true, language: 3, hd: true, shadows_value: true, shadow: ffx_engine::shadows::Choice { on_characters: true, of_characters: false, of_scenery: false, force: 2 }, fsr: true, shortcuts: [0; SHORTCUTS.len()], mods: Mods { encounters: 0, sensor: true, al_bhed: true, ap_all: true, damage: 150, defense: 200, ap: 1000, enemies: 50, detailed: true, skip_value: true, speed: 200, buttons_value: BTN_L3 } };
         assert_eq!(Choice::read_data(&c.text_value(), d), c);
         for framing in [d, c, Choice { expand_y: false, ..c },
                         Choice { wide_ten: false, ..c }, Choice { wide_ten: false, expand_y: false, ..c }] {
@@ -388,15 +451,80 @@ mod tests {
         let m = Mods { speed: 200, ..Mods::NONE };
         assert_eq!(m.buttons_name(), "\u{e003} \u{e008}");
         let mut d = Trigger::default();
+        let mut turn = |b, mods: &Mods| {
+            let (pad, fired) = d.turn(b, &Choice { mods: *mods, ..plain() }, std::time::Instant::now());
+            (pad, fired == Some(Fired::Speed))
+        };
         // Square, then R2: only once while held; releasing R2 first does not give Square back to the game.
-        let next_here = [BTN_SQUARE, BTN_SQUARE | BTN_R2 | BTN_L1, BTN_SQUARE | BTN_R2, BTN_SQUARE, 0, BTN_SQUARE | BTN_R2].map(|b| d.turn(b, &m));
+        let next_here = [BTN_SQUARE, BTN_SQUARE | BTN_R2 | BTN_L1, BTN_SQUARE | BTN_R2, BTN_SQUARE, 0, BTN_SQUARE | BTN_R2].map(|b| turn(b, &m));
         assert_eq!(next_here, [(BTN_SQUARE, false), (BTN_L1, true), (0, false), (0, false), (0, false), (0, true)]);
+        turn(0, &m);
         // Option off: nothing; single button: the game always sees it.
-        assert_eq!(d.turn(BTN_SQUARE | BTN_R2, &Mods::NONE), (BTN_SQUARE | BTN_R2, false));
+        assert_eq!(turn(BTN_SQUARE | BTN_R2, &Mods::NONE), (BTN_SQUARE | BTN_R2, false));
         let only = Mods { buttons_value: BTN_L3, ..m };
-        assert_eq!([BTN_L3, BTN_L3, 0, BTN_L3].map(|b| d.turn(b, &only)), [(BTN_L3, true), (BTN_L3, false), (0, false), (BTN_L3, true)]);
+        assert_eq!([BTN_L3, BTN_L3, 0, BTN_L3].map(|b| turn(b, &only)), [(BTN_L3, true), (BTN_L3, false), (0, false), (BTN_L3, true)]);
+    }
+
+    #[test]
+    fn bindings_survive_relaunch_and_edits_without_conflicts() {
+        let base = plain();
+        assert!(!base.mods.al_bhed && base.shortcuts.iter().all(|&v| v == 0));
+        let index = |key| SHORTCUTS.iter().position(|a| a.key == key).unwrap();
+        for (k, action) in SHORTCUTS.iter().enumerate() {
+            assert_eq!(index(action.key), k);
+            let setting = format!("shortcut_{}={}", action.key, BTN_L1 | BTN_R1);
+            let c = Choice::read_data(&setting, base);
+            assert_eq!(c.shortcuts[k], BTN_L1 | BTN_R1);
+            assert_eq!(Choice::read_data(&c.text_value(), base), c);
+            assert_eq!(Choice::read_data(&format!("shortcut_{}=0", action.key), c), base);
+            assert_eq!(action.requires_hold(), action.key == "quick_load");
+        }
+        for invalid in [u32::from(BTN_START | BTN_L1), u32::from(BTN_TOP), 65538, 1, 65535] {
+            assert_eq!(Choice::read_data(&format!("shortcut_quick_load={invalid}"), base), base);
+        }
+        let a = BTN_L1 | BTN_R1;
+        let b = BTN_L1 | BTN_L2;
+        let c = Choice::read_data(&format!("shortcut_fsr={b}\nshortcut_quick_load={a}\nshortcut_quick_save={a}\nshortcut_font={}\nshortcut_volume={}\nshortcut_unknown=2", BTN_L1, BTN_R2), base);
+        assert_eq!(c.shortcuts[index("quick_save")], a);
+        assert_eq!(c.shortcuts[index("fsr")], b);
+        assert_eq!(c.shortcuts.iter().filter(|&&m| m != 0).count(), 2);
+        let swap = Choice::read_data(&format!("shortcut_fsr={a}\nshortcut_quick_save={b}"), c);
+        assert_eq!((swap.shortcuts[index("quick_save")], swap.shortcuts[index("fsr")]), (b, a));
+        assert!(collide(a, a) && collide(a, BTN_L1) && collide(BTN_L1, a) && !collide(a, b) && !collide(0, a));
+    }
+
+    #[test]
+    fn load_requires_one_continuous_second_and_release_after_rewind() {
+        let at = std::time::Instant::now();
+        let load = BTN_L1 | BTN_R1;
+        let c = Choice::read_data(&format!("shortcut_quick_load={load}\nshortcut_fsr={}", BTN_L3), plain());
+        let mut trigger = Trigger::default();
+        let tick = |d: &mut Trigger, b, ms| d.turn(b, &c, at + std::time::Duration::from_millis(ms));
+        let action = |key| Some(Fired::Action(SHORTCUTS.iter().position(|a| a.key == key).unwrap()));
+        assert_eq!(tick(&mut trigger, load, 0), (0, Some(Fired::Hold)));
+        assert_eq!(tick(&mut trigger, load, 999), (0, None));
+        assert_eq!(tick(&mut trigger, 0, 1000), (0, None));
+        assert_eq!(tick(&mut trigger, load, 1001).1, Some(Fired::Hold));
+        trigger.interrupt();
+        assert_eq!(tick(&mut trigger, load, 3000).1, None);
+        tick(&mut trigger, 0, 3100);
+        assert_eq!(tick(&mut trigger, load, 3200).1, Some(Fired::Hold));
+        assert_eq!(tick(&mut trigger, load | BTN_CROSS, 4200), (BTN_CROSS, action("quick_load")));
+        assert_eq!(tick(&mut trigger, load, 5300).1, None);
+        trigger = Trigger::default();
+        trigger.interrupt();
+        assert_eq!(tick(&mut trigger, load, 5400).1, None);
+        assert_eq!(tick(&mut trigger, BTN_L1, 5500).1, None);
+        assert_eq!(tick(&mut trigger, load, 6600).1, None);
+        tick(&mut trigger, 0, 7100);
+        assert_eq!(tick(&mut trigger, BTN_L3, 7200), (BTN_L3, action("fsr")));
+        assert_eq!(tick(&mut trigger, BTN_L3, 7300), (BTN_L3, None));
     }
 }
+
+#[cfg(target_os = "ios")]
+#[no_mangle]
+pub extern "C" fn sinner_shortcut_conflict(a: u16, b: u16) -> bool { collide(a, b) }
 
 // UIKit owns its pending edits. Only the game thread may publish a Choice.
 // Reuse the file parser so both menus use identical bounds and persistence.
@@ -406,7 +534,8 @@ pub fn ipad_options(pump: impl Fn()) -> i32 {
     extern "C" {
         fn of_request() -> i32;
         fn of_track_display(enabled: bool);
-        fn of_present(mode: i32, settings: *const c_char, packs: u32, voices: bool);
+        fn of_present(mode: i32, settings: *const c_char, packs: u32, voices: bool,
+                      shortcuts: *const c_char, sigils: i32);
         fn of_result() -> i32;
         fn of_changes() -> *const c_char;
     }
@@ -418,7 +547,11 @@ pub fn ipad_options(pump: impl Fn()) -> i32 {
     let _audio_pause = ps2_rt::sound::pause_for_menu();
     let text = CString::new(original.text_value()).unwrap();
     let packs = languages().1.iter().fold(languages().0.map_or(0, |l| (l.id() as u32) << 8), |bits, l| bits | 1 << l.id());
-    unsafe { of_present(mode, text.as_ptr(), packs, ffx_assets::voices::available()); }
+    let catalogue = CString::new(crate::menu::shortcut_catalogue()).unwrap();
+    let sigils = if mode == 2 && crate::engine::active_value() && crate::engine::front_screen().is_none() {
+        ffx_rewritten::mods::owned_sigils().map_or(-1, i32::from)
+    } else { -1 };
+    unsafe { of_present(mode, text.as_ptr(), packs, ffx_assets::voices::available(), catalogue.as_ptr(), sigils); }
     let action = loop {
         let n = unsafe { of_result() };
         if n != 0 { break n; }
@@ -431,6 +564,14 @@ pub fn ipad_options(pump: impl Fn()) -> i32 {
         let next = Choice::read_data(&changes, original);
         rule(next);
         eprintln!("iPad options {}p wide={} fsr={} rate={} aniso={} font={}", next.lines_value, next.wide_value, next.fsr, next.smooth_value, next.aniso, next.font_value);
+    }
+    // The sheet reserves 10..=16 for confirmed one-shot grants. They never
+    // become settings or get replayed when a snapshot is opened.
+    if (10..=16).contains(&action) {
+        if sigils < 0 || !ffx_rewritten::mods::request_sigil((action - 10) as usize) {
+            crate::save_states::announce("Sigil unavailable. Check your inventory.");
+        }
+        return 1;
     }
     action
 }

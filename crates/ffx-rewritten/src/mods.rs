@@ -2,7 +2,7 @@
 use crate::engine_hooks::original;
 use crate::regs::*;
 use ps2_rt::Ctx;
-use std::sync::atomic::{AtomicBool, AtomicU16, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, Ordering::Relaxed};
 
 /// Frequency of random battles, in percent; 0 = none. Story battles do not depend on it.
 pub static ENCOUNTERS: AtomicU16 = AtomicU16::new(100);
@@ -15,6 +15,64 @@ pub static DAMAGE: AtomicU16 = AtomicU16::new(100);
 pub static DEFENSE: AtomicU16 = AtomicU16::new(100);
 pub static AP: AtomicU16 = AtomicU16::new(100);
 pub static ENEMIES: AtomicU16 = AtomicU16::new(100);
+
+// OpenFayth 1.3.6, European PS2 layout. Translation is a display option.
+// A sigil is a one-time key item and must never be replayed from settings.
+pub static AL_BHED: AtomicBool = AtomicBool::new(false);
+pub const TO_CONV_ALBHED_WORD: u32 = 0x0020_21f8;
+const PRIMERS: usize = 0x0031_d1e0;
+
+/// TOConvAlbhedWord checks the primer mask for each letter. Only that call
+/// sees all 26 primers. The player can still collect the real ones.
+pub fn al_bhed_letter(c: &mut Ctx) {
+    if !AL_BHED.load(Relaxed) { return original(c, TO_CONV_ALBHED_WORD); }
+    let found = c.lw(PRIMERS as u32);
+    c.ram[PRIMERS..PRIMERS + 4].copy_from_slice(&0x03ff_ffffu32.to_le_bytes());
+    original(c, TO_CONV_ALBHED_WORD);
+    c.ram[PRIMERS..PRIMERS + 4].copy_from_slice(&found.to_le_bytes());
+}
+
+const KEY_ITEMS: usize = 0x0031_d95c;
+/// Sun, Moon, Saturn, Jupiter, Mercury, Mars, Venus.
+const SIGILS: [usize; 7] = [36, 38, 40, 43, 45, 47, 49];
+const NO_SESSION: u8 = u8::MAX;
+static OWNED: AtomicU8 = AtomicU8::new(NO_SESSION);
+static REQUESTED: AtomicU8 = AtomicU8::new(0);
+
+/// The pause sheet reads a copy. Only the game thread writes inventory.
+pub fn owned_sigils() -> Option<u8> {
+    let bits = OWNED.load(Relaxed);
+    (bits != NO_SESSION && !ps2_rt::memcard::snapshot_busy()).then_some(bits)
+}
+
+pub fn request_sigil(index: usize) -> bool {
+    if index >= SIGILS.len() { return false; }
+    let bit = 1 << index;
+    owned_sigils().is_some_and(|owned| owned & bit == 0)
+        && REQUESTED.compare_exchange(0, bit, Relaxed, Relaxed).is_ok()
+}
+
+/// A rewind replaces all key items, including grants that have not been saved.
+pub fn reset_sigils() {
+    REQUESTED.store(0, Relaxed);
+    OWNED.store(NO_SESSION, Relaxed);
+}
+
+fn update_sigils(ram: &mut [u8], give: u8) -> u8 {
+    let mut owned = 0;
+    for (index, n) in SIGILS.into_iter().enumerate() {
+        let item = &mut ram[KEY_ITEMS + n / 8];
+        let bit = 1 << (n % 8);
+        if give & (1 << index) != 0 { *item |= bit; }
+        if *item & bit != 0 { owned |= 1 << index; }
+    }
+    owned
+}
+
+pub(crate) fn frame_sigils(ram: &mut [u8]) {
+    let give = REQUESTED.swap(0, Relaxed);
+    OWNED.store(update_sigils(ram, give), Relaxed);
+}
 
 pub const MS_BATTLE_ENCOUNT_EXE: u32 = 0x001a_e658;
 pub const MS_MENU_CHECK_LOOK: u32 = 0x001d_c100;
@@ -92,6 +150,58 @@ fn scale(value: i32, from_monster: bool, to_monster: bool, [damage, defense, ene
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn translation_restores_the_exact_original_primers() {
+        let mut c = Ctx::new();
+        const REAL: u32 = 0x8000_1040;
+        c.ww(PRIMERS as u32, REAL);
+        c.call_fn = Some(|c, pc| {
+            assert_eq!(pc, TO_CONV_ALBHED_WORD);
+            assert!(crate::engine_hooks::ignored(pc));
+            c.set32(V0, c.lw(PRIMERS as u32));
+        });
+        for (enabled, expected) in [(false, REAL), (true, 0x03ff_ffff), (false, REAL)] {
+            AL_BHED.store(enabled, Relaxed);
+            al_bhed_letter(&mut c);
+            assert_eq!(c.u32(V0), expected);
+            assert_eq!(c.lw(PRIMERS as u32), REAL);
+        }
+    }
+
+    #[test]
+    fn single_confirmed_sigil_and_rewind() {
+        let mut ram = vec![0; KEY_ITEMS + 16];
+        reset_sigils();
+        assert!(!request_sigil(3));
+        frame_sigils(&mut ram);
+        assert!(!request_sigil(7));
+        assert!(request_sigil(3));
+        assert!(!request_sigil(5));
+        frame_sigils(&mut ram);
+        assert_eq!(owned_sigils(), Some(1 << 3));
+        assert_eq!(ram[KEY_ITEMS + 5], 1 << 3);
+        assert_eq!(ram.iter().map(|b| b.count_ones()).sum::<u32>(), 1);
+        assert!(!request_sigil(3));
+        // A pending request must never follow a Quick Load to a different timeline.
+        assert!(request_sigil(5));
+        reset_sigils();
+        ram.fill(0);
+        frame_sigils(&mut ram);
+        assert_eq!(owned_sigils(), Some(0));
+        // Existing key items are preserved and no request is replayed.
+        ram[KEY_ITEMS + 4] = 1;
+        for k in 0..7 {
+            assert!(request_sigil(k));
+            frame_sigils(&mut ram);
+            assert_eq!(owned_sigils(), Some((1 << (k + 1)) - 1));
+        }
+        assert_eq!(&ram[KEY_ITEMS + 4..KEY_ITEMS + 7], &[0x51, 0xa9, 0x02]);
+        ram.fill(0);
+        frame_sigils(&mut ram);
+        assert_eq!(owned_sigils(), Some(0));
+        reset_sigils();
+    }
 
     #[test]
     fn multipliers() {
