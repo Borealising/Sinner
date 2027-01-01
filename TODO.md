@@ -1,4 +1,8 @@
-# To do
+# OpenFayth desktop notes
+
+> This list preserves upstream history. For Sinner on iPad, see the [roadmap](ios/ROADMAP.md) and [open issues](https://github.com/Borealising/Sinner/issues).
+
+## Original to-do list
 
 What is left, for whoever wants to carry the project on. Most useful first.
 

@@ -6,8 +6,9 @@ name: Setup
 on:
   push:
     tags: ["setup-v*"]
+# This desktop publisher belongs to upstream. Sinner ships iPad builds separately.
 permissions:
-  contents: write
+  contents: read
 env:
   CARGO_TERM_COLOR: never
 defaults:
@@ -16,6 +17,7 @@ defaults:
 jobs:
   # The Android application without any game: interface and SDL2. Google's tools are used here only, never by the players.
   shell:
+    if: github.repository == 'mugigi/OpenFayth'
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
@@ -34,6 +36,7 @@ jobs:
         if: always()
         with: { name: log-shell, path: log/*, if-no-files-found: ignore }
   build:
+    if: github.repository == 'mugigi/OpenFayth'
     needs: shell
     strategy:
       fail-fast: false
@@ -124,6 +127,9 @@ jobs:
         if: always()
         with: { name: "log-${{ matrix.name }}", path: log/* , if-no-files-found: ignore }
   release:
+    if: github.repository == 'mugigi/OpenFayth'
+    permissions:
+      contents: write
     needs: build
     runs-on: ubuntu-latest
     steps:
@@ -165,7 +171,9 @@ jobs:
           gh release create "$GITHUB_REF_NAME" out/* --latest --title "OpenFayth Setup ${GITHUB_REF_NAME#setup-v}" --notes-file notes.md
   report:
     needs: [shell, build, release]
-    if: always()
+    if: always() && github.repository == 'mugigi/OpenFayth'
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4

@@ -28,3 +28,13 @@ jobs:
           python3 -B tools/test_portable.py
           python3 tools/generate.py --portable
           cargo test --locked --manifest-path game/Cargo.toml --profile quick -p ffx-dispatch -p ffx-play
+  ipad:
+    name: iPad data and interface
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test iPad data models without a disc
+        run: sh ios/tests/run.sh
+      - name: Compile-check the portable iPad interface
+        run: sh ios/tests/check-ui.sh

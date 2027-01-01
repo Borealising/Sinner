@@ -1,6 +1,6 @@
 # Contributing
 
-Thank you for your interest. Please read these rules first; the first one is not negotiable.
+Sinner targets iPadOS. Start with the [iPad roadmap](ios/ROADMAP.md), [setup guide](ios/ON_DEVICE.md) and [upstream changes](ios/UPSTREAM.md). The supported iPad disc is English Europe/Australia PAL (`SCES_504.90`).
 
 ## Nothing from the game
 
@@ -28,11 +28,19 @@ python3 tools/generate.py --stub      # empty crates instead of the game's code
 cargo check --manifest-path game/Cargo.toml
 ```
 
-`--stub` never replaces a real generation unless you add `--force`.
+Run the portable interpreter checks in a clean checkout. Generation modes share `game/generated`. Keep any private generation in another checkout.
+
+```sh
+python3 -B tools/test_portable.py
+python3 tools/generate.py --portable
+cargo test --locked --manifest-path game/Cargo.toml --profile quick -p ffx-dispatch -p ffx-play
+```
+
+On macOS with Xcode, `sh ios/tests/run.sh` runs the iPad fixtures and `sh ios/tests/check-ui.sh` checks the portable interface against the iPhoneOS SDK. Neither launches the game or requires signing.
 
 ## Working with your disc
 
-Some tests also check the project against your own files. They verify nothing when these variables are absent:
+These optional upstream tests read private files. The executable example below targets the **French** function map (`SCES_504.91`). It does not change which disc the iPad importer accepts. Leave these variables unset for game-free tests.
 
 ```sh
 FFX_ISO="/path/to/game.iso" cargo test -p ffx-engine
