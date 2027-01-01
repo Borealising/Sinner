@@ -6,6 +6,8 @@ Sinner is an experimental iPadOS port of [OpenFayth](https://github.com/mugigi/O
 
 **[Try 0.0.10 Pre 2](https://github.com/Borealising/Sinner/releases/tag/v0.0.10-pre.2)** · [Touch controls](https://github.com/Borealising/Sinner/blob/v0.0.10-pre.2/ios/PLAYING.md#touch-controls) · [Test results](https://github.com/Borealising/Sinner/blob/v0.0.10-pre.2/ios/TESTING_DEV.md) · [Back up your saves](https://github.com/Borealising/Sinner/blob/v0.0.10-pre.2/ios/ON_DEVICE.md#before-updating-or-reinstalling)
 
+**Before installing** · iPadOS 17 or later. Sign the IPA and select your own English Europe/Australia PAL PS2 disc image (`SCES_504.90`) in Files. Reserve at least 4.6 GB beyond the original image, plus space for the app, caches and saves. [Setup and backup guide](ios/ON_DEVICE.md)
+
 <p align="center">
   <img src="https://raw.githubusercontent.com/Borealising/Sinner/0c0198254660b6b1c969f5407e647d35c17e10c3/sin.svg" width="82%" alt="Sin in ASCII, armored fins spread and tail trailing behind" />
 </p>
