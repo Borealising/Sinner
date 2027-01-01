@@ -4,6 +4,20 @@ Sinner is an experimental iPadOS port of [OpenFayth](https://github.com/mugigi/O
 
 **[Download the 0.0.9 iPad IPA](https://github.com/Borealising/Sinner/releases/download/v0.0.9/Sinner-0.0.9-iPadOS.ipa)** · [Release notes](https://github.com/Borealising/Sinner/releases/tag/v0.0.9) · [SHA-256](https://github.com/Borealising/Sinner/releases/download/v0.0.9/Sinner-0.0.9-iPadOS.ipa.sha256) · [Setup and signing](https://github.com/Borealising/Sinner/blob/v0.0.9/ios/ON_DEVICE.md)
 
+**[Try 0.0.10 Pre 2](https://github.com/Borealising/Sinner/releases/tag/v0.0.10-pre.2)** · [Touch controls](https://github.com/Borealising/Sinner/blob/v0.0.10-pre.2/ios/PLAYING.md#touch-controls) · [Test results](https://github.com/Borealising/Sinner/blob/v0.0.10-pre.2/ios/TESTING_DEV.md) · [Back up your saves](https://github.com/Borealising/Sinner/blob/v0.0.10-pre.2/ios/ON_DEVICE.md#before-updating-or-reinstalling)
+
+## iPad screenshots
+
+Captured on an M2 iPad Pro running **0.0.10 Pre 2**. The blue ring on **×** appears when Sinner detects an action. You can still tap × when the ring is off. **L3** and **R3** sit at the top beside the shoulder buttons.
+
+| Examine available | After collecting the item |
+| --- | --- |
+| ![A blue ring highlights the × button while facing the case in the Ruins](https://github.com/user-attachments/assets/25879df1-ad93-48a6-85b4-b395423dff68?raw=true) | ![The same × button returns to normal after the item is collected](https://github.com/user-attachments/assets/f04ea74a-fe81-4be9-a58b-eecf5503db82?raw=true) |
+| **Glass pause menu** | **Graphics presets** |
+| ![Glass shows quick saves, controls and display settings over the paused game](https://github.com/user-attachments/assets/da9c98c3-036f-4cf7-b0f0-cf3cf7940453?raw=true) | ![The preset list shows frame rate, resolution and framing options on iPad](https://github.com/user-attachments/assets/5ca94cca-dead-4282-9213-436ee85cf7b4?raw=true) |
+
+## Stable release
+
 **0.0.9 adds save recovery, graphics presets and automatic controller prompts.** [See how to use them](ios/PLAYING.md) or read the [M2 iPad Pro tests](ios/TESTING_009.md).
 
 - Protect quick saves with a lock, restore a previous copy, or export progress to Files. Restore a single in-game slot or an entire card before Play.
