@@ -2,6 +2,10 @@
 
 OpenFayth is distributed under GPL-3.0-or-later (`LICENSE`).
 
+## Sinner for iPad
+
+Sinner adapts [OpenFayth](https://github.com/mugigi/OpenFayth) by mugigi and contributors. The [1.3.8 changes](ios/UPSTREAM.md) include the main menu Help pages from [ramboCoder965](https://github.com/mugigi/OpenFayth/issues/19).
+
 ## PS2Recomp
 
 <https://github.com/ran-j/PS2Recomp>, by ran-j and contributors, GNU General Public License v3.

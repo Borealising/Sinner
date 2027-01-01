@@ -23,7 +23,7 @@ pub fn occupation() -> Option<u32> {
 type Reading = Box<dyn FnMut() -> Option<f64>>;
 
 /// First number that follows `key_value` in `text_value` (`key_value` empty: first number of the text).
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg_attr(any(windows, target_vendor = "apple"), allow(dead_code))]
 fn count_data(text_value: &str, key_value: &str) -> Option<f64> {
     let next_here = &text_value[text_value.find(key_value)? + key_value.len()..];
     let start_data = next_here.find(|c: char| c.is_ascii_digit())?;
@@ -31,7 +31,7 @@ fn count_data(text_value: &str, key_value: &str) -> Option<f64> {
     next_here[start_data..end_value].parse().ok()
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_vendor = "apple")))]
 fn source() -> Option<Reading> {
     use std::{fs, path::PathBuf};
     let folders = |root_value: &str| -> Vec<PathBuf> { fs::read_dir(root_value).into_iter().flatten().flatten().map(|d| d.path()).collect() };
@@ -68,7 +68,7 @@ fn source() -> Option<Reading> {
 }
 
 /// Nanoseconds of work per graphics engine, once per client (one same client often has several files).
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_vendor = "apple")))]
 fn engines_drm() -> std::collections::HashMap<String, u64> {
     let mut clients = std::collections::HashMap::new();
     for f in std::fs::read_dir("/proc/self/fdinfo").into_iter().flatten().flatten() {
@@ -85,6 +85,10 @@ fn engines_drm() -> std::collections::HashMap<String, u64> {
 
 /// Windows "GPU Engine" counter (10 and later), as in the Task Manager: the busiest engine,
 /// all programs combined. pdh.dll is loaded at run time: without it, no figure, but the game starts.
+// The Linux /proc DRM counters are unavailable on Apple platforms.
+#[cfg(target_vendor = "apple")]
+fn source() -> Option<Reading> { None }
+
 #[cfg(windows)]
 fn source() -> Option<Reading> {
     use std::collections::HashMap;

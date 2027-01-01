@@ -2,6 +2,8 @@
 
 Sinner targets iPadOS. Start with the [iPad roadmap](ios/ROADMAP.md), [setup guide](ios/ON_DEVICE.md) and [upstream changes](ios/UPSTREAM.md). The supported iPad disc is English Europe/Australia PAL (`SCES_504.90`).
 
+See the [regression guide](ios/REGRESSION.md) for the disc-free checks and the separate, optional private replay procedure.
+
 ## Nothing from the game
 
 Never commit, attach to an issue or link to: disc images, the executable or parts of it, BIOS or IRX files, generated

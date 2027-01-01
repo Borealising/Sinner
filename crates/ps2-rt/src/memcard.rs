@@ -261,6 +261,27 @@ fn failure(what_value: &str, p: &Path, e: &std::io::Error) -> i32 {
     }
 }
 
+/// A game save starts with its region, disc code and five-digit serial.
+/// Similar names (for example SCES_notes) are never part of a format.
+fn is_game_save(name: &str) -> bool {
+    let code = ["BE", "BA", "BI"].iter().find_map(|p| name.strip_prefix(p)).unwrap_or(name);
+    let Some(serial) = code.get(5..10) else { return false };
+    code.as_bytes()[4] == b'-' && serial.bytes().all(|c| c.is_ascii_digit())
+        && ["SCES", "SLES", "SCUS", "SLUS", "SLPS", "SLPM", "SCPS", "SCAJ"].iter().any(|c| code.starts_with(c))
+}
+
+/// The save folders of the card in `root`.
+fn save_folders(root: &Path) -> std::io::Result<Vec<fs::DirEntry>> {
+    let mut saves = Vec::new();
+    for e in fs::read_dir(root)? {
+        let e = e?;
+        if e.file_type()?.is_dir() && is_game_save(&e.file_name().to_string_lossy()) {
+            saves.push(e);
+        }
+    }
+    Ok(saves)
+}
+
 pub struct Mc {
     root: PathBuf,
     cwd: String,
@@ -300,6 +321,7 @@ impl Mc {
     pub fn root(&self) -> &PathBuf {
         &self.root
     }
+
 
     pub fn cwd(&self) -> &str {
         &self.cwd
@@ -345,7 +367,9 @@ impl Mc {
             if let Ok(rd) = fs::read_dir(p) {
                 for e in rd.flatten() {
                     let path = e.path();
-                    if path.is_dir() {
+                    let Ok(kind) = e.file_type() else { continue };
+                    if kind.is_symlink() { continue; }
+                    if kind.is_dir() {
                         total += walk(&path);
                     } else if path.to_string_lossy().ends_with(SUFFIX_TMP) {
                         continue;
@@ -356,7 +380,8 @@ impl Mc {
             }
             total
         }
-        ((walk(&self.root) + 1023) / 1024) as i32
+        let saves = save_folders(&self.root).unwrap_or_default();
+        ((saves.iter().map(|e| walk(&e.path())).sum::<u64>() + 1023) / 1024) as i32
     }
 
     fn free_clusters(&self) -> i32 {
@@ -778,8 +803,13 @@ impl Mc {
 
     pub fn format<M: Mem + ?Sized>(&mut self, _m: &mut M, _send: u32) -> i32 {
         self.abandon(None);
-        if self.root.exists() {
-            let _ = fs::remove_dir_all(&self.root);
+        // Only the saves: the folder is chosen by the player and may hold other files.
+        for e in save_folders(&self.root).unwrap_or_default() {
+            if e.file_type().is_ok_and(|t| t.is_dir()) {
+                if let Err(err) = fs::remove_dir_all(e.path()) {
+                    failure("remove save", &e.path(), &err);
+                }
+            }
         }
         let _ = fs::create_dir_all(&self.root);
         self.cwd = "/".to_string();
@@ -1146,4 +1176,24 @@ mod tests {
         assert_eq!(open_data(&mut mc, &mut m, "/d", 0x40), RES_OK);
         let _ = fs::remove_dir_all(&r);
     }
+
+    #[test]
+    fn format_leaves_foreign_files() {
+        let (mut mc, mut m, r) = map_value("format");
+        fs::create_dir_all(r.join("BESCES-50491FF090600")).unwrap();
+        fs::create_dir_all(r.join("holidays")).unwrap();
+        fs::create_dir_all(r.join("SCES_notes")).unwrap();
+        fs::create_dir_all(r.join("BESCES-50490FF090600")).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&r, r.join("BESCES-50490FF090600/loop")).unwrap();
+        assert_eq!(mc.used_kb(), 0);
+        fs::write(r.join("letter.txt"), b"mine").unwrap();
+        assert_eq!(mc.format(&mut m, P), RES_OK);
+        assert!(!r.join("BESCES-50491FF090600").exists());
+        assert!(!r.join("BESCES-50490FF090600").exists());
+        assert!(r.join("SCES_notes").is_dir());
+        assert!(r.join("holidays").is_dir() && r.join("letter.txt").is_file());
+        let _ = fs::remove_dir_all(&r);
+    }
+
 }

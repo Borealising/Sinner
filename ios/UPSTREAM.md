@@ -1,6 +1,20 @@
 # OpenFayth changes in Sinner for iPad
 
-Sinner keeps its [OpenFayth 1.2.5 base](https://github.com/mugigi/OpenFayth/tree/1bf1b9267a8c882ab0ef7dd1a02b064d3cd37701). We reviewed [upstream through 1.3.5](https://github.com/mugigi/OpenFayth/compare/1bf1b9267a8c882ab0ef7dd1a02b064d3cd37701...b8d544b8605458ee1d3952013a83a6a511fcadf4) and adapted the following changes from mugigi/OpenFayth under GPL-3.0-or-later.
+Sinner keeps its [OpenFayth 1.2.5 base](https://github.com/mugigi/OpenFayth/tree/1bf1b9267a8c882ab0ef7dd1a02b064d3cd37701). Our first review covered [upstream through 1.3.5](https://github.com/mugigi/OpenFayth/compare/1bf1b9267a8c882ab0ef7dd1a02b064d3cd37701...b8d544b8605458ee1d3952013a83a6a511fcadf4) and we continue to adapt selected changes from mugigi/OpenFayth under GPL-3.0-or-later.
+
+## 0.0.10 Pre 3
+
+We compared [1.3.7 through 1.3.8](https://github.com/mugigi/OpenFayth/compare/b650ef6bfd1c0a8da76d5b99bdff2cd4c10feb42...68ea04c735d5bcc5d74b6d536b0584b768a58452) and adapted the changes below from [OpenFayth 1.3.8](https://github.com/mugigi/OpenFayth/releases/tag/setup-v1.3.8). The upstream endpoint is `68ea04c735d5bcc5d74b6d536b0584b768a58452`. The iPad preview keeps Sinner's portable disc importer, Glass, Metal presentation, controller prompts, 16:10 and expanded camera.
+
+| Area | Integration in build 18 |
+| --- | --- |
+| Menus and type | Main menu Help pages from [ramboCoder965](https://github.com/mugigi/OpenFayth/issues/19), character and text changes, and optional local fonts for text and digits. |
+| Rendering | Battle fog depth, tiled shadows, Besaid water, transition shards, detailed character mouths, effects, motion, ambient changes and optional GPU timing with `FFX_GPU_TIMES` on supported backends. |
+| Screen size | Glass derives display and double-display heights from the actual screen and framing, with a 4320p ceiling. The original 416 and 832 line modes keep their existing meaning. Texture allocation failure preserves the requested setting while falling back to 1×. |
+| Sound | Fast-forward can preserve music speed or mute voices and effects. A load or restart clears queued audio from the previous timeline. |
+| Saves | A worker writes snapshots in order, reports completion and finishes pending writes before a load. iPadOS can grant extra background time. Sinner keeps file validation, recovery and replacement safeguards. Players can choose local folders for separate playthroughs. |
+
+Save folders are inside Sinner's Documents directory. They take effect on the next app launch. External provider paths, the desktop setup and updater, and Android storage choices remain outside this iPad port. Recent saves, playtime, settings transfer and the [regression suite](REGRESSION.md) are Sinner additions. See [test coverage](TESTING_DEV.md#pre-3--build-18) for outstanding hardware work.
 
 ## 0.0.9
 

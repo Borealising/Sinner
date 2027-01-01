@@ -2,11 +2,11 @@
 
 Sinner is an experimental iPadOS port of [OpenFayth](https://github.com/mugigi/OpenFayth) for Final Fantasy X. The name comes from Sin.
 
-**[Try 0.0.10 Pre 2 for iPad](https://github.com/Borealising/Sinner/releases/download/v0.0.10-pre.2/Sinner-0.0.10-pre.2-iPadOS.ipa)** · [Release notes](https://github.com/Borealising/Sinner/releases/tag/v0.0.10-pre.2) · [SHA-256](https://github.com/Borealising/Sinner/releases/download/v0.0.10-pre.2/Sinner-0.0.10-pre.2-iPadOS.ipa.sha256) · [Test results](ios/TESTING_DEV.md)
+**[Try 0.0.10 Pre 3 for iPad](https://github.com/Borealising/Sinner/releases/download/v0.0.10-pre.3/Sinner-0.0.10-pre.3-iPadOS.ipa)** · [Release notes](https://github.com/Borealising/Sinner/releases/tag/v0.0.10-pre.3) · [SHA-256](https://github.com/Borealising/Sinner/releases/download/v0.0.10-pre.3/Sinner-0.0.10-pre.3-iPadOS.ipa.sha256) · [Test results](ios/TESTING_DEV.md#pre-3--build-18)
 
-**Build 17** highlights the touchscreen **×** when you can examine an object, advance dialogue or choose a battle command. The button stays in place and works even when the blue ring is off. **L3** and **R3** now sit at the top beside the shoulder buttons. [Touch guide](ios/PLAYING.md#touch-controls) · [iPad screenshots](https://github.com/Borealising/Sinner#ipad-screenshots)
+**Build 18** adds recent quick saves, separate playthrough folders, a play clock and settings transfer through Files. [Selected OpenFayth 1.3.8 changes](ios/UPSTREAM.md#0010-pre-3) include in-game Help, display-sized rendering, custom fonts and fast-forward audio controls. [Using the new options](ios/PLAYING.md#pre-3-on-ipad)
 
-The prerelease also includes resumable disc imports, Metal setup progress, save checks, selective transfers and separate layouts for each controller family. [Back up your saves](ios/ON_DEVICE.md#before-updating-or-reinstalling) before testing.
+**Testing status** · The unsigned build passed [automated checks](ios/REGRESSION.md). It still needs testing on a physical iPad. [Back up your progress](ios/ON_DEVICE.md#before-updating-or-reinstalling) before trying the preview.
 
 **[Stable 0.0.9 iPad IPA](https://github.com/Borealising/Sinner/releases/download/v0.0.9/Sinner-0.0.9-iPadOS.ipa)** · [Release notes](https://github.com/Borealising/Sinner/releases/tag/v0.0.9) · [SHA-256](https://github.com/Borealising/Sinner/releases/download/v0.0.9/Sinner-0.0.9-iPadOS.ipa.sha256) · [Setup and signing](https://github.com/Borealising/Sinner/blob/v0.0.9/ios/ON_DEVICE.md)
 
@@ -65,8 +65,24 @@ Use the D-pad or left stick in Glass to change graphics, controls, sound or game
 
 The [0.0.8 test report](ios/TESTING_008.md) covers the Kilika trials, the required Blitzball match in Luca and Quick Load checks. Development builds used scripted inputs and separate saves. The [0.1 roadmap](ios/ROADMAP.md) tracks the full iPad playthrough and installation checks still ahead.
 
+## Roadmap to 1.0
+
+The current build supports **FFX on iPad**. [0.1](ios/ROADMAP.md#release-checks) focuses on completing the story and verifying setup and recovery on a second iPad.
+
+| Target | Planned milestone |
+| --- | --- |
+| **0.2** | Play FFX from start to finish on iPhone and iPad. |
+| **0.3** | Add *Eternal Calm* as an optional follow-up to FFX. |
+| **0.4** | Refine the experience and move saves between devices. Investigate HD Remaster save compatibility. |
+| **0.5** | Begin work on *FFX-2 International* and share Sinner’s controls, graphics and save tools. |
+| **0.6–0.8** | Integrate FFX-2, verify the story and branching missions, then test *Last Mission* and supported extras. |
+| **0.9** | Launch either game or its bonus content from a dedicated title selector. |
+| **1.0** | **Sinner Definitive Edition** with both games and supported extras on iOS and iPadOS. |
+
+[Full roadmap and completion criteria](ios/ROADMAP.md#beyond-01) · [GitHub milestones](https://github.com/Borealising/Sinner/milestones)
+
 ## Origin
 
-[Roadmap](ios/ROADMAP.md) · [Earlier bridge benchmarks](ios/benchmarks/README.md) · [Upstream changes](ios/UPSTREAM.md) · [Credits](CREDITS.md) · [Original Mac translation path](ios/README.md#local-build)
+[Roadmap](ios/ROADMAP.md) · [Regression tests](ios/REGRESSION.md) · [Earlier bridge benchmarks](ios/benchmarks/README.md) · [Upstream changes](ios/UPSTREAM.md) · [Credits](CREDITS.md) · [Original Mac translation path](ios/README.md#local-build)
 
-Based on [mugigi/OpenFayth at 1bf1b92](https://github.com/mugigi/OpenFayth/tree/1bf1b9267a8c882ab0ef7dd1a02b064d3cd37701) with [selected updates through 1.3.7](ios/UPSTREAM.md). The iPad interface takes design cues from [FFX Recomp for iPad](https://github.com/Borealising/ffx-recomp-ios). See the [license](LICENSE) and [third-party notices](LICENSES). This project is unaffiliated with Square Enix and Sony.
+Based on [mugigi/OpenFayth at 1bf1b92](https://github.com/mugigi/OpenFayth/tree/1bf1b9267a8c882ab0ef7dd1a02b064d3cd37701) with [selected updates through 1.3.8](ios/UPSTREAM.md). The iPad interface takes design cues from [FFX Recomp for iPad](https://github.com/Borealising/ffx-recomp-ios). See the [license](LICENSE) and [third-party notices](LICENSES). This project is unaffiliated with Square Enix and Sony.

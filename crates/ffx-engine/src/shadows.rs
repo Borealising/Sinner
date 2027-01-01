@@ -119,6 +119,10 @@ struct Drawn {
     age: u32,
 }
 
+/// One point for `TILE` x `TILE` of the mask: is there any shadow here? The last pass only draws the tiles that have some.
+struct Tiles { view: wgpu::TextureView, link: wgpu::BindGroup, count: u32 }
+const TILE: u32 = 16;
+
 pub struct Shadows {
     side_value: u32,
     /// Still scenery, characters, moving scenery.
@@ -132,7 +136,9 @@ pub struct Shadows {
     tube: wgpu::RenderPipeline,
     /// Except on a handheld: how dark each point is, in fewer pixels than the picture. Its tube, how the last pass reads it, and (mask, link, size).
     tube_mask: Option<(wgpu::RenderPipeline, wgpu::BindGroupLayout)>,
-    mask: Option<(wgpu::TextureView, wgpu::BindGroup, [u32; 2])>,
+    mask: Option<(wgpu::TextureView, wgpu::BindGroup, [u32; 2], Tiles)>,
+    /// Tube that fills the tiles, and how the last pass reads them.
+    tube_tiles: Option<(wgpu::RenderPipeline, wgpu::BindGroupLayout)>,
     plan: wgpu::BindGroupLayout,
     buffer_value: wgpu::Buffer,
     nearest: wgpu::Sampler,
@@ -154,27 +160,31 @@ impl Shadows {
         let image = |binding| wgpu::BindGroupLayoutEntry { binding, visibility: wgpu::ShaderStages::FRAGMENT, count: None, ty: wgpu::BindingType::Texture {
             sample_type: wgpu::TextureSampleType::Float { filterable: false }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false } };
         let plan = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: None, entries: &[
-            wgpu::BindGroupLayoutEntry { binding: 0, visibility: wgpu::ShaderStages::FRAGMENT, count: None, ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None } },
-            image(1), image(2), image(3), image(4), image(6), image(7), image(8), image(9),
+            wgpu::BindGroupLayoutEntry { binding: 0, visibility: wgpu::ShaderStages::VERTEX_FRAGMENT, count: None, ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None } },
+            // The tiles are placed from the size of the picture.
+            wgpu::BindGroupLayoutEntry { visibility: if side_value <= 1024 { wgpu::ShaderStages::FRAGMENT } else { wgpu::ShaderStages::VERTEX_FRAGMENT }, ..image(1) }, image(2), image(3), image(4), image(6), image(7), image(8), image(9),
             wgpu::BindGroupLayoutEntry { binding: 5, visibility: wgpu::ShaderStages::FRAGMENT, count: None, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::NonFiltering) }] });
         let code = d.create_shader_module(wgpu::include_wgsl!("shadows.wgsl"));
         let component = |src_factor, dst_factor| wgpu::BlendComponent { src_factor, dst_factor, operation: wgpu::BlendOperation::Add };
         let light_version = side_value <= 1024;
         let mask_plan = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: None, entries: &[image(0)] });
-        let build = |name: &str, plans: &[&wgpu::BindGroupLayout], target: wgpu::ColorTargetState| d.create_render_pipeline(&wgpu::RenderPipelineDescriptor { label: None,
+        let build = |name: &str, corners: &str, plans: &[&wgpu::BindGroupLayout], target: wgpu::ColorTargetState| d.create_render_pipeline(&wgpu::RenderPipelineDescriptor { label: None,
             layout: Some(&d.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: plans, push_constant_ranges: &[] })),
-            vertex: wgpu::VertexState { module: &code, entry_point: Some("full"), compilation_options: Default::default(), buffers: &[] },
+            vertex: wgpu::VertexState { module: &code, entry_point: Some(corners), compilation_options: Default::default(), buffers: &[] },
             primitive: Default::default(), depth_stencil: None, multisample: Default::default(),
             fragment: Some(wgpu::FragmentState { module: &code, entry_point: Some(name), compilation_options: Default::default(), targets: &[Some(target)] }), multiview: None, cache: None });
         // Multiplies the image; the alpha does not change.
         let multiply = wgpu::ColorTargetState { format: FORMAT, write_mask: wgpu::ColorWrites::COLOR,
             blend: Some(wgpu::BlendState { color: component(wgpu::BlendFactor::Zero, wgpu::BlendFactor::Src), alpha: component(wgpu::BlendFactor::Zero, wgpu::BlendFactor::One) }) };
-        let tube = if light_version { build("shadow_light", &[&plan], multiply) } else { build("shadow", &[&plan, &mask_plan], multiply) };
-        let tube_mask = (!light_version).then(|| (build("mask", &[&plan], wgpu::ColorTargetState { format: MASK, blend: None, write_mask: wgpu::ColorWrites::ALL }), mask_plan));
+        let tiles_plan = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: None, entries: &[wgpu::BindGroupLayoutEntry { visibility: wgpu::ShaderStages::VERTEX, ..image(0) }] });
+        let plain = wgpu::ColorTargetState { format: MASK, blend: None, write_mask: wgpu::ColorWrites::ALL };
+        let tube = if light_version { build("shadow_light", "full", &[&plan], multiply) } else { build("shadow", "tile", &[&plan, &mask_plan, &tiles_plan], multiply) };
+        let tube_tiles = (!light_version).then(|| (build("tiles", "full", &[&plan, &mask_plan], plain.clone()), tiles_plan));
+        let tube_mask = (!light_version).then(|| (build("mask", "full", &[&plan], plain), mask_plan));
         let near_plan = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: None, entries: &[image(0),
             wgpu::BindGroupLayoutEntry { binding: 1, visibility: wgpu::ShaderStages::FRAGMENT, count: None, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::NonFiltering) }] });
         let near_code = d.create_shader_module(wgpu::include_wgsl!("shadows_near.wgsl"));
-        let summaries = ["squares", if side_value <= 1024 { "around_light" } else { "around" }].map(|name| d.create_render_pipeline(&wgpu::RenderPipelineDescriptor { label: None,
+        let summaries = (if side_value <= 1024 { ["squares", "around_light"] } else { ["squares_gather", "around"] }).map(|name| d.create_render_pipeline(&wgpu::RenderPipelineDescriptor { label: None,
             layout: Some(&d.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[&near_plan], push_constant_ranges: &[] })),
             vertex: wgpu::VertexState { module: &near_code, entry_point: Some("full"), compilation_options: Default::default(), buffers: &[] },
             primitive: Default::default(), multisample: Default::default(),
@@ -182,7 +192,7 @@ impl Shadows {
             fragment: Some(wgpu::FragmentState { module: &near_code, entry_point: Some(name), compilation_options: Default::default(), targets: &[] }), multiview: None, cache: None }));
         let nearest = d.create_sampler(&Default::default());
         let buffer_value = d.create_buffer(&wgpu::BufferDescriptor { label: None, size: std::mem::size_of::<Setting>() as u64, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
-        Shadows { side_value, maps: None, near_plan, unavailable: false, drawn: None, summaries, tube, tube_mask, mask: None, step: 1, plan, buffer_value, nearest, direction: None, sliding: false, screen_clip: Default::default(), on_characters: false, people: None }
+        Shadows { side_value, maps: None, near_plan, unavailable: false, drawn: None, summaries, tube, tube_mask, tube_tiles, mask: None, step: 1, plan, buffer_value, nearest, direction: None, sliding: false, screen_clip: Default::default(), on_characters: false, people: None }
     }
 
     fn create_maps(&self, m: &Engine) -> [Sheet; 3] {
@@ -243,7 +253,7 @@ impl Shadows {
                 Err(e) => return self.unavailable(e),
             }
         }
-        if let Some((_, layout)) = &self.tube_mask {
+        if let (Some((_, layout)), Some((_, tiles_plan))) = (&self.tube_mask, &self.tube_tiles) {
             let mask = size.map(|n| n.div_ceil(self.step));
             if self.mask.as_ref().is_none_or(|t| t.2 != mask) {
                 self.mask = None;
@@ -256,7 +266,15 @@ impl Shadows {
                     }).create_view(&Default::default());
                     let link = m.device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout,
                         entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) }] });
-                    (view, link, mask)
+                    let across = mask.map(|s| s.div_ceil(TILE));
+                    let tiles = m.device.create_texture(&wgpu::TextureDescriptor {
+                        label: None, size: wgpu::Extent3d { width: across[0], height: across[1], depth_or_array_layers: 1 },
+                        mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2,
+                        format: MASK, usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING, view_formats: &[],
+                    }).create_view(&Default::default());
+                    let tiles_link = m.device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: tiles_plan,
+                        entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&tiles) }] });
+                    (view, link, mask, Tiles { view: tiles, link: tiles_link, count: across[0] * across[1] })
                 }) {
                     Ok(t) => self.mask = Some(t),
                     Err(e) => return self.unavailable(e),
@@ -426,12 +444,20 @@ impl Shadows {
             wgpu::BindGroupEntry { binding: 9, resource: wgpu::BindingResource::TextureView(&maps[2].around) },
             wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::Sampler(&self.nearest) }] });
         let mut e = m.device.create_command_encoder(&Default::default());
-        if let Some((tube, _)) = &self.tube_mask {
+        if let (Some((tube, _)), Some((tube_tiles, _))) = (&self.tube_mask, &self.tube_tiles) {
             if let Some((view, ..)) = &self.mask {
                 let mut p = e.begin_render_pass(&wgpu::RenderPassDescriptor { label: None, color_attachments: &[Some(wgpu::RenderPassColorAttachment { view, resolve_target: None,
                     ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store } })], ..Default::default() });
                 p.set_pipeline(tube);
                 p.set_bind_group(0, &link_value, &[]);
+                p.draw(0..3, 0..1);
+            }
+            if let Some((_, link, _, tiles)) = &self.mask {
+                let mut p = e.begin_render_pass(&wgpu::RenderPassDescriptor { label: None, color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: &tiles.view, resolve_target: None,
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store } })], ..Default::default() });
+                p.set_pipeline(tube_tiles);
+                p.set_bind_group(0, &link_value, &[]);
+                p.set_bind_group(1, link, &[]);
                 p.draw(0..3, 0..1);
             }
         }
@@ -440,8 +466,14 @@ impl Shadows {
                 ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store } })], ..Default::default() });
             p.set_pipeline(&self.tube);
             p.set_bind_group(0, &link_value, &[]);
-            if let (Some(_), Some((_, link, _))) = (&self.tube_mask, &self.mask) { p.set_bind_group(1, link, &[]); }
-            p.draw(0..3, 0..1);
+            match &self.mask {
+                Some((_, link, _, tiles)) => {
+                    p.set_bind_group(1, link, &[]);
+                    p.set_bind_group(2, &tiles.link, &[]);
+                    p.draw(0..6, 0..tiles.count);
+                }
+                None => p.draw(0..3, 0..1),
+            }
         }
         m.file.submit([e.finish()]);
     }
@@ -482,6 +514,7 @@ mod tests {
         assert!(shadows.prepare_targets(&m, [65, 999], false));
         assert_eq!(shadows.maps.as_ref().unwrap().each_ref().map(|s| s.side), [1536, 1536, 1024]);
         assert_eq!(shadows.mask.as_ref().unwrap().2, [65, 999]);
+        assert_eq!(shadows.mask.as_ref().unwrap().3.count, 5 * 63);
         assert_eq!(shadows.people.as_ref().unwrap().2, [65, 999]);
         assert!(shadows.prepare_targets(&m, [65, 1001], true));
         assert_eq!(shadows.mask.as_ref().unwrap().2, [33, 501]);

@@ -41,6 +41,7 @@ void SinnerCancelSaveJob(void);
 @property(nonatomic) NSInteger saveOrder;
 @property(nonatomic,strong) NSURL *exchangeFolder;
 @property(nonatomic) BOOL importingCard;
+@property(nonatomic,weak) UIDocumentPickerViewController *settingsPicker;
 @property(nonatomic) BOOL reloadOnReturn, controllerPage;
 @property(nonatomic,copy) NSString *backupWarning;
 - (void)done;
@@ -60,10 +61,15 @@ void SinnerCancelSaveJob(void);
 - (UIButton *)menu:(NSString *)key title:(NSString *)title values:(NSArray *)numbers labels:(NSArray *)titles in:(UIStackView *)s;
 @end
 
+@interface FaythOptions (SettingsTransfer)
+- (void)openSettingsTransfer;
+@end
+
 @interface FaythOptions (SavePanels)
 - (void)autoBackupIfNeeded;
 - (void)openCard;
 - (UIButton *)latestButton;
+- (UIButton *)recentSavesButton;
 - (void)renderSaves;
 @end
 

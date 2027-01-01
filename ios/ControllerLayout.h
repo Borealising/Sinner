@@ -48,5 +48,8 @@ SinnerPromptFamily SinnerKnownFamily(int type, NSString *name);
 - (void)setSeparate:(BOOL)enabled values:(NSMutableDictionary *)values;
 - (BOOL)hasChanges:(NSDictionary *)values;
 - (void)revert:(NSMutableDictionary *)values;
+// Portable copies contain button choices only, never hardware names or IDs.
+- (NSDictionary *)portableLayouts:(NSDictionary *)values;
+- (BOOL)stageLayouts:(NSDictionary *)layouts values:(NSMutableDictionary *)values;
 - (void)apply:(NSDictionary *)values;
 @end

@@ -590,6 +590,40 @@ pub fn validate_layout(data: &[u8]) -> io::Result<usize> {
     Ok(count)
 }
 
+/// Write to a sibling and atomically replace the snapshot only after the
+/// entire write has completed. Keep the original intact on failure.
+pub(crate) fn write_snapshot(path: &str, bytes: &[u8]) -> io::Result<()> {
+    // Written beside, then renamed: a full disk or a cut does not leave a truncated state in place of the previous one
+    // (the automatic save always rewrites the same two files).
+    let target_value = std::path::Path::new(path);
+    #[cfg(target_os = "ios")]
+    let (tmp, file) = {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static SERIAL: AtomicU64 = AtomicU64::new(0);
+        let serial = SERIAL.fetch_add(1, Ordering::Relaxed);
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+        let tmp = target_value.with_file_name(format!(".snapshot-{}-{serial}.new", now.as_nanos()));
+        let file = std::fs::File::create_new(&tmp)?;
+        (tmp, file)
+    };
+    #[cfg(not(target_os = "ios"))]
+    let (tmp, file) = {
+        let tmp = crate::memcard::tmp_name(target_value);
+        let file = std::fs::File::create(&tmp)?;
+        (tmp, file)
+    };
+    if let Err(e) = (|| -> io::Result<()> {
+        let mut file = file;
+        use std::io::Write;
+        file.write_all(bytes)?;
+        crate::memcard::replace_value(file, &tmp, target_value)
+    })() {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    Ok(())
+}
+
 // --------------------------------------------------------------------- Ctx
 
 impl Ctx {
@@ -598,7 +632,20 @@ impl Ctx {
     /// The VIF1/VU1 (and GS) state belongs to the GS thread when `FFX_MTVU` /
     /// `FFX_MTGS` is active: `gs_sync()` drains the queue before reading.
     pub fn snapshot_save(&self, path: &str) -> io::Result<()> {
-        self.snapshot_save_impl(path, None)
+        let out = self.snapshot_bytes()?;
+        write_snapshot(path, &out)?;
+        eprintln!("{}", self.snapshot_line(path, out.len()));
+        Ok(())
+    }
+
+    /// The picture of the state, to be written with [`write_snapshot`].
+    pub(crate) fn snapshot_bytes(&self) -> io::Result<Vec<u8>> {
+        self.snapshot_build(None)
+    }
+
+    /// Log line of a written state, taken at the time of the picture.
+    pub(crate) fn snapshot_line(&self, path: &str, len: usize) -> String {
+        format!("SNAPSHOT-SAVE vbl={} pc=0x{:08x} {} bytes -> {}", self.vblank_frames, self.pc, len, path)
     }
 
     /// F5 in GS-LIGHT: the GS state (full VRAM, registers, CLUT, transfer in
@@ -609,10 +656,13 @@ impl Ctx {
         if state_value.vm.len() != VRAM_SIZE || state_value.regs.len() != 256 || state_value.clut.len() != 512 {
             return Err(io::Error::new(io::ErrorKind::InvalidData, "exported GS state incomplete"));
         }
-        self.snapshot_save_impl(path, Some(state_value))
+        let out = self.snapshot_build(Some(state_value))?;
+        write_snapshot(path, &out)?;
+        eprintln!("{}", self.snapshot_line(path, out.len()));
+        Ok(())
     }
 
-    fn snapshot_save_impl(&self, path: &str, front: Option<&crate::frontend::StateGsFront>) -> io::Result<()> {
+    fn snapshot_build(&self, front: Option<&crate::frontend::StateGsFront>) -> io::Result<Vec<u8>> {
         if crate::memcard::snapshot_busy() {
             return Err(io::Error::new(io::ErrorKind::WouldBlock, "memory card in use: finish the operation before saving a snapshot"));
         }
@@ -643,7 +693,13 @@ impl Ctx {
                 "FFX_SCHED_FIX=3: snapshot refused (host thread stacks cannot be saved)",
             ));
         }
-        let mut out: Vec<u8> = Vec::with_capacity(RAM_SIZE + VRAM_SIZE + (4 << 20));
+        // Sized from the previous state: no copy to grow the buffer.
+        static LAST_LEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let guess = match LAST_LEN.load(std::sync::atomic::Ordering::Relaxed) {
+            0 => RAM_SIZE + VRAM_SIZE + (20 << 20),
+            n => n + (1 << 20),
+        };
+        let mut out: Vec<u8> = Vec::with_capacity(guess);
         out.resize(HEADER_LEN, 0);
         let mut blocks = 0u32;
 
@@ -904,42 +960,8 @@ impl Ctx {
             out[44..48].copy_from_slice(&checksum.to_le_bytes());
         }
 
-        // Written beside, then renamed: a full disk or a cut does not leave a truncated state in place of the previous one
-        // (the automatic save always rewrites the same two files).
-        let target_value = std::path::Path::new(path);
-        #[cfg(target_os = "ios")]
-        let (tmp, file) = {
-            use std::sync::atomic::{AtomicU64, Ordering};
-            static SERIAL: AtomicU64 = AtomicU64::new(0);
-            let serial = SERIAL.fetch_add(1, Ordering::Relaxed);
-            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
-            let tmp = target_value.with_file_name(format!(".snapshot-{}-{serial}.new", now.as_nanos()));
-            let file = std::fs::File::create_new(&tmp)?;
-            (tmp, file)
-        };
-        #[cfg(not(target_os = "ios"))]
-        let (tmp, file) = {
-            let tmp = crate::memcard::tmp_name(target_value);
-            let file = std::fs::File::create(&tmp)?;
-            (tmp, file)
-        };
-        if let Err(e) = (|| -> io::Result<()> {
-            let mut file = file;
-            use std::io::Write;
-            file.write_all(&out)?;
-            crate::memcard::replace_value(file, &tmp, target_value)
-        })() {
-            let _ = std::fs::remove_file(&tmp);
-            return Err(e);
-        }
-        eprintln!(
-            "SNAPSHOT-SAVE vbl={} pc=0x{:08x} {} bytes -> {}",
-            self.vblank_frames,
-            self.pc,
-            out.len(),
-            path
-        );
-        Ok(())
+        LAST_LEN.store(out.len(), Relaxed);
+        Ok(out)
     }
 
     /// Reads back a state written by [`Ctx::snapshot_save`].

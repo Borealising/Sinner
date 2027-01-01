@@ -104,6 +104,8 @@ pub struct ParametersPost {
     /// Game blur: weight of the previous image (a/128). Without a memorised image
     /// (`Post::remember`), this field is ignored.
     pub blur: Option<f32>,
+    /// Intermediate image: share, in the blur, of the image before the previous one (0 = the previous one alone).
+    pub blur_older: f32,
     /// Focus planes (GS z 24 bits, 0 = absent): everything farther away is
     /// softened. To apply by `Post::setting_at_point` before `apply`.
     pub setting_at_point: [u32; 2],
@@ -225,7 +227,7 @@ struct UniformPost {
     scene_size: [f32; 2],
     target_size: [f32; 2],
     strips: [f32; 2],
-    /// Blur weight, then 1 if active.
+    /// Blur weight, then 1 if active, plus the share of the image before the previous one.
     blur: [f32; 2],
     fades_color: [[f32; 4]; FADE_MAX],
     fades_a: [[f32; 4]; FADE_MAX],
@@ -320,11 +322,13 @@ pub struct Post {
     tube_setting_at_point: wgpu::RenderPipeline,
     /// Image displayed on the previous turn (blur); absent before the first `remember`.
     previous: Option<CopyValue>,
+    /// The one before it, for the intermediate images.
+    older: Option<CopyValue>,
     photo_effects: Option<CopyValue>,
     /// Working copy for the focus (the scene cannot be read while being written).
     work_value: Option<CopyValue>,
-    /// Last link and its views [scene, photo, previous]: redone only if one of them changes.
-    link_guard: Option<([wgpu::TextureView; 3], wgpu::BindGroup)>,
+    /// Last link and its views [scene, photo, previous, older]: redone only if one of them changes.
+    link_guard: Option<([wgpu::TextureView; 4], wgpu::BindGroup)>,
     /// Current content of the uniform: sent back to the GPU only if it changes.
     uniform: Vec<u8>,
 }
@@ -419,6 +423,16 @@ impl Post {
                 },
                 wgpu::BindGroupLayoutEntry {
                     binding: 3,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    count: None,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4,
                     visibility: wgpu::ShaderStages::FRAGMENT,
                     count: None,
                     ty: wgpu::BindingType::Texture {
@@ -563,6 +577,7 @@ impl Post {
             photo_present: false,
             tube_setting_at_point,
             previous: None,
+            older: None,
             photo_effects: None,
             vertices_distort: None,
             work_value: None,
@@ -603,7 +618,8 @@ impl Post {
     /// Keeps the final image of the turn (after the 2D) for the blur of the next turn: GPU copy,
     /// to call once per game image, after `apply`.
     pub fn remember(&mut self, m: &Engine, image: &InternalTarget) {
-        self.previous = Some(CopyValue::de(m, self.previous.take(), &image.texture));
+        let free = std::mem::replace(&mut self.older, self.previous.take());
+        self.previous = Some(CopyValue::de(m, free, &image.texture));
     }
 
     /// Screen photo requested by a game effect: GPU copy kept until the next one.
@@ -614,7 +630,7 @@ impl Post {
     pub fn previous(&self) -> Option<&wgpu::TextureView> { self.previous.as_ref().map(|c| &c.view_value) }
 
     /// The blur has stopped: its next image must not reuse an old copy.
-    pub fn previous_forget(&mut self) { self.previous = None; }
+    pub fn previous_forget(&mut self) { (self.previous, self.older) = (None, None); }
 
     /// Drop references to the old resolution before a low-memory retry.
     pub fn release_transients(&mut self) {
@@ -672,16 +688,18 @@ impl Post {
     /// the size alone would reuse the view of another scene of the same size (measured bug).
     fn link_value(&mut self, m: &Engine, scene: &wgpu::TextureView) -> wgpu::BindGroup {
         let previous = self.previous.as_ref().map_or(&self.photo_view, |c| &c.view_value);
+        let older = self.older.as_ref().map_or(previous, |c| &c.view_value);
         if let Some((views, link_value)) = &self.link_guard {
-            if views[0] == *scene && views[1] == self.photo_view && views[2] == *previous { return link_value.clone(); }
+            if views[0] == *scene && views[1] == self.photo_view && views[2] == *previous && views[3] == *older { return link_value.clone(); }
         }
-        let views = [scene.clone(), self.photo_view.clone(), previous.clone()];
+        let views = [scene.clone(), self.photo_view.clone(), previous.clone(), older.clone()];
         let link_value = m.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,
             layout: &self.plan_image,
             entries: &[
                 wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(scene) },
                 wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(previous) },
+                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(older) },
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&self.photo_view) },
                 wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&self.filter_value) },
             ],
@@ -700,7 +718,7 @@ impl Post {
         u.strips = parameters.strips;
         u.plans[3] = self.display_filter as f32;
         if let (Some(weight), true) = (parameters.blur, self.previous.is_some()) {
-            u.blur = [weight, 1.0];
+            u.blur = [weight, 1.0 + if self.older.is_some() { parameters.blur_older } else { 0.0 }];
         }
         for (i, f) in parameters.fades.iter().take(FADE_MAX).enumerate() {
             u.fades_color[i] = [f.color_value[0], f.color_value[1], f.color_value[2], f.alpha];

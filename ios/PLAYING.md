@@ -1,6 +1,6 @@
 # Playing on iPad with Sinner
 
-The stable download is [0.0.9](https://github.com/Borealising/Sinner/releases/tag/v0.0.9). Sections marked **development build** apply to [0.0.10 Pre 2, build 17](https://github.com/Borealising/Sinner/releases/tag/v0.0.10-pre.2). See the [testing notes](TESTING_DEV.md) for verified results and remaining checks.
+The stable download is [0.0.9](https://github.com/Borealising/Sinner/releases/tag/v0.0.9). Sections marked **development build** apply to [0.0.10 Pre 3, build 18](https://github.com/Borealising/Sinner/releases/tag/v0.0.10-pre.3). See the [testing notes](TESTING_DEV.md) for verified results and remaining checks.
 
 After [setup](ON_DEVICE.md), start with **Graphics Presets → Balanced** and leave **Gameplay → Fast-forward** off. Pick **Play** to apply the settings. Press Start at the logos.
 
@@ -15,6 +15,20 @@ In the **development build**, tap **×** at the bottom of the right-hand button 
 - **Cutscenes** · With **Gameplay → Hold × to skip cutscenes** enabled, hold × for one second to skip a supported scene. Timed subtitles alone do not light the button.
 
 **L3** and **R3** sit beside L1 and R1 at the top. You can also double-tap and hold either stick. The middle of the top edge stays clear for Pause.
+
+## Pre 3 on iPad
+
+These options are new in **build 18**. [Back up your progress](ON_DEVICE.md#before-updating-or-reinstalling) before trying them.
+
+- **Playtime** appears above Play or Resume. Session covers the current launch. Total covers all playthrough folders on this installation. The clock skips startup, the title, pauses, Glass and time in the background. The total is saved about every 30 seconds during play and on pause.
+- **Recent Quick Saves** shows up to three recent slots in the active folder, with a check and confirmation before loading. Choose **All Quick Saves** to browse older slots.
+- **Memory Card & Backups → Save Folder → New Playthrough Folder** prepares a separate empty card, quick save list, recovery area and backups. Finish saving and close Sinner fully. The change takes effect when the app next launches. **Restart Game** inside Glass keeps the current folder. Choose **Original folder** and relaunch to return. Sinner never moves or merges existing saves.
+- **Transfer Settings → Export to Files** writes your current edits to `Sinner-Settings.json`. **Import from Files** lets you review a draft. Choose **Revert** to discard it. **Play** and **Resume** apply it. Graphics, audio, language, touch, shortcuts and controller layouts travel with the file. Saves, folder selection, playtime, named presets, font files, backup choices and update preferences stay local. Missing features or language data use available alternatives.
+- Under **Internal resolution**, choose **Height preset → Render height**. **Display** uses the screen and current framing. **2× display** doubles that height when supported. These options differ from the original 1× and 2× render sizes. High resolutions use more memory. Start with **Balanced**.
+- To use **My Font**, put your own `font.ttf` or `font.otf` in the Sinner folder in Files. For separate digits, add `font-numbers.ttf` or `font-numbers.otf`. Use regular files up to 32 MiB each, reopen Sinner and choose the new typeface.
+- **Gameplay → Keep music at normal speed** and **Mute voices and effects** apply only during fast-forward. Turn fast-forward off for normal playback.
+
+**Before switching installations**, close Sinner and copy the original **states**, **memcard0**, **Card Backups** and the entire **Save Folders** directory to a safe location outside Sinner. In-app save exports cover the active folder. Never rename the active folder. If a selected folder goes missing, restore it in Files and retry or explicitly return to the original folder.
 
 ## Protect your progress
 

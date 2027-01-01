@@ -1,13 +1,15 @@
 //! Hookup of the native graphics engine: the game logic runs, but no VU1/GS packet
 //! is executed or decoded. At each frame, the game thread copies a few values from its memory (`ImageState`);
 //! the engine thread loads the map from the ISO when it changes and draws everything on the GPU.
-use ffx_engine::{widescreen::Framing, ambience::{self, ChunksMap, SceneryAnime, SceneryCharge, RenderingState}, effects::{self, Effects, Sprite, Textures}, map, backdrops::{self, BackgroundKey}, weather, compose, color_ramps, spells, sphere_grid::{self, SphereGrid}, menus::{self, CallMenu, Textures as TexturesMenu}, interface::{self, ElementInterface, Interface}, minimap, characters::{self, CharactersState, CharacterGpu, TrackingCharacters}, map::MapReady, post::{InternalTarget, ParametersPost, Post}, presenter::{ModePresentation, Presentation}, smooth_motion, video::{VideoLayer, Video, PACE}, ripples::{self, Waves, ParamWaves}, video_scene::{FilmState, ReaderFilm, TrackingFilm}, Ambience, Engine};
+use ffx_engine::{widescreen::Framing, ambience::{self, ChunksMap, SceneryAhead, SceneryAnime, SceneryCharge, RenderingState}, effects::{self, Effects, Sprite, Textures}, map, backdrops::{self, BackgroundKey}, weather, compose, color_ramps, spells, sphere_grid::{self, SphereGrid}, menus::{self, CallMenu, Textures as TexturesMenu}, interface::{self, ElementInterface, Interface}, minimap, characters::{self, CharactersState, CharacterGpu, TrackingCharacters}, map::MapReady, post::{InternalTarget, ParametersPost, Post}, presenter::{ModePresentation, Presentation}, smooth_motion, video::{VideoLayer, Video, PACE}, ripples::{self, Waves, ParamWaves}, video_scene::{FilmState, ReaderFilm, TrackingFilm}, Ambience, Engine};
 use wgpu::rwh::{RawDisplayHandle, RawWindowHandle};
 mod resolution;
-#[cfg(any(target_os = "ios", test))]
+#[cfg(any(target_os = "ios", test, feature = "replay-checks"))]
 mod touch;
 #[cfg(target_os = "ios")]
 pub use touch::cross_cue;
+#[cfg(all(feature = "replay-checks", not(target_os = "ios")))]
+pub use touch::replay_frame;
 use crate::settings::{self, Choice};
 use std::sync::{atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering}, mpsc, Arc, Mutex};
 
@@ -667,8 +669,8 @@ impl Drop for Thread {
 /// Map on the GPU: animated scenery and textures of its effects.
 struct Scene { scenery_value: SceneryCharge, textures: Option<Textures> }
 
-/// Map read and decoded: only the upload to the GPU remains.
-struct ReadBack { id: u32, geometry: Vec<u8>, images: Vec<u8>, p: MapReady, textures: Option<Textures> }
+/// Map read and decoded; `gpu`: what is already on the card.
+struct ReadBack { id: u32, geometry: Vec<u8>, images: Vec<u8>, p: MapReady, textures: Option<Textures>, gpu: SceneryAhead }
 
 /// Reduced versions are requested (anisotropic filter).
 static REDUCED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -686,20 +688,23 @@ fn read_map(iso: &mut ffx_assets::iso::Iso, common_value: &[u8], id: u32) -> Res
         t.add_image(tex0, image);
         t
     }).map_err(|e| eprintln!("ENGINE effect textures: {e}")).ok();
-    Ok(ReadBack { id, geometry, images, p, textures })
+    Ok(ReadBack { id, geometry, images, p, textures, gpu: Default::default() })
 }
 
 /// Maps prepared on another thread as soon as the game reads their file.
-struct Advance { ready_value: mpsc::Receiver<ReadBack>, in_course: std::sync::Arc<std::sync::atomic::AtomicU32>, kept: Option<ReadBack> }
+struct Advance { ready_value: mpsc::Receiver<ReadBack>, in_course: std::sync::Arc<std::sync::atomic::AtomicU32>, kept: Option<ReadBack>, /** The upload is left to the drawing thread. */ here: bool }
 
 impl Advance {
-    fn launch(path_value: &str, inputs: &[ffx_assets::iso::Input], common_value: Vec<u8>) -> Option<Advance> {
+    /// `gpu`: for the thread to upload itself; `None` if only the drawing thread may use the card (OpenGL context of SDL, current
+    /// on it alone).
+    fn launch(path_value: &str, inputs: &[ffx_assets::iso::Input], common_value: Vec<u8>, gpu: Option<(wgpu::Device, wgpu::Queue)>) -> Option<Advance> {
         const LAST: u32 = map::BASE_MAPS + 760;
         if std::env::var("FFX_WITHOUT_ADVANCE").is_ok() { return None; }
         let received = ffx_assets::announcement::listen(inputs.iter().filter(|e| (map::BASE_MAPS_BATTLE..LAST).contains(&e.index)).map(|e| (e.sector_value, e.index)));
         let (sending, ready_value) = mpsc::channel();
         let in_course = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
         let (current_data, path_value) = (in_course.clone(), path_value.to_string());
+        let here = gpu.is_none();
         std::thread::Builder::new().name("maps".into()).spawn(move || {
             let Ok(mut iso) = ffx_assets::iso::Iso::open_data(std::path::Path::new(&path_value)) else { return };
             let mut last_value = 0;
@@ -712,11 +717,31 @@ impl Advance {
                 current_data.store(id, Ordering::Release);
                 let t = std::time::Instant::now();
                 let read_back = read_map(&mut iso, &common_value, id);
-                if let Ok(l) = read_back { last_value = id; eprintln!("ENGINE map {id} prepared ahead in {} ms", t.elapsed().as_millis()); if sending.send(l).is_err() { return; } }
+                if let Ok(mut l) = read_back {
+                    last_value = id;
+                    if let Some((device, file)) = &gpu {
+                        // Submitted piece by piece: the copies are not left to the drawing thread, which gets the card in between.
+                        loop {
+                            let done = l.gpu.step(device, file, &mut l.p, REDUCED.load(Ordering::Relaxed), 1 << 20);
+                            file.submit([]);
+                            if done { break; }
+                            std::thread::sleep(std::time::Duration::from_millis(1));
+                        }
+                    }
+                    eprintln!("ENGINE map {id} prepared ahead in {} ms", t.elapsed().as_millis());
+                    if sending.send(l).is_err() { return; }
+                }
                 current_data.store(0, Ordering::Release);
             }
         }).ok()?;
-        Some(Advance { ready_value, in_course, kept: None })
+        Some(Advance { ready_value, in_course, kept: None, here })
+    }
+
+    /// To call on each picture without a map change: only the last map stays prepared, and it is uploaded here a piece per
+    /// picture when the thread cannot.
+    fn upload_some(&mut self, m: &Engine) {
+        while let Ok(l) = self.ready_value.try_recv() { self.kept = Some(l); }
+        if let (true, Some(l)) = (self.here, &mut self.kept) { l.gpu.step(&m.device, &m.file, &mut l.p, REDUCED.load(Ordering::Relaxed), 1 << 19); }
     }
 
     /// Map already ready, or whose preparation is finishing.
@@ -725,19 +750,20 @@ impl Advance {
         if id == 0 { return None; }
         loop {
             let finish_value = self.in_course.load(Ordering::Acquire) == id;
-            while let Ok(l) = self.ready_value.try_recv() { self.kept = Some(l); }
+            // A thread stopped by an error will never send the map.
+            let gone = loop { match self.ready_value.try_recv() { Ok(l) => self.kept = Some(l), Err(e) => break e == mpsc::TryRecvError::Disconnected } };
             if self.kept.as_ref().is_some_and(|l| l.id == id) { return self.kept.take(); }
-            if !finish_value { return None; }
+            if !finish_value || gone { return None; }
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
     }
 }
 
 fn charge(iso: &mut ffx_assets::iso::Iso, advance_value: &mut Option<Advance>, engine_value: &Engine, anime: &SceneryAnime, common_value: &[u8], state_value: &ImageState) -> Result<Scene, String> {
-    let ReadBack { geometry, images, mut p, textures, .. } = match advance_value.as_mut().and_then(|a| a.take_value(state_value.id_map)) { Some(l) => l, None => read_map(iso, common_value, state_value.id_map)? };
+    let ReadBack { geometry, images, mut p, textures, mut gpu, .. } = match advance_value.as_mut().and_then(|a| a.take_value(state_value.id_map)) { Some(l) => l, None => read_map(iso, common_value, state_value.id_map)? };
     let exchanges = ambience::analyse_chunks(&geometry);
-    ambience::apply_exchanges(&mut p, &geometry, &images, &exchanges, &state_value.scenery_value.frames);
-    let mut scenery_value = anime.charge(engine_value, &p, &state_value.scenery_value);
+    gpu.discard(&ambience::apply_exchanges(&mut p, &geometry, &images, &exchanges, &state_value.scenery_value.frames));
+    let mut scenery_value = anime.charge(engine_value, &p, &state_value.scenery_value, gpu);
     // Animated textures: all their pictures are sent here, `draw_value` picks the one of the moment.
     let animated = anime.charge_exchanges(engine_value, &mut scenery_value, &p, &geometry, &images, &exchanges);
     if animated > 0 { eprintln!("ENGINE map {}: {animated} animated textures", state_value.id_map); }
@@ -961,7 +987,20 @@ fn loop_value(received: mpsc::Receiver<Request>, window: Option<Display>, progre
     #[cfg(target_os = "ios")]
     shader_step(1, c"Preparing scenery");
     let start = Choice { aniso: 1, hd: false, wide_value: false, ..settings::choice() };
-    let allocate = |size: [u32; 2]| engine_value.try_target(size, || InternalTarget::aux_dimensions(&engine_value, size[0], size[1]));
+    let allocate = |size: [u32; 2]| {
+        #[cfg(target_os = "ios")]
+        if size[1] > 2160 {
+            // Above the old ceiling, allow for three RGBA + depth pairs
+            // and leave 128 MiB for a snapshot, textures and the OS.
+            extern "C" { fn sinner_available_memory() -> u64; }
+            let available = unsafe { sinner_available_memory() };
+            let projected = u64::from(size[0]) * u64::from(size[1]) * 24 + (128 << 20);
+            if available != 0 && available < projected {
+                return Err("Insufficient headroom for supersampling".to_string());
+            }
+        }
+        engine_value.try_target(size, || InternalTarget::aux_dimensions(&engine_value, size[0], size[1]))
+    };
     let mut targets = resolution::Targets::default();
     let mut choice = targets.update(start.lines_value, start, false, allocate, || {})?;
     resolution::publish(targets.fallback());
@@ -976,7 +1015,6 @@ fn loop_value(received: mpsc::Receiver<Request>, window: Option<Display>, progre
     eprintln!("ENGINE native: {}; scene {}x{}; {}", engine_value.name_value, scene.width_value, scene.height_value, if screen.is_some() || with_sdl { "window" } else { "offscreen" });
     let anime = SceneryAnime::new_value(&engine_value)?;
     let mut effects_layer = Effects::new_value(&engine_value);
-    let mut half_effects: Option<ffx_engine::half_effects::HalfEffects> = None;
     let (mut grid_layer, mut grid_textures) = (None::<Effects>, None::<Textures>);
     // Guards even when the displayed picture is a frozen scene over the spherier: the game does not return them.
     let (mut plan_sphere_grid, mut memory_sphere_grid) = (None::<SphereGrid>, None::<Vec<u8>>);
@@ -989,9 +1027,13 @@ fn loop_value(received: mpsc::Receiver<Request>, window: Option<Display>, progre
     let mut compositions = Some(compose::Compositions::new_item(&engine_value));
     let mut rolls_layer = Some(Effects::new_value(&engine_value));
     let mut halos_layer = Some(weather::HalosLayer::new_data(&engine_value));
+    let mut half_effects = ffx_engine::half_effects::HalfEffects::new_item(&engine_value);
     post.prepare_sides(&engine_value);
     engine_value.image_with_depth(&scene.view_value, &scene.depth_value, |p| spells_layer.prime(&engine_value, p));
     if let Some(h) = &mut halos_layer { h.prime(&engine_value, &scene.view_value, &scene.depth_value); }
+    if half_effects.prepare(&engine_value, scene) {
+        half_effects.prime(&engine_value, scene, &effects_layer);
+    }
     let mut mist_layer = Effects::new_value(&engine_value);
     #[cfg(target_os = "ios")]
     shader_step(3, c"Characters, menus and shadows");
@@ -1016,7 +1058,7 @@ fn loop_value(received: mpsc::Receiver<Request>, window: Option<Display>, progre
     shader_step(5, c"Loading shared effects");
     let common_value = iso.read_data(effects::COMMON_EFFECTS_FILE).map_err(|e| e.to_string())?;
     let mut current_value: Option<(u32, Option<Scene>)> = None;
-    let mut advance_value = Advance::launch(&path_value, &iso.inputs, common_value.to_vec());
+    let mut advance_value = Advance::launch(&path_value, &iso.inputs, common_value.to_vec(), (!with_sdl).then(|| (engine_value.device.clone(), engine_value.file.clone())));
     #[cfg(target_os = "ios")]
     {
         extern "C" { fn of_shaders_prepared(errors: u32); }
@@ -1076,6 +1118,7 @@ fn loop_value(received: mpsc::Receiver<Request>, window: Option<Display>, progre
         let wanted = targets.update(d.configured_rows, wanted, d.menu.is_some(), allocate, || {
             #[cfg(target_os = "ios")]
             { scaler = None; }
+            half_effects.release_target();
             if let Some(o) = &mut shadows_value { o.release_targets(); }
             last_filtered = false;
             filters.release_transients();
@@ -1130,7 +1173,7 @@ fn loop_value(received: mpsc::Receiver<Request>, window: Option<Display>, progre
             film.forget();
             current_value = Some((d.state_value.id_map, c));
             progress.map_value.store(d.state_value.id_map, Ordering::Release);
-        }
+        } else if let Some(a) = &mut advance_value { a.upload_some(&engine_value); }
         let t = std::time::Instant::now();
         if let Some(c) = current_value.as_ref().and_then(|c| c.1.as_ref()) {
             anime.refresh(&engine_value, &c.scenery_value, &d.state_value.scenery_value);
@@ -1194,6 +1237,7 @@ fn loop_value(received: mpsc::Receiver<Request>, window: Option<Display>, progre
             }
         }
         // Blur of the combat effects: they redraw the picture displayed on the previous turn.
+        engine_value.mark("start");
         let blur_spells = d.state_value.sorts.iter().any(|s| s.tex0 == effects::TEX0_PREVIOUS);
         if let Some(shown_data) = d.state_value.photo_effects { eprintln!("ENGINE effect snapshot vbl {} shown={shown_data}", d.vbl); }
         if d.state_value.photo_effects == Some(true) { filters.photograph(&engine_value, if last_filtered { &filtered.texture } else { &scene.texture }); }
@@ -1272,15 +1316,14 @@ fn loop_value(received: mpsc::Receiver<Request>, window: Option<Display>, progre
         // Realistic shadows: map seen from the light, then full-screen pass after the opaques. A painted scenery has no floor
         // in 3D: it keeps the game's shadows.
         let with_shadows = choice.shadows_value && supports_shadows && d.state_value.scene_3d && !d.state_value.scenery_value.scenery_off && backgrounds.0.empty_between(0..u32::MAX) && d.state_value.post.fixed_color().is_none() && {
+            engine_value.mark("sent");
             let o = shadows_value.get_or_insert_with(create_shadows);
             o.prepare(&engine_value, choice.shadow, scene, &d.state_value.view_value, c.map(|c| (&anime, &c.scenery_value, &d.state_value.scenery_value)), &d.state_value.characters_value, &characters_value)
         };
         characters_value.without_game_shadows = with_shadows && choice.shadow.of_characters;
-        // Spray of a waterfall, mist: drawn aside at half the size, then added.
-        let aside = with_effects && show_value('e') && d.state_value.scene_3d && !d.state_value.scenery_value.scenery_off
-            && effects_layer.heavy([scene.width_value, scene.height_value])
-            && half_effects.get_or_insert_with(|| ffx_engine::half_effects::HalfEffects::new_item(&engine_value))
-                .prepare(&engine_value, &scene);
+        // Spray of a waterfall, battle fog: the large layers are drawn aside at half the size, then composed with the scene.
+        let aside = with_effects && show_value('e') && d.state_value.scene_3d && !d.state_value.scenery_value.scenery_off && effects_layer.heavy([scene.width_value, scene.height_value])
+            && half_effects.prepare(&engine_value, scene);
         // `opaque`: scenery and characters; `rest`: what is drawn over the shadows.
         let part_3d = |p: &mut wgpu::RenderPass, opaque: bool, rest: bool| {
             if d.state_value.scene_3d {
@@ -1296,15 +1339,20 @@ fn loop_value(received: mpsc::Receiver<Request>, window: Option<Display>, progre
             // Painted scenery: after the characters, like `Yn_DrawScene`. A halo is added on them without hiding them.
             if show_value('f') { backgrounds.0.draw_value(p); }
             if show_value('p') { characters_value.draw_after_scenery(&engine_value, p); }
-            if with_effects && !aside && show_value('e') && !d.state_value.scenery_value.scenery_off { effects_layer.draw_value(&engine_value, p); }
+            if with_effects && show_value('e') && !d.state_value.scenery_value.scenery_off {
+                if aside { effects_layer.draw_before(&engine_value, p); } else { effects_layer.draw_value(&engine_value, p); }
+            }
             }
         };
         let background_3d = |p: &mut wgpu::RenderPass| part_3d(p, !with_shadows, true);
         // First pass of the picture; with the shadows, the opaques are already there.
         let mut commence = |guard_value: bool, drawings: &dyn Fn(&mut wgpu::RenderPass)| {
             if let (true, Some(o)) = (with_shadows, &mut shadows_value) {
+                engine_value.mark("shadow_maps");
                 engine_value.image_with_depth(&scene.view_value, &scene.depth_value, |p| part_3d(p, true, false));
+                engine_value.mark("opaque");
                 o.apply(&engine_value, scene, &d.state_value.view_value, &characters_value);
+                engine_value.mark("shadows_laid");
                 engine_value.next_here(&scene.view_value, &scene.depth_value, guard_value, drawings);
             } else if guard_value { engine_value.image_with_depth(&scene.view_value, &scene.depth_value, drawings); } else { engine_value.image(&scene.view_value, &scene.depth_value, drawings); }
         };
@@ -1352,11 +1400,12 @@ fn loop_value(received: mpsc::Receiver<Request>, window: Option<Display>, progre
             let after = |p: &mut wgpu::RenderPass| { mist_in_pass(p, &mist_layer); if !mist_cut && !crystals { spells_effects(p, &spells_layer); } };
             if aside {
                 commence(true, &background_3d);
-                let half = half_effects.as_ref().expect("prepared half-size pass");
-                half.render(&engine_value, &effects_layer);
+                engine_value.mark("scene");
+                half_effects.render(&engine_value, scene, &effects_layer);
+                engine_value.mark("fog");
                 let last_value = !mist_cut && !crystals && halos.is_none();
                 engine_value.next_here(&scene.view_value, &scene.depth_value, guard_value || !last_value, |p| {
-                    half.draw_value(p);
+                    effects_layer.draw_after(&engine_value, p);
                     after(p);
                     if last_value { over(p); }
                 });
@@ -1391,6 +1440,7 @@ fn loop_value(received: mpsc::Receiver<Request>, window: Option<Display>, progre
                 else { engine_value.next_here(&scene.view_value, &scene.depth_value, guard_value, over); }
             }
         }
+        engine_value.mark("scene");
         if guard_value && plain.is_none() { filters.setting_at_point(&engine_value, &scene, plans); }
         last_filtered = filter_value;
         if d.state_value.photo_effects == Some(false) { filters.photograph(&engine_value, &scene.texture); }
@@ -1439,6 +1489,7 @@ fn loop_value(received: mpsc::Receiver<Request>, window: Option<Display>, progre
             engine_value.per_over(&composed.view_value, &composed.depth_value, |p| { layer_value.draw_value(p); });
             &*composed
         } else { menu_layer = None; final_value };
+        engine_value.mark("filters");
         if let Some(e) = &mut screen {
             #[cfg(target_os = "ios")]
             extern "C" { fn of_sync_policy() -> u8; fn of_active_sync(mode: u8); }
@@ -1507,6 +1558,8 @@ fn loop_value(received: mpsc::Receiver<Request>, window: Option<Display>, progre
             // SAFETY: current context on this thread, window valid.
             unsafe { (e.exchange)(e.window) };
         }
+        engine_value.mark("to_screen");
+        engine_value.marks_end();
         progress.shown_item.fetch_add(1, Ordering::Relaxed);
         engine_value.device.poll(wgpu::Maintain::Poll);
         cpu += t.elapsed();
@@ -1865,8 +1918,10 @@ impl NextValue {
             if let Some(b) = next_item.first_mut() {
                 if let Some(skipped_value) = &b.join_value {
                     blend_state(&mut state_value, &a.image.state_value, &mut b.image.state_value, t, skipped_value);
-                    // The blur goes from the game's picture itself (weight 1) to its full strength on the next one.
-                    state_value.post.blur = a.image.state_value.post.blur.map(|w| w.powf(t));
+                    // Same strength as on the game's pictures. What it mixes in goes from the image that the first one used to the
+                    // first one itself: the scene moves evenly, neither held back by the first one nor doubled by it.
+                    if let Some(x) = a.image.state_value.post.blur { state_value.post.blur = Some(x + (b.image.state_value.post.blur.unwrap_or(0.0) - x) * t); }
+                    state_value.post.blur_older = 1.0 - t;
                     if !std::mem::replace(&mut b.finished, true) { finished_value += 1; }
                 }
             }

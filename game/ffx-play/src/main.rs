@@ -888,6 +888,8 @@ impl App {
     /// the game makes them).
     fn sort(&mut self, vbl: u64) -> ! {
         use std::io::Write as _;
+        frontend::finish_saves();
+        save_states::suit();
         println!("PLAY exit requested vbl={vbl}");
         let _ = std::io::stdout().flush();
         // Whatever the driver does, the program hands the console back within three seconds.
@@ -1131,6 +1133,10 @@ impl App {
                 && engine::cross_cue(scene, mods.skip_value);
             unsafe { of_touch_action(cue); }
         }
+        #[cfg(all(feature = "replay-checks", not(target_os = "ios")))]
+        if f.stats.vbl != VBL_IMAGE_PARTIAL {
+            engine::replay_frame(f.stats.vbl, scene, mods.skip_value, self.menu_request || pass);
+        }
         if ps2_rt::frame_pacing::PASS.swap(pass, std::sync::atomic::Ordering::Relaxed) != pass { eprintln!("MODS vbl {}: scene skip {}", f.stats.vbl, if pass { "on".into() } else { format!("off ({})", engine::reason_stop()) }); }
         if fired == Some(settings::Fired::Speed) { let (shown, log) = settings::toggle_speed(); eprintln!("MODS vbl {}: {log}", f.stats.vbl); save_states::announce(shown); }
         // Two seconds of SELECT + START: the only exit of a console without keyboard.
@@ -1371,6 +1377,8 @@ fn main() {
         let mut pc=entry;
         loop {
             dispatch::call(&mut c,pc);
+            frontend::finish_saves();
+            save_states::suit();
             let Some(next) = save_states::take_resume() else { break };
             // Freeze the previous timeline while replacing the IOP.
             let _restore_pause = ps2_rt::sound::pause_for_menu();
@@ -1413,6 +1421,8 @@ fn main() {
 
     // Detaches the callback before reading the state: the `Rc` now has only one
     // owner, and the window is only destroyed after the final capture.
+    frontend::finish_saves();
+    save_states::suit();
     frontend::clear_sink();
 
     // Ending the process while the GPU draws brings some drivers down.

@@ -14,10 +14,10 @@ pub struct Choice { /** Rows of the internal picture: see `RESOLUTIONS`. */ pub 
 
 /// Optional aids: they change the game's rules. `encounters` and `speed` in percent.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Mods { pub encounters: u16, pub sensor: bool, pub al_bhed: bool, pub ap_all: bool, /** Multipliers in percent: damage dealt, resistance of the party, AP earned, strength of the enemies. */ pub damage: u16, pub defense: u16, pub ap: u16, pub enemies: u16, /** The main characters always wear their detailed model. */ pub detailed: bool, /** Cross held during a cutscene: it scrolls without a picture. */ pub skip_value: bool, /** Speed triggered by `buttons_value`. */ pub speed: u16, /** Buttons to hold together. */ pub buttons_value: u16 }
+pub struct Mods { pub encounters: u16, pub sensor: bool, pub al_bhed: bool, pub ap_all: bool, /** Multipliers in percent: damage dealt, resistance of the party, AP earned, strength of the enemies. */ pub damage: u16, pub defense: u16, pub ap: u16, pub enemies: u16, /** The main characters always wear their detailed model. */ pub detailed: bool, /** Cross held during a cutscene: it scrolls without a picture. */ pub skip_value: bool, /** Speed triggered by `buttons_value`. */ pub speed: u16, /** Keep music at normal tempo during fast-forward. */ pub fast_music: bool, /** Mute dialogue and effects during fast-forward. */ pub fast_cut: bool, /** Buttons to hold together. */ pub buttons_value: u16 }
 
 impl Mods {
-    pub const NONE: Mods = Mods { encounters: 100, sensor: false, al_bhed: false, ap_all: false, damage: 100, defense: 100, ap: 100, enemies: 100, detailed: false, skip_value: false, speed: 100, buttons_value: BTN_SQUARE | BTN_R2 };
+    pub const NONE: Mods = Mods { encounters: 100, sensor: false, al_bhed: false, ap_all: false, damage: 100, defense: 100, ap: 100, enemies: 100, detailed: false, skip_value: false, speed: 100, fast_music: true, fast_cut: false, buttons_value: BTN_SQUARE | BTN_R2 };
     pub const ENCOUNTERS: [u16; 4] = [100, 50, 0, 200];
     pub const MULTIPLIERS: [u16; 6] = [100, 150, 200, 300, 500, 1000];
     pub const ENEMIES: [u16; 5] = [100, 150, 200, 300, 50];
@@ -97,7 +97,9 @@ impl Choice {
                 "shadows_by_scenery" => c.shadow.of_scenery = v != 0,
                 "shadow_strength" => c.shadow.force = v.min(2) as u8,
                 "fsr" => c.fsr = v != 0,
-                "font" => c.font_value = (v as usize).min(NAMES.len() - 1) as u8,
+                "font" => c.font_value = if v as usize == sharp_font::PLAYER {
+                    if sharp_font::player() { v as u8 } else { 0 }
+                } else { (v as usize).min(NAMES.len() - 1) as u8 },
                 "font_subtitles" => c.font_scope[0] = v != 0,
                 "font_menus" => c.font_scope[1] = v != 0,
                 "font_icons" => c.font_scope[2] = v != 0,
@@ -123,6 +125,8 @@ impl Choice {
                 "mod_enemies" => c.mods.enemies = Mods::ENEMIES.into_iter().find(|&n| n as u32 == v).unwrap_or(100),
                 "mod_skip" => c.mods.skip_value = v != 0,
                 "mod_speed" => c.mods.speed = Mods::SPEEDS.into_iter().find(|&n| n as u32 == v).unwrap_or(100),
+                "mod_speed_music" => c.mods.fast_music = v != 0,
+                "mod_speed_cut" => c.mods.fast_cut = v != 0,
                 "mod_buttons" => c.mods.buttons_value = Some(v as u16 & Mods::ALLOWED).filter(|&t| t != 0).unwrap_or(Mods::NONE.buttons_value),
                 "menu_hint" => c.menu_hint = v != 0,
                 "check_updates" => c.updates = v != 0,
@@ -153,7 +157,7 @@ impl Choice {
         let m = &self.mods;
         format!("resolution={}\nwidescreen={}\nantialias={}\nanisotropy={}\nhd_textures={}\nshadows={}\nfsr={}\nfps_counter={}\nmenu_hint={}\ncheck_updates={}\nfont={}\nframe_rate={}\njapanese_voices={}\nlanguage={}\n", self.lines_value, self.wide_value as u8, self.smooth as u8, self.aniso, self.hd as u8, self.shadows_value as u8, self.fsr as u8, self.fps, self.menu_hint as u8, self.updates as u8, self.font_value, self.smooth_value, self.japanese_value as u8, self.language) + &std::iter::zip(VOLUMES, self.volumes).map(|(n, v)| format!("{n}={v}\n")).collect::<String>()
             + &format!("shadows_on_characters={}\nshadows_by_characters={}\nshadows_by_scenery={}\nshadow_strength={}\n", self.shadow.on_characters as u8, self.shadow.of_characters as u8, self.shadow.of_scenery as u8, self.shadow.force)
-            + &format!("mod_encounters={}\nmod_sensor={}\nmod_ap_all={}\nmod_detailed={}\nmod_skip={}\nmod_speed={}\nmod_buttons={}\nmod_damage={}\nmod_defense={}\nmod_ap={}\nmod_enemies={}\n", m.encounters, m.sensor as u8, m.ap_all as u8, m.detailed as u8, m.skip_value as u8, m.speed, m.buttons_value, m.damage, m.defense, m.ap, m.enemies)
+            + &format!("mod_encounters={}\nmod_sensor={}\nmod_ap_all={}\nmod_detailed={}\nmod_skip={}\nmod_speed={}\nmod_speed_music={}\nmod_speed_cut={}\nmod_buttons={}\nmod_damage={}\nmod_defense={}\nmod_ap={}\nmod_enemies={}\n", m.encounters, m.sensor as u8, m.ap_all as u8, m.detailed as u8, m.skip_value as u8, m.speed, m.fast_music as u8, m.fast_cut as u8, m.buttons_value, m.damage, m.defense, m.ap, m.enemies)
             + &format!("cheat_al_bhed={}\n", m.al_bhed as u8)
             + &SHORTCUTS.iter().zip(self.shortcuts).filter(|(_, b)| *b != 0)
                 .map(|(a, b)| format!("shortcut_{}={b}\n", a.key)).collect::<String>()
@@ -174,9 +178,14 @@ pub fn languages() -> &'static (Option<Language>, Vec<Language>) {
     })
 }
 
+#[cfg(target_os = "ios")]
+#[no_mangle]
+pub extern "C" fn sinner_custom_font() -> bool { sharp_font::player() }
+
 /// Choices in force.
 pub fn choice() -> Choice {
     *CHOICE.lock().unwrap().get_or_insert_with(|| {
+        sharp_font::load_player(file_value().parent().unwrap_or_else(|| std::path::Path::new(".")));
         let depart = Choice { lines_value: lines_value(std::env::var("FFX_NATIVE_SCALE").ok().and_then(|v| v.parse().ok()).unwrap_or(1)), wide_value: *ps2_rt::FFX_169, wide_ten: false, expand_y: false, smooth: false, aniso: 1, fps: 0, menu_hint: true, updates: true, font_value: 0, font_scope: [true; 3], smooth_value: 0, volumes: [100; 4], japanese_value: false, language: 0, hd: false, shadows_value: false, shadow: Default::default(), fsr: false, mods: Mods::NONE, shortcuts: [0; SHORTCUTS.len()] };
         #[cfg(target_os="ios")]
         let depart = Choice { language: Language::English.id(), ..depart };
@@ -199,6 +208,8 @@ fn apply(c: &Choice) {
     if let Ok(disc) = std::env::var("FFX_ISO") { ffx_engine::characters::detailed::set(c.mods.detailed, &disc); }
     mods::AP_FOR_ALL.store(c.mods.ap_all, Relaxed);
     for (place, percent) in [(&mods::DAMAGE, c.mods.damage), (&mods::DEFENSE, c.mods.defense), (&mods::AP, c.mods.ap), (&mods::ENEMIES, c.mods.enemies)] { place.store(percent, Relaxed); }
+    ps2_rt::iop::native_sound::FAST_MUSIC_NORMAL.store(c.mods.fast_music, Relaxed);
+    ps2_rt::iop::native_sound::FAST_EFFECTS_CUT.store(c.mods.fast_cut, Relaxed);
     SPEED.store(if SPEEDS_UP.load(Relaxed) { c.mods.speed } else { 100 }, Relaxed);
     // The game must no longer discard what goes beyond the old 4:3 frame.
     ps2_rt::FFX_169_FIX.rule(c.wide_value);
@@ -375,7 +386,7 @@ mod tests {
     #[test]
     fn choice_guards_and_reread() {
         let d = plain();
-        let c = Choice { lines_value: 1080, wide_value: true, wide_ten: true, expand_y: true, smooth: true, aniso: 8, fps: 4, menu_hint: false, updates: false, font_value: 8, font_scope: [false, true, false], smooth_value: 144, volumes: [0, 50, 100, 10], japanese_value: true, language: 3, hd: true, shadows_value: true, shadow: ffx_engine::shadows::Choice { on_characters: true, of_characters: false, of_scenery: false, force: 2 }, fsr: true, shortcuts: [0; SHORTCUTS.len()], mods: Mods { encounters: 0, sensor: true, al_bhed: true, ap_all: true, damage: 150, defense: 200, ap: 1000, enemies: 50, detailed: true, skip_value: true, speed: 200, buttons_value: BTN_L3 } };
+        let c = Choice { lines_value: 1080, wide_value: true, wide_ten: true, expand_y: true, smooth: true, aniso: 8, fps: 4, menu_hint: false, updates: false, font_value: 8, font_scope: [false, true, false], smooth_value: 144, volumes: [0, 50, 100, 10], japanese_value: true, language: 3, hd: true, shadows_value: true, shadow: ffx_engine::shadows::Choice { on_characters: true, of_characters: false, of_scenery: false, force: 2 }, fsr: true, shortcuts: [0; SHORTCUTS.len()], mods: Mods { encounters: 0, sensor: true, al_bhed: true, ap_all: true, damage: 150, defense: 200, ap: 1000, enemies: 50, detailed: true, skip_value: true, speed: 200, fast_music: false, fast_cut: true, buttons_value: BTN_L3 } };
         assert_eq!(Choice::read_data(&c.text_value(), d), c);
         for framing in [d, c, Choice { expand_y: false, ..c },
                         Choice { wide_ten: false, ..c }, Choice { wide_ten: false, expand_y: false, ..c }] {
@@ -409,6 +420,9 @@ mod tests {
         assert_eq!(Choice::read_data("fps_counter=9", d).fps, 4);
         for (lu, guard_value) in [(20, 0), (30, 30), (60, 60), (143, 120), (200, 1000), (1000, 1000)] { assert_eq!(Choice::read_data(&format!("frame_rate={lu}"), d).smooth_value, guard_value); }
         assert_eq!(Choice::read_data("font=99", d).font_value as usize, NAMES.len() - 1);
+        assert_eq!(Choice::read_data("font=9", d).font_value, 0);
+        assert!(Choice::read_data("mod_speed=300", d).mods.fast_music);
+        assert!(!Choice::read_data("mod_speed=300", d).mods.fast_cut);
     }
 
     #[test]
@@ -536,6 +550,7 @@ pub fn ipad_options(sdl: &mut crate::Sdl, engine: Option<&crate::engine::Thread>
     use std::ffi::{c_char, CStr, CString};
     extern "C" {
         fn of_request() -> i32;
+        fn sinner_playtime_tick(in_game: bool);
         fn of_track_display(enabled: bool);
         fn of_present(mode: i32, settings: *const c_char, packs: u32, voices: bool,
                       shortcuts: *const c_char, sigils: i32, card_busy: bool, can_measure: bool);
@@ -551,6 +566,10 @@ pub fn ipad_options(sdl: &mut crate::Sdl, engine: Option<&crate::engine::Thread>
         fn of_changes() -> *const c_char;
     }
     let mode = unsafe { of_request() };
+    let in_game = mode == 0 && engine.is_some() && crate::engine::active_value()
+        && !ps2_rt::frame_pacing::OPENING.load(Relaxed) && crate::engine::front_screen().is_none()
+        && !crate::engine::game_in_pause();
+    unsafe { sinner_playtime_tick(in_game); }
     let original = choice();
     let align = mode == 0 && original.pace_smooth() == 60 && !ps2_rt::frame_pacing::PASS.load(Relaxed);
     unsafe { of_track_display(align); }
@@ -560,6 +579,10 @@ pub fn ipad_options(sdl: &mut crate::Sdl, engine: Option<&crate::engine::Thread>
         if request & RUMBLE_ASKED != 0 { sdl.vibrate(request as u16, unsafe { of_vibration_strength() }); }
         return 0;
     }
+    // The Files and Recovery panels read the same slots as the writer.
+    // Keep pumping frames instead of blocking UIKit during a pending save.
+    if ps2_rt::frontend::saves_pending() { return 0; }
+    crate::save_states::suit();
     sdl.vibrate(0, 0);
     let _audio_pause = ps2_rt::sound::pause_for_menu();
     let text = CString::new(original.text_value()).unwrap();

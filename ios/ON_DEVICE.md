@@ -4,22 +4,22 @@ Sinner can prepare the game and Metal pipelines on the iPad from one English PAL
 
 ## For players
 
-**[Try 0.0.10 Pre 2 for iPad](https://github.com/Borealising/Sinner/releases/download/v0.0.10-pre.2/Sinner-0.0.10-pre.2-iPadOS.ipa)** · [Release notes](https://github.com/Borealising/Sinner/releases/tag/v0.0.10-pre.2) · [SHA-256](https://github.com/Borealising/Sinner/releases/download/v0.0.10-pre.2/Sinner-0.0.10-pre.2-iPadOS.ipa.sha256)
+**[Try 0.0.10 Pre 3 for iPad](https://github.com/Borealising/Sinner/releases/download/v0.0.10-pre.3/Sinner-0.0.10-pre.3-iPadOS.ipa)** · [Release notes](https://github.com/Borealising/Sinner/releases/tag/v0.0.10-pre.3) · [SHA-256](https://github.com/Borealising/Sinner/releases/download/v0.0.10-pre.3/Sinner-0.0.10-pre.3-iPadOS.ipa.sha256)
 
 **[Stable 0.0.9 IPA](https://github.com/Borealising/Sinner/releases/download/v0.0.9/Sinner-0.0.9-iPadOS.ipa)** · [Checksum](https://github.com/Borealising/Sinner/releases/download/v0.0.9/Sinner-0.0.9-iPadOS.ipa.sha256) · [Release notes](https://github.com/Borealising/Sinner/releases/tag/v0.0.9)
 
-Both IPAs are unsigned and contain the empty app. The development build described below is **0.0.10 Pre 2 (build 17)**. You can skip the Xcode build steps when using the download. Back up your saves before switching signing methods. A different bundle ID can create a separate installation without your imported game or saves. Keep the old installation until you have checked the new one.
+Both IPAs are unsigned and contain the empty app. The [0.0.10 Pre 3 preview](PLAYING.md#pre-3-on-ipad) is **build 18**. Its [automated checks](TESTING_DEV.md#pre-3--build-18) passed locally. Testing this build on a physical iPad is pending. You can skip the Xcode build steps when using the download. Back up your saves before switching signing methods. A different bundle ID can create a separate installation without your imported game or saves. Keep the old installation until you have checked the new one.
 
 ### Signing
 
-[AltStore Classic](https://github.com/altstoreio/AltStore) can sign IPA files with your Apple account. Its standard setup uses [AltServer](https://faq.altstore.io/altstore-classic/altserver) on a Mac or Windows PC for installation and refresh. Free accounts generally need a [refresh every seven days](https://faq.altstore.io/altstore-classic/your-altstore). Sinner does not need JIT. We have verified the package and tested a developer-signed installation. We have yet to test installation or refresh through AltStore Classic. [AltStore PAL](https://faq.altstore.io/altstore-pal-v.-altstore-classic) requires notarized apps.
+[AltStore Classic](https://github.com/altstoreio/AltStore) can sign IPA files with your Apple account. Its standard setup uses [AltServer](https://faq.altstore.io/altstore-classic/altserver) on a Mac or Windows PC for installation and refresh. Free accounts generally need a [refresh every seven days](https://faq.altstore.io/altstore-classic/your-altstore). Sinner does not need JIT. We verified the Build 18 package. Earlier developer-signed builds ran on an M2 iPad Pro. We have yet to test installation or refresh through AltStore Classic. [AltStore PAL](https://faq.altstore.io/altstore-pal-v.-altstore-classic) requires notarized apps.
 
 ### Game and shader setup
 
 1. Use a signed installation of the preview on a compatible iPad. The development target is iPadOS 17 or later. Hardware testing so far covers one 12.9-inch M2 iPad Pro.
 2. Keep your own **uncompressed English Europe/Australia PAL ISO** accessible on the device through Files. This preview accepts the verified SCES_504.90 dump, exactly 4,598,169,600 bytes. Other editions, pressings with different bytes, archives and compressed disc formats are outside this test.
 3. Allow at least **4.6 GB of additional free space** for Sinner’s private copy, plus room for the app, caches and saves. A cloud file provider may need space and connectivity to retrieve a file. For offline setup, use a local ISO.
-4. Open Sinner, tap **Choose ISO in Files** and select the ISO. If you updated a previous installation under the same app identifier, **Import existing game.iso** checks the disc already in Documents. Sinner tries a space-saving local clone for this upgrade and can fall back to copying. Keep the app in the foreground as it checks the file. In 0.0.10 Pre 2, [Pause Import](#resuming-an-import-in-the-development-build) keeps the unfinished copy. In 0.0.9, cancelling or interrupting the copy requires starting it again.
+4. Open Sinner, tap **Choose ISO in Files** and select the ISO. If you updated a previous installation under the same app identifier, **Import existing game.iso** checks the disc already in Documents. Sinner tries a space-saving local clone for this upgrade and can fall back to copying. Keep the app in the foreground as it checks the file. In 0.0.10 Pre 3, [Pause Import](#resuming-an-import-in-the-development-build) keeps the unfinished copy. In 0.0.9, cancelling or interrupting the copy requires starting it again.
 5. The startup panel shows when the Metal shaders are ready. Choose **Play** after setup. The initial black screen runs faster until the first logo. Press Start to reach the title and select New Game. For a first test on the M2 iPad Pro, try **Graphics Presets → Balanced** and **Gameplay → Fast-forward → Off**. See the [iPad measurements and limitations](TESTING_009.md).
 
 To pause, tap near the top center and then tap the pause icon. On a controller press **Select** (**−** on Switch). Use the D-pad or left stick to navigate the [Glass pause menu](README.md#glass-pause-menu).
@@ -47,6 +47,8 @@ In 0.0.9, use **Memory Card & Backups → Back Up Memory Card**, open the dated 
 
 In the development build, **Export Saves to Files** can prepare [several quick saves and the current card together](PLAYING.md#moving-several-saves-in-the-development-build).
 
+In build 18, copy **Save Folders** in Files as well as the original save directories before switching installations. **Transfer Settings** does not include progress. See the [playthrough folder guide](PLAYING.md#pre-3-on-ipad).
+
 After moving to a different installation, finish the disc setup. **Import Card Backup** adds a copy to the list. Open it and confirm the restore before Play. **Import Quick Save** always creates a new slot. [Save and recovery guide](PLAYING.md)
 
 ## How it works
@@ -57,7 +59,7 @@ This approach costs memory and can take longer to boot than the translated build
 
 ## Building the empty app
 
-Use a fresh source tree in its own parent folder. For 0.0.10 Pre 2, run `git clone --branch v0.0.10-pre.2 https://github.com/Borealising/Sinner.git` and enter the Sinner directory. The [Mac prerequisites](README.md#local-build) still apply to developers preparing the app. Use Python 3.10 or newer and the iOS Rust target. No disc is needed to build this version.
+Use a fresh source tree in its own parent folder. For 0.0.10 Pre 3, run `git clone --branch v0.0.10-pre.3 https://github.com/Borealising/Sinner.git` and enter the Sinner directory. The [Mac prerequisites](README.md#local-build) still apply to developers preparing the app. Use Python 3.10 or newer and the iOS Rust target. No disc is needed to build this version.
 
 For a local, unsigned test package, run the following from the source root.
 
@@ -84,6 +86,8 @@ python3 -B tools/test_portable.py
 python3 tools/generate.py --portable
 cargo test --locked --manifest-path game/Cargo.toml --profile quick -p ffx-dispatch -p ffx-play
 ```
+
+See the [regression guide](REGRESSION.md) for the full CI commands and optional private checks.
 
 For the Glass menu, pair a physical Switch controller with the iPad. A virtual SDL controller skips UIKit’s extra button events. During play, press **B** and confirm that the game handles it and Glass stays closed. Press **−** to open Glass, navigate with the D-pad, then press **−** on the main panel to resume. Check that a held button causes only one transition. With a keyboard connected, check Escape and F2 separately. The session log identifies pause requests from Select and keyboard shortcuts.
 

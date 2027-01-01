@@ -2,6 +2,20 @@
 
 int main(void) {
     @autoreleasepool {
+        NSDictionary *original=@{}, *wide=@{@"widescreen":@1};
+        assert(SinnerDisplayHeight(2048,2732,original)==2048);
+        assert(SinnerDisplayHeight(2732,2048,wide)==1536);
+        assert(SinnerDisplayHeight(2732,2048,@{@"widescreen":@1,@"wide_ten":@1})==1706);
+        assert(SinnerDisplayHeight(2732,2048,@{@"widescreen":@1,@"expand_y":@1})==2048);
+        assert(SinnerDisplayHeight(0,2048,original)==0);
+        assert(SinnerDisplayHeight(1600,832,wide)==830);
+        assert(!SinnerIsRenderHeight(@832) && !SinnerIsRenderHeight(@4322));
+        assert(!SinnerIsRenderHeight(@1234.5) && !SinnerIsRenderHeight(@"1440"));
+        assert(([SinnerRenderHeights(2048,@1536) isEqual:@[@480,@720,@1080,@1440,@1536,@2048,@2160,@4096]]));
+        assert(([SinnerRenderHeights(1080,@1080) isEqual:@[@480,@720,@1080,@1440,@2160]]));
+        assert([SinnerRenderHeights(3000,nil).lastObject isEqual:@4320]);
+        assert([SinnerRenderLabel(@1536,1536) isEqual:@"1536p · Display"]);
+        assert([SinnerRenderLabel(@4096,2048) isEqual:@"4096p · 2× display"]);
         NSDictionary *other=@{@"language":@2,@"font":@6,@"nativeText":@1,@"master":@42,
                               @"shortcut_quick_save":@9,@"mod_speed":@100,@"autoCardBackup":@1};
         NSMutableDictionary *v=[other mutableCopy];
@@ -49,6 +63,8 @@ int main(void) {
         assert(!SinnerApplyGraphics(v,@{@"frame_rate":@121},YES));
         assert(!SinnerApplyGraphics(v,@{@"displayFilter":@6},YES));
         assert([saved isEqual:SinnerGraphicsSnapshot(v)]);
+        assert(SinnerApplyGraphics(v,@{@"resolution":@2048},YES));
+        assert([SinnerGraphicsSnapshot(v)[@"resolution"] isEqual:@2048]);
         assert(SinnerApplyGraphics(v,@{@"resolution":@416,@"fsr":@1,@"autoScale":@1,@"displayFilter":@5},NO));
         assert(![v[@"fsr"] boolValue] && ![v[@"autoScale"] boolValue] && ![v[@"displayFilter"] boolValue]);
         assert(SinnerApplyGraphics(v,@{@"displayFilter":@5},YES) && [v[@"displayFilter"] isEqual:@5]);

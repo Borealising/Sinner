@@ -5,6 +5,13 @@ pub const ORIGINAL: u16 = 416;
 pub const DOUBLE: u16 = 2 * ORIGINAL;
 pub const RESOLUTIONS: [u16; 7] = [ORIGINAL, 480, 720, DOUBLE, 1080, 1440, 2160];
 
+// Panel sizes are stored as even pixel heights. Odd legacy values and
+// out-of-range inputs retain the old preset-index fallback.
+const MAX_ROWS: u16 = 4320;
+fn panel_height(rows: u16) -> bool {
+    (480..=MAX_ROWS).contains(&rows) && rows % 2 == 0 && !fixed(rows)
+}
+
 // Keep the old Auto and FSR steps. The two exact scales are never FSR targets.
 // Auto can still reach the original resolution when no smaller preset remains.
 const STEPS: [u16; 6] = [ORIGINAL, 480, 720, 1080, 1440, 2160];
@@ -21,6 +28,7 @@ pub fn read(value: u32) -> u16 {
         3 => 1080,
         4 => 1440,
         n if n == u32::from(DOUBLE) => DOUBLE,
+        n if u16::try_from(n).is_ok_and(panel_height) => n as u16,
         n => STEPS
             .into_iter()
             .rfind(|&h| u32::from(h) <= n)
@@ -87,7 +95,7 @@ impl AutoResolution {
         target: u32,
         heat: i32,
     ) -> Option<u16> {
-        if heat < 0 || fixed(ceiling) || !STEPS.contains(&ceiling) {
+        if heat < 0 || !panel_height(ceiling) {
             *self = Self::default();
             return None;
         }
@@ -117,12 +125,11 @@ impl AutoResolution {
             self.cooldown -= 1;
             return None;
         }
-        let i = STEPS.iter().position(|&h| h == self.current)?;
         let threshold = if hot { 4 } else { 12 };
-        self.current = if self.slow >= threshold && i > 0 {
-            STEPS[i - 1]
+        self.current = if self.slow >= threshold {
+            STEPS.into_iter().rfind(|&rows| rows < self.current)?
         } else if self.stable >= 120 && self.current < ceiling {
-            STEPS[i + 1]
+            STEPS.into_iter().find(|&rows| rows > self.current).unwrap_or(ceiling).min(ceiling)
         } else {
             return None;
         };
@@ -189,6 +196,21 @@ mod tests {
             [720, 720, 720, 832, 720, 720, 1080]
         );
         assert_eq!(RESOLUTIONS.map(|h| read(u32::from(h))), RESOLUTIONS);
+    }
+
+    #[test]
+    fn panel_sizes_survive_reload_and_auto_returns_to_the_exact_ceiling() {
+        for (rows, lower) in [(1536, 1440), (2048, 1440), (2192, 2160), (4096, 2160)] {
+            assert_eq!(read(u32::from(rows)), rows);
+            assert_eq!(of_fsr_source(rows), lower);
+            let mut a = AutoResolution::default();
+            assert_eq!((0..4).find_map(|_| a.sample(rows, 100., 60., 60, 2)), Some(lower));
+            assert_eq!((0..180).find_map(|_| a.sample(rows, 100., 60., 60, 0)), Some(rows));
+            assert_eq!(a.active(rows), rows);
+        }
+        assert_eq!(read(65536 + 2048), 2160);
+        assert_eq!(read(4322), 2160);
+        assert_eq!(read(4320), 4320);
     }
 
     #[test]

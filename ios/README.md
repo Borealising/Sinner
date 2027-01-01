@@ -1,17 +1,17 @@
 # Build Sinner for iPad
 
-This experimental port builds on OpenFayth 1.2.5 with [selected changes through 1.3.7](UPSTREAM.md). Keep the generated sources, signed application, disc and personal data private. The port uses the upstream GPL-3.0-or-later terms. SDL 2.32.10 is built separately under its own license.
+This experimental port builds on OpenFayth 1.2.5 with [selected changes through 1.3.8](UPSTREAM.md). Keep the generated sources, signed application, disc and personal data private. The port uses the upstream GPL-3.0-or-later terms. SDL 2.32.10 is built separately under its own license.
 
 For the portable iPad builds, start with [on-device setup](ON_DEVICE.md). That build uses an empty, signed app with a Files importer and requires no disc on the build computer. The commands below describe the alternate Mac-translated build. Use a separate parent directory for each configuration to keep the generated files and Xcode products apart.
 
 ## Local build
 
-Run `ios/tests/run.sh` on macOS for the disc importer, save library, graphics profiles, controller mapping and touch control tests. See [development checks](TESTING_DEV.md) for current coverage. These checks use temporary fixtures and need no disc, signing identity or connected device.
+Run `ios/tests/run.sh` on macOS for the importer, saves, folders, graphics, controller mapping, touch, play clock and settings transfer. [Regression checks](REGRESSION.md) cover the interface and portable runtime too. See [development checks](TESTING_DEV.md) for current coverage. These checks use temporary fixtures and need no disc, signing identity or connected device.
 
 Use a new folder on an Apple silicon Mac with Xcode, a signed-in development team, an iPad on iPadOS 17 or later, CMake 3.24 or newer, Python 3.9 or later and rustup. Keep the checkout in a dedicated parent directory. The scripts use sibling directories SDL, sdlbuild and apple. Run the following in that parent directory.
 
 ```sh
-git clone --branch v0.0.10-pre.2 https://github.com/Borealising/Sinner.git
+git clone --branch v0.0.10-pre.3 https://github.com/Borealising/Sinner.git
 cd Sinner
 rustup toolchain install 1.100.1 --profile minimal --target aarch64-apple-ios
 export RUSTUP_TOOLCHAIN=1.100.1
@@ -36,7 +36,7 @@ The app looks for Documents/game.iso. Choose **Play** on the startup panel. The 
 
 ## Glass pause menu
 
-In 0.0.10 Pre 2 (build 17), the Glass panel handles pause, saves, settings and the graphics test. The game’s own Start button still skips the logos and works in the game. Play and Resume apply pending settings. Revert discards pending edits. Saved profiles and file operations take effect immediately. See [the player guide](PLAYING.md) for save recovery, presets and controller setup.
+In 0.0.10 Pre 3 (build 18), the Glass panel handles pause, saves, settings and the graphics test. The game’s own Start button still skips the logos and works in the game. Play and Resume apply pending settings. Revert discards pending edits. Saved profiles and file operations take effect immediately. See [the player guide](PLAYING.md) for save recovery, presets and controller setup.
 
 - **Touch** · Tap near the top center to show the pause icon, then tap the icon. It hides after three seconds. This works when the rest of the touch controls are hidden.
 - **Controller** · Press **Select** to open Glass or resume. Use **−** on a Switch controller, **View** on Xbox or **Back** on older controllers. During play, **B** keeps its in-game action. In Glass, Select cancels a confirmation or applies a valid draft in the shortcut editor.
@@ -80,7 +80,7 @@ For a full 4:3 iPad screen with a wide camera, choose **16:10** or **16:9** and 
 The original pixels are rectangular. A 4:3 scene fills a 4:3 area on the display. Expanded framing keeps the wide camera’s horizontal view and reveals more of the scene above and below. Text, menus, painted backgrounds and movies can use a different size or framing.
 
 - **1× Original** and **2×** hold the selected scene size. Selecting a fixed scale turns FSR 1 off. Auto resolution only acts on height presets. Display filters and Retina output are independent of the render size.
-- **Height preset** offers 480p, 720p, 1080p, 1440p and 2160p. FSR 1 renders one step below the selected height and upscales to it. For example, 1080p with FSR 1 uses a 720-line scene. The 832-line fixed scale stays out of this sequence.
+- **Height preset** adapts the usual 480p–2160p choices to the current screen and framing. Build 18 adds Display and, where available, 2× display up to 4320p. Nearby duplicate sizes are hidden. FSR 1 renders one step below the selected height and upscales to it. For example, 1080p with FSR 1 uses a 720-line scene. The 832-line fixed scale stays out of this sequence.
 - If the GPU rejects a larger render target, Sinner retries once at 1× with reduced effects. The pause panel explains the fallback and keeps your saved choice. Apply another size or relaunch to try again. If the smaller target also fails, graphics setup can stop. Reducing the resolution cannot prevent every system memory termination.
 
 Choose 4:3, 16:10 or 16:9 under Camera view. Some scripted shots can expose gaps in expanded view. Frame rate selects an interpolation target. Some effects and fast-forward can suspend interpolation. The screen's refresh rate also limits what you see. Graphics includes detailed models and shadows. Controls & Display includes touch opacity, button visibility, fonts and a performance counter. Audio & Language and Gameplay contain the volume, language, speed and balance settings.

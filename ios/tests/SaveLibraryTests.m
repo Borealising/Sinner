@@ -442,6 +442,29 @@ static void testChecks(NSString *root) {
     puts("Save check: latest fallback, cancellation, card, backup, recovery, link and stale-file checks passed.");
 }
 
+static void testRecent(NSString *root) {
+    SinnerSaveLibrary *lib=[[SinnerSaveLibrary alloc] initWithStates:root card:path(root,@"card")];
+    mkdirTest(root);
+    assert(!lib.recentSlots.count);
+    for (int i=1; i<=5; i++) {
+        NSString *file=path(root,[NSString stringWithFormat:@"state_%d.ffxsnap",i]);
+        assert([fm createFileAtPath:file contents:nil attributes:nil]);
+        NSFileHandle *out=[NSFileHandle fileHandleForWritingAtPath:file];
+        assert([out truncateAtOffset:i==5?1:32ull<<20 error:NULL]);
+        [out closeFile];
+        NSDate *date=[NSDate dateWithTimeIntervalSince1970:1000+(i==4?3:i)];
+        assert([fm setAttributes:@{NSFileModificationDate:date} ofItemAtPath:file error:NULL]);
+    }
+    assert([fm createSymbolicLinkAtPath:path(root,@"state_6.ffxsnap")
+                   withDestinationPath:path(root,@"state_4.ffxsnap") error:NULL]);
+    assert(([[lib.recentSlots valueForKey:@"slot"] isEqual:@[@4,@3,@2]]));
+    NSDictionary *stale=lib.recentSlots.firstObject;
+    removeTest(stale[@"path"]);
+    assert(![lib isCurrent:stale]);
+    assert(([[lib.recentSlots valueForKey:@"slot"] isEqual:@[@3,@2,@1]]));
+    puts("Recent saves passed size, link, tie and deletion checks.");
+}
+
 int main(int argc, const char **argv) {
     @autoreleasepool {
         assert(argc == 2);
@@ -449,6 +472,7 @@ int main(int argc, const char **argv) {
         NSString *root = path([NSString stringWithUTF8String:argv[1]], NSUUID.UUID.UUIDString);
         SinnerSaveLibrary *lib = [[SinnerSaveLibrary alloc] initWithStates:path(root, @"states")
                                                                     card:path(root, @"memcard0")];
+        testRecent(path(root, @"recent"));
         testPublication(path(root, @"publish"));
         testSlots(lib);
         testChecks(path(root,@"audit"));

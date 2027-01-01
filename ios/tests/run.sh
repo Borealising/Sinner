@@ -19,3 +19,12 @@ xcrun --sdk macosx clang -fobjc-arc -Wall -Wextra -Werror -I.. -framework Founda
 xcrun --sdk macosx clang -Wall -Wextra -Werror -I.. -framework CoreGraphics \
     TouchControlsTests.c -o "$build/touch"
 "$build/touch"
+xcrun --sdk macosx clang -fobjc-arc -Wall -Wextra -Werror -I.. -framework Foundation \
+    ../PlayClock.m PlayClockTests.m -o "$build/clock"
+"$build/clock"
+xcrun --sdk macosx clang -fobjc-arc -Wall -Wextra -Werror -I.. -framework Foundation \
+    ../GraphicsProfiles.m ../ControllerLayout.m ../SettingsFile.m SettingsFileTests.m -o "$build/settings"
+"$build/settings" "$build"
+xcrun --sdk macosx clang -fobjc-arc -Wall -Wextra -Werror -I.. -framework Foundation \
+    ../SaveLibrary.m ../SaveFolders.m SaveFolderTests.m -o "$build/folders"
+"$build/folders" "$build"

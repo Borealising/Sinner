@@ -1,5 +1,21 @@
 # Sinner 0.0.10 test results
 
+## Pre 3 · Build 18
+
+**[Unsigned iPad prerelease](https://github.com/Borealising/Sinner/releases/tag/v0.0.10-pre.3).** Hardware testing for this build is pending. Build 18 incorporates [selected OpenFayth 1.3.8 changes](UPSTREAM.md#0010-pre-3) and the [new Glass options](PLAYING.md#pre-3-on-ipad). All checks below ran locally without a disc, personal save or running game.
+
+| Check | Result |
+| --- | --- |
+| Rust workspace | All targets compiled. 714 tests passed. Of 22 normally ignored tests, two synthetic GPU weather tests also passed when run separately. The remaining 20 include benchmarks, private fixtures and one known failure in the older VU1 interpreter. |
+| Portable build | The stub workspace compiled. Eight dispatcher tests passed. The same 59 player tests passed in both the library and binary. The opt-in replay executable compiled. |
+| Python | Two portable generator checks and seven synthetic replay tests passed. The replay tests drive a fake player, including a failed reload, damaged state, timeout and unexpected cue. |
+| iPad components | Eight suites passed covering disc setup, save recovery and recent slots, graphics, controllers, touch, the clock, settings transfer and save folders. All eight also passed with AddressSanitizer and UndefinedBehaviorSanitizer. |
+| Interface and package | The iPad property list and arm64 interface passed validation. Clang static analysis of the ten changed iPad components reported no diagnostics. The unsigned portable release configuration built for iPadOS 17 or later. |
+
+### Still to verify on iPad
+
+Run the [hardware checklist](REGRESSION.md#ipad-checks-after-a-change) on a signed copy. Prioritize progress through an in-place update, background saves, recovery, switching folders and Files import or export. Verify controller navigation and contextual touch, playtime, Help, water, shadows, text, display-sized rendering and sound during and after fast-forward. A later private checkpoint run should include the bridge, Ruins, a battle and a save/reload. There are no new gameplay, performance or audio measurements for build 18.
+
 ## Pre 2 · Build 17
 
 ### Touch controls on an M2 iPad Pro
@@ -41,13 +57,13 @@ This check stopped before Play. It covered an existing installation. Fresh setup
 
 The disc and save checks used private local files. No image, save, application container or device identifiers are needed for the repository tests.
 
-## Repeatable checks
+## Repeatable checks for Pre 1 and Pre 2
 
 From the root of a clean checkout on a Mac, run **ios/tests/run.sh** for synthetic disc, save, controller and preset fixtures. Run **python3 -B tools/test_portable.py** for the empty build and **cargo test --locked -p ps2-rt --test snapshot_layout** for snapshot validation. Follow [the portable build checks](ON_DEVICE.md#developer-checks) for the interpreter and the player. The player tests run for both its library and executable.
 
 The Foundation fixtures also passed with AddressSanitizer and UndefinedBehaviorSanitizer. Clang static analysis of the changed iPad components completed with no diagnostics. Xcode built signed and unsigned arm64 apps targeting iPadOS 17 and later. The executable code in the main text section matched byte for byte. The two link steps selected equivalent Objective-C message dispatch entries in the linker stubs. The public IPA includes the executable, Info.plist, PkgInfo and license notices. It requires signing.
 
-## Next iPad checks
+## Follow-up from Pre 1 and Pre 2
 
 Use an isolated test installation and copies of saves. Keep the playthrough installation intact.
 

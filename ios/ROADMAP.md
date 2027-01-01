@@ -1,10 +1,14 @@
-# Sinner on iPad · Road to 0.1
+# Sinner roadmap · 0.1 to 1.0
+
+[Current release checks](#release-checks) · [Beyond 0.1](#beyond-01) · [Test evidence](#tested-so-far) · [Milestones](https://github.com/Borealising/Sinner/milestones)
+
+## 0.1 · Playable on iPad
 
 For **0.1**, a player with an iPad and an English Europe/Australia PAL image (SCES_504.90) should be able to install Sinner, build the game and shaders on the iPad, and finish the story. The player needs no Mac, remote builder or developer tools. The [0.1 milestone](https://github.com/Borealising/Sinner/milestone/1) carries forward the six release checks from [FFX Recomp for iPad](https://github.com/Borealising/ffx-recomp-ios/blob/ab2e6df45870852f0a29ddd4612b0845dff87703/ios/ROADMAP.md). Sinner uses OpenFayth, so the two projects need separate playthroughs, saves and renderer tests.
 
 ## Building on iPad
 
-[On-device setup](https://github.com/Borealising/Sinner/issues/9) is a release requirement. The [0.0.6 preview](ON_DEVICE.md) imports and verifies the English PAL disc, prepares its program in RAM and creates Metal pipelines on iPad. Independent distribution of the signed app, second-device testing and offline recovery still need verification.
+[On-device setup](https://github.com/Borealising/Sinner/issues/9) is a release requirement. The [portable iPad build](ON_DEVICE.md) imports and verifies the English PAL disc, prepares its program in RAM and creates Metal pipelines on iPad. Independent distribution of the signed app, second-device testing and offline recovery still need verification.
 
 1. Install an empty app on a stock iPad. Select an image in Files. Confirm the edition, integrity and space required before committing the import.
 2. Prepare the game and shaders locally with visible progress. Allow cancellation and recovery after an interruption. Preserve the last working installation and all saves.
@@ -21,7 +25,8 @@ For **0.1**, a player with an iPad and an English Europe/Australia PAL image (SC
 | **[0.0.8 · Luca checks](TESTING_008.md)** | Kilika trials, a Luca tournament checkpoint, equipment, Sphere Grid and save recovery. A complete iPad playthrough through the ending remains open for 0.1. |
 | **[0.0.9 · Playthrough tools](TESTING_009.md)** | Verify save management, card recovery, graphics presets, controller layouts, dynamic prompts and selected OpenFayth 1.3.7 changes. Test a clean build and an in-place upgrade. |
 | **[0.0.10 Pre 1 · Setup and transfers](TESTING_DEV.md#pre-1--build-15)** | Test resumable imports, Metal setup progress, save checks, transfers, controller switching and the reorganized preset list on hardware. |
-| **[0.0.10 Pre 2 · Touch controls](TESTING_DEV.md)** | Check × near objects, during dialogue and in battle. Try short taps, holds and the new L3 and R3 positions on different iPad sizes. |
+| **[0.0.10 Pre 2 · Touch controls](TESTING_DEV.md#pre-2--build-17)** | Check × near objects, during dialogue and in battle. Try short taps, holds and the new L3 and R3 positions on different iPad sizes. |
+| **[0.0.10 Pre 3 · Build 18](TESTING_DEV.md#pre-3--build-18)** | Run [automated checks](REGRESSION.md) and verify the OpenFayth 1.3.8 changes, folder isolation, settings transfer, recent saves and playtime on iPad. |
 | **0.1** | Pass all seven checks below on the iPad-built game. A save-loss or progression bug takes priority over the planned order. |
 
 ## Release checks
@@ -38,12 +43,67 @@ For **0.1**, a player with an iPad and an English Europe/Australia PAL image (SC
 
 [Language support](https://github.com/Borealising/Sinner/issues/7) spans releases. Inventory text and voice options by disc, verify glyphs, subtitles and fallback, and keep language packs on the player's device.
 
+## Beyond 0.1
+
+The goal for **Sinner 1.0** is a single iPhone and iPad app for *Final Fantasy X*, *Eternal Calm*, *Final Fantasy X-2 International* and the supported bonus content. Each title should work offline after setup with the player's own media. The current preview supports **FFX on iPad only**.
+
+These are release goals with tests for completion. The order of the 0.6–0.8 work is provisional. [GitHub milestones](https://github.com/Borealising/Sinner/milestones) track each stage. Dates depend on hardware and playthrough results.
+
+### 0.2 · FFX on iPhone and iPad
+
+Complete the story from New Game to the ending on both iOS and iPadOS. Start with a clean installation on each, choose the supported disc in Files, prepare the game and shaders locally, then relaunch and play offline.
+
+- Check touch targets, text, safe areas, movie framing and Glass on small and large iPhones and on iPad. Every required action must be possible with touch alone and with a controller.
+- Test phone calls, app switching, a disconnected controller, a cold launch and an in-place update. Recover a card and a quick save on each device family.
+- Publish a support table with the models and OS versions tested, usable presets, sustained frame pacing, memory use, heat and audio sync.
+
+### 0.3 · FFX and Eternal Calm
+
+Offer *Eternal Calm* as an optional follow-up to FFX. Identify and document a supported source that players can import from their own media. Verify subtitles, audio sync, seeking, pause and resume through the end on both device families. Keep the viewing position separate from game saves. FFX must remain playable when the extra is absent.
+
+### 0.4 · Refinement and save portability
+
+Polish text, framing, controller navigation, sound and performance. Verify a round trip for FFX save-sphere progress from iPad to iPhone and back. Show the source, destination, edition and slot before import. Write a new copy, keep the original and offer recovery if the transfer stops halfway.
+
+**HD Remaster compatibility is a research goal.** Investigate regular in-game saves from *Final Fantasy X/X-2 HD Remaster*, starting with FFX. Revisit X-2 after its runtime can load and save. Document each tested platform, edition and direction separately. Compare party, inventory, playtime and story flags after loading, advancing and saving again in the destination. Leave unsupported files untouched. Quick saves capture a particular runtime and are outside this interchange goal.
+
+### 0.5 · FFX-2 International foundations
+
+Begin work on [*Final Fantasy X-2 International + Last Mission*](https://www.jp.square-enix.com/archive/ffx2inter/). Evaluate whether to develop a separate OpenFayth-style runtime first. Keep title-specific loading, game logic, disc checks, caches and save formats behind a small interface. Reuse Glass, input and prompts, graphics presets, audio controls, recovery tools and regression checks.
+
+The first proof is a repeatable boot into a controllable scene, a battle and an in-game save that reloads after relaunch. Verify FFX still starts and restores its own saves unchanged.
+
+### 0.6 · FFX-2 International in Sinner
+
+Integrate the runtime into Sinner. Import FFX-2 independently on iPhone and iPad and play through Chapter 1. Cover mission selection, battles, dressphere changes, cutscenes, save points and cold loads. Switch back to FFX and verify that each game reads only its own saves and caches.
+
+### 0.7 · FFX-2 story and branching routes
+
+Complete a New Game through the credits on both device families. Test alternate mission choices, chapter transitions, representative ending paths and New Game Plus. Keep a checklist of verified routes and regression cases for progression blockers.
+
+### 0.8 · Bonus content and compatibility
+
+Target *Last Mission* and the remaining supported extras. Verify installation, completion and resume for each entry. Check *Eternal Calm* again alongside both games. Repeat update, recovery, audio and sustained performance tests across the collection. Document gaps by edition and device.
+
+### 0.9 · The collection launcher
+
+Build an original title selector with the clarity and polish of the HD Remaster collection. Give each game and bonus its own destination, indicate what is installed and offer **Continue** directly from the last played title. Make it easy to see which title and save will open.
+
+Check first launch, a library with only one game, missing media, interrupted imports and switching between titles offline. Support controller focus, touch, larger text and reduced motion. Entry and exit must preserve progress and release the previous game's memory.
+
+### 1.0 · Sinner Definitive Edition
+
+Deliver both games and the supported bonus content in one app for iOS and iPadOS. Require complete playthroughs of FFX and FFX-2, end-to-end checks of *Eternal Calm* and the supported extras, and clean installations and upgrades on both device families. Publish the content and device compatibility tables, setup and recovery guides, and sustained performance results. Resolve known progression blockers and save-loss bugs before release.
+
 ## Tested so far
 
 After the 0.0.5 tag, [the model loader fix](https://github.com/Borealising/Sinner/commit/2565c4485040fc40d55c9d4f1502b7f31c002440) was verified on an M2 iPad Pro. English PAL quick saves reopened at the first bridge battle, the boss and the first sphere. Both detailed actors loaded. These tests still used a Mac-built app.
 
+The [Pre 3 tests](TESTING_DEV.md#pre-3--build-18) used synthetic fixtures. The latest hardware checks below belong to earlier builds.
+
 | Hardware | Edition | Evidence at release |
 | --- | --- | --- |
+| 12.9-inch M2 iPad Pro | English PAL (SCES_504.90) | [0.0.10 Pre 2](TESTING_DEV.md#pre-2--build-17) verified the contextual × cue, combat targeting and save preservation with scripted inputs. |
 | 12.9-inch M2 iPad Pro | English PAL (SCES_504.90) | [0.0.9](TESTING_009.md) covers card and quick save recovery, graphics timing, restart and controller input. The controller tests used a virtual SDL device on the iPad. |
 | 12.9-inch M2 iPad Pro | English PAL (SCES_504.90) | [0.0.8](TESTING_008.md) covers Kilika, the Luca match and the Glass controller fix. Assisted runs used separate test saves. |
 | 12.9-inch M2 iPad Pro | English PAL (SCES_504.90) | [0.0.7](TESTING_007.md) verified fixed scales, graphics recovery, audio timing, app switching and save integrity. [Sustained 1× play](TESTING_007.md#sustained-play) averaged 59.45 fps in bridge combat. |

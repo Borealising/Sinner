@@ -12,7 +12,50 @@ static FILES: [&[u8]; 8] = [include_bytes!("../fonts/MPLUSRounded1c-Medium.ttf")
     include_bytes!("../fonts/ShareTech-Regular.ttf"), include_bytes!("../fonts/Rajdhani-SemiBold.ttf"), include_bytes!("../fonts/CabinCondensed-Medium.ttf"), include_bytes!("../fonts/UbuntuCondensed-Regular.ttf"), include_bytes!("../fonts/Electrolize-Regular.ttf")];
 static READ_BACK: [OnceLock<fontdue::Font>; 8] = [const { OnceLock::new() }; 8];
 static CHOICE: AtomicUsize = AtomicUsize::new(0);
-pub fn rule(n: usize) { CHOICE.store(n.min(NAMES.len() - 1), Ordering::Relaxed) }
+/// Choice that stands for the player's own font, after the embedded ones.
+pub const PLAYER: usize = NAMES.len();
+/// The player's fonts: letters, then digits (damage, counters) if a second file is given.
+static OWN: OnceLock<(fontdue::Font, Option<fontdue::Font>)> = OnceLock::new();
+/// Reads `font.ttf` (or `.otf`) and, for the digits alone, `font-numbers.ttf` (or `.otf`) in `folder`. Nothing there: no such choice.
+pub fn load_player(folder: &std::path::Path) {
+    let read = |name: &str| ["ttf", "otf"].iter().find_map(|e| {
+        let path = folder.join(format!("{name}.{e}"));
+        let font = read_font(&path)?;
+        eprintln!("FONT {name}.{e}: {}", font.as_ref().map_or_else(|e| format!("refused ({e})"), |_| "read".into()));
+        font.ok()
+    });
+    if let Some(letters) = read("font") { let _ = OWN.set((letters, read("font-numbers"))); }
+}
+// Files can replace a document while it is being read. Bound both the
+// stat and the read itself, and never follow a font link outside Documents.
+const MAX_FONT_SIZE: u64 = 32 << 20;
+fn read_font(path: &std::path::Path) -> Option<Result<fontdue::Font, String>> {
+    use std::io::Read;
+    let meta = path.symlink_metadata().ok()?;
+    if !meta.is_file() || meta.len() > MAX_FONT_SIZE { return None; }
+    let file = std::fs::File::open(path).ok()?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let opened = file.metadata().ok()?;
+        if (opened.dev(), opened.ino()) != (meta.dev(), meta.ino()) || opened.nlink() != 1 { return None; }
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_FONT_SIZE + 1).read_to_end(&mut bytes).ok()?;
+    Some(own_font(&bytes))
+}
+/// A font from the player's file: refused without Latin letters and digits, on which the sizes are measured.
+fn own_font(bytes: &[u8]) -> Result<fontdue::Font, String> {
+    if bytes.len() as u64 > MAX_FONT_SIZE { return Err("larger than 32 MB".into()); }
+    let font = fontdue::Font::from_bytes(bytes, Default::default())?;
+    if "H0123456789".chars().any(|c| font.lookup_glyph_index(c) == 0 || font.metrics(c, 100.0).height == 0) { return Err("no Latin letters or digits".into()); }
+    Ok(font)
+}
+/// Has the player given a font?
+pub fn player() -> bool { OWN.get().is_some() }
+/// Number of choices of the menu.
+pub fn count() -> usize { NAMES.len() + player() as usize }
+pub fn rule(n: usize) { CHOICE.store(n.min(count() - 1), Ordering::Relaxed) }
 pub fn active() -> bool { choice() != 0 }
 /// Where the replacement font applies (one bit each: subtitles, menus, icons); everywhere by default.
 static SCOPE: AtomicUsize = AtomicUsize::new(7);
@@ -24,8 +67,16 @@ pub fn menus() -> bool { active() && SCOPE.load(Ordering::Relaxed) & 2 != 0 }
 /// Words and digits baked into the interface sheets, and small icons, are redrawn.
 pub fn icons() -> bool { active() && SCOPE.load(Ordering::Relaxed) & 4 != 0 }
 pub fn choice() -> usize { CHOICE.load(Ordering::Relaxed) }
-/// Font `n` (1 to 8), read at first use.
-pub fn font_value(n: usize) -> &'static fontdue::Font { READ_BACK[n - 1].get_or_init(|| fontdue::Font::from_bytes(FILES[n - 1], Default::default()).expect("embedded font")) }
+/// Font `n` for the digits alone.
+pub fn digits_value(n: usize) -> &'static fontdue::Font {
+    OWN.get().filter(|_| n == PLAYER).and_then(|o| o.1.as_ref()).unwrap_or_else(|| font_value(n))
+}
+/// Font `n` (1 to 8, or the player's), read at first use.
+pub fn font_value(n: usize) -> &'static fontdue::Font {
+    if let Some(o) = OWN.get().filter(|_| n == PLAYER) { return &o.0; }
+    let n = n.min(FILES.len());
+    READ_BACK[n - 1].get_or_init(|| fontdue::Font::from_bytes(FILES[n - 1], Default::default()).expect("embedded font"))
+}
 
 
 /// Letters of the Latin font (128x216, 18 per row), in the order of the game's encoding from 0x30. Space: drawing kept.
@@ -192,6 +243,33 @@ pub fn image(source: Source, pixels: &[u8], fingerprint: u64, l: usize, h: usize
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn own_font_checked() {
+        assert!(own_font(FILES[0]).is_ok());
+        assert!(own_font(b"not a font").is_err() && own_font(&[]).is_err());
+    }
+
+    #[test]
+    fn font_documents_must_be_small_regular_files() {
+        use std::fs;
+        let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let folder = std::env::temp_dir().join(format!("font-{}-{nonce}", std::process::id()));
+        fs::create_dir(&folder).unwrap();
+        let file = folder.join("font.ttf");
+        assert!(read_font(&folder).is_none() && read_font(&file).is_none());
+        fs::write(&file, FILES[0]).unwrap();
+        assert!(read_font(&file).unwrap().is_ok());
+        #[cfg(unix)]
+        {
+            let link = folder.join("font.otf");
+            std::os::unix::fs::symlink(&file, &link).unwrap();
+            assert!(read_font(&link).is_none());
+        }
+        fs::File::options().write(true).open(&file).unwrap().set_len(MAX_FONT_SIZE + 1).unwrap();
+        assert!(read_font(&file).is_none());
+        fs::remove_dir_all(folder).unwrap();
+    }
 
     #[test]
     fn scopes() {

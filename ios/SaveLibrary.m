@@ -129,10 +129,10 @@ static BOOL copyChecked(NSString *source, NSString *dest, NSError **error) {
 
 @implementation SinnerSaveLibrary
 + (instancetype)current {
-    NSDictionary *env = NSProcessInfo.processInfo.environment;
-    NSString *base = env[@"FFX_DATA_DIR"];
-    return [[self alloc] initWithStates:env[@"FFX_STATES"] ?: (base ? join(base, @"states") : @"states")
-                                   card:env[@"FFX_MC_DIR"] ?: @"memcard0"];
+    // Match Rust even when the importer chose a folder after process start.
+    const char *states=getenv("FFX_STATES"), *card=getenv("FFX_MC_DIR"), *base=getenv("FFX_DATA_DIR");
+    return [[self alloc] initWithStates:states ? @(states) : (base ? join(@(base), @"states") : @"states")
+                                   card:card ? @(card) : @"memcard0"];
 }
 - (instancetype)initWithStates:(NSString *)states card:(NSString *)card {
     if (!(self = [super init])) return nil;
@@ -163,6 +163,17 @@ static BOOL copyChecked(NSString *source, NSString *dest, NSError **error) {
         [items addObject:[item copy]];
     }
     return sorted(items, order);
+}
+// Read only directory metadata for this menu. slotAction validates the
+// exact file and its checksum before the running game can be replaced.
+- (NSArray<NSDictionary *> *)recentSlots {
+    NSMutableArray *recent=[NSMutableArray arrayWithCapacity:3];
+    for (NSDictionary *slot in [self slots:SinnerNewest]) {
+        if (![slot[@"sizeOK"] boolValue]) continue;
+        [recent addObject:slot];
+        if (recent.count==3) break;
+    }
+    return recent.copy;
 }
 - (BOOL)isCurrent:(NSDictionary *)item {
     NSString *path = item[@"path"];

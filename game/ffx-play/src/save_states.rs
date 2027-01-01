@@ -34,6 +34,7 @@ pub struct State { /** 0: "quick", file of the versions with fixed slots. */ pub
 
 /// The states present, from the most recent to the oldest.
 pub fn list_value() -> Vec<State> {
+    ps2_rt::frontend::finish_saves();
     let mut l: Vec<_> = std::fs::read_dir(folder_value()).into_iter().flatten().flatten().filter_map(|e| {
         let (k, m) = (number_value(&e.path())?, e.metadata().ok()?);
         #[cfg(target_os = "ios")]
@@ -94,6 +95,9 @@ fn next_ipad_slot(dir: &Path, last: usize) -> usize {
 
 /// Deletes a state and its thumbnail.
 pub fn delete_value(k: usize) -> std::io::Result<()> {
+    if !ps2_rt::frontend::finish_saves() {
+        return Err(std::io::ErrorKind::WouldBlock.into());
+    }
     std::fs::remove_file(file_value(k))?;
     let _ = std::fs::remove_file(view_file(k));
     Ok(())
@@ -174,6 +178,13 @@ pub fn message() -> Option<String> { MESSAGE.lock().unwrap().as_ref().filter(|m|
 
 /// Prepares the writing of slot `k` by the game; returns the file where the engine must place the displayed picture.
 pub fn request_value(k: usize) -> Option<String> {
+    // iPad has a single pending preview. Pair it with the preceding
+    // completion before accepting another shortcut or replacement.
+    if ps2_rt::frontend::saves_pending() || ps2_rt::frontend::PATH_STATE.lock().unwrap().is_some() {
+        announce("Still saving");
+        return None;
+    }
+    suit();
     #[cfg(target_os = "ios")]
     if k >= u32::MAX as usize {
         announce("No free quick save slot");
@@ -187,19 +198,32 @@ pub fn request_value(k: usize) -> Option<String> {
     }
     *ps2_rt::frontend::PATH_STATE.lock().unwrap() = Some(file_value(k).to_string_lossy().into_owned());
     #[cfg(target_os = "ios")]
-    { Some(ipad_preview::request(k)) }
+    {
+        extern "C" { fn sinner_begin_save(); }
+        unsafe { sinner_begin_save(); }
+        Some(ipad_preview::request(k))
+    }
     #[cfg(not(target_os = "ios"))]
     Some(folder_value().join(name_value(k) + ".view")).map(|p| { let _ = std::fs::remove_file(&p); p.to_string_lossy().into_owned() })
 }
 
 /// At each picture: has the game finished writing a state? Then the announcement, and stores its thumbnail.
 pub fn suit() {
-    let Some((path_value, succeeded)) = ps2_rt::frontend::ISSUE_STATE.lock().unwrap().take() else { return };
+    while let Some((path, succeeded)) = ps2_rt::frontend::next_save_result() {
+        finish_slot(path, succeeded);
+    }
+}
+
+fn finish_slot(path_value: String, succeeded: bool) {
     let Some(k) = number_value(Path::new(&path_value)) else { return };
     announce(if succeeded { pick(["Sauvegarde {k} faite", "Save {k} done", "Spielstand {k} gespeichert", "Salvataggio {k} fatto", "Partida {k} guardada"]).replace("{k}", &k.to_string()) }
         else { pick(["Sauvegarde impossible", "Could not save", "Speichern fehlgeschlagen", "Salvataggio fallito", "No se pudo guardar"]).into() });
     #[cfg(target_os = "ios")]
-    ipad_preview::finished(k, Path::new(&path_value), succeeded);
+    {
+        extern "C" { fn sinner_end_save(); }
+        unsafe { sinner_end_save(); }
+        ipad_preview::finished(k, Path::new(&path_value), succeeded);
+    }
     #[cfg(not(target_os = "ios"))]
     if succeeded { store_preview(k); }
 }
@@ -297,6 +321,7 @@ fn read_for_resume(path: &Path) -> Result<Vec<u8>, String> {
 
 /// State to resume on game exit; a PCSX2 state is converted first.
 pub fn choose(p: &Path) -> Result<(), String> {
+    if !ps2_rt::frontend::finish_saves() { return Err("Still saving".into()); }
     let ready = if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("p2s")) {
         let s = folder_value().join("pcsx2.tmp");
         p2s_import::convert(p, &s)?;

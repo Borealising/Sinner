@@ -2,8 +2,12 @@
 #import <CoreHaptics/CoreHaptics.h>
 #import <UIKit/UIKit.h>
 #import "GlassPage.h"
+#import "GraphicsProfiles.h"
+#import "PlayClock.h"
+#import <os/proc.h>
 #import "ButtonPrompts.h"
 #import "SaveLibrary.h"
+#import "SaveFolders.h"
 #import "TouchControls.h"
 
 static UIView *surface, *padView;
@@ -17,12 +21,20 @@ static NSUInteger revealToken;
 static int request, result;
 static uint32_t selectedSlot;
 static NSDictionary *pendingReplace;
-// Glass and the snapshot writer run on the SDL thread. A permission to
-// replace one checked file expires on this write or the next menu opening.
+static NSUInteger saveGeneration;
+// A confirmed replacement belongs to one write. The background writer
+// takes it under the same lock as the main-thread picker, without holding
+// that lock across file operations or dispatching back to a paused UI.
+static void permitReplacement(NSDictionary *item) {
+    @synchronized (SinnerSaveLibrary.class) { pendingReplace=item; }
+}
 int sinner_publish_snapshot(const char *source, const char *destination) {
     @autoreleasepool {
-        NSDictionary *item=pendingReplace;
-        pendingReplace=nil;
+        NSDictionary *item;
+        @synchronized (SinnerSaveLibrary.class) {
+            item=pendingReplace;
+            pendingReplace=nil;
+        }
         return [SinnerSaveLibrary.current publishSnapshot:@(source) to:@(destination) replacing:item];
     }
 }
@@ -76,7 +88,7 @@ static __weak UILabel *launchStatus;
 static __weak UIProgressView *launchProgress;
 static NSString *shaderStep;
 static float shaderProgress;
-static __weak UIButton *playButton, *quickButton, *continueButton;
+static __weak UIButton *playButton, *quickButton, *continueButton, *recentButton;
 static enum { Preparing, Prepared, GraphicsWarning, GraphicsFailed } launchState;
 static NSString *buildStatus(void) {
     switch (launchState) {
@@ -93,7 +105,7 @@ static void updateLaunchActions(void) {
     launchStatus.text = buildStatus();
     launchProgress.progress = shaderProgress;
     launchProgress.hidden = launchState != Preparing;
-    playButton.enabled = quickButton.enabled = continueButton.enabled = canStart();
+    playButton.enabled = quickButton.enabled = continueButton.enabled = recentButton.enabled = canStart();
     refreshFocus();
 }
 #endif
@@ -188,7 +200,11 @@ static UIView *group(UIStackView *row) {
 extern uint32_t of_render_width(uint16_t rows,bool wide,bool ten);
 extern uint16_t of_fsr_source(uint16_t rows);
 extern void of_reset_auto(void);
-static NSArray *heights(void) { return @[@480,@720,@1080,@1440,@2160]; }
+extern bool sinner_custom_font(void);
+static NSArray *fontOptions(NSArray *builtIn, id custom) {
+    return sinner_custom_font() ? [builtIn arrayByAddingObject:custom] : builtIn;
+}
+uint64_t sinner_available_memory(void) { return os_proc_available_memory(); }
 static NSString *sizeLabel(NSInteger h, BOOL wide, BOOL ten) {
     return [NSString stringWithFormat:@"%u × %ld",of_render_width((uint16_t)h,wide,ten),(long)h];
 }
@@ -295,6 +311,24 @@ static void revealPauseIcon(void) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,3*NSEC_PER_SEC),dispatch_get_main_queue(),^{
         if (token==revealToken) hidePauseIcon();
     });
+}
+static SinnerPlayClock *playClock;
+void sinner_playtime_tick(bool inGame) {
+    UIScene *scene=surface.window.windowScene;
+    BOOL active=inGame && playing && scene && scene.activationState==UISceneActivationStateForegroundActive;
+    [playClock tick:CACurrentMediaTime() playing:active];
+}
+static void observePlaytime(void) {
+    if (playClock) return;
+    playClock=[[SinnerPlayClock alloc] initWithDefaults:NSUserDefaults.standardUserDefaults];
+    for (NSString *name in @[UIApplicationWillResignActiveNotification,UISceneWillDeactivateNotification,
+                             UIApplicationDidEnterBackgroundNotification,UIApplicationWillTerminateNotification]) {
+        [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:NSOperationQueue.mainQueue
+            usingBlock:^(NSNotification *event) {
+                if (![event.object isKindOfClass:UIScene.class] || event.object==surface.window.windowScene)
+                    sinner_playtime_tick(false);
+            }];
+    }
 }
 void of_pause(void) {
     of_track_display(false);
@@ -607,9 +641,8 @@ void of_show_measurement(const char *text) {
             [NSUserDefaults.standardUserDefaults setObject:_values[key] forKey:key];
         else [text appendFormat:@"%@=%@\n",key,_values[key]];
     }
-    // A fixed custom height can come from an older settings file. In that
-    // case the draft starts with Auto off even if the device still has it on.
-    if (![heights() containsObject:_values[@"resolution"]])
+    // Exact 1× and 2× scales never use dynamic resolution.
+    if (!SinnerIsRenderHeight(_values[@"resolution"]))
         [NSUserDefaults.standardUserDefaults setObject:@0 forKey:@"autoScale"];
     changes=[text copy];
     [self.navigationController dismissViewControllerAnimated:YES completion:^{
@@ -706,7 +739,7 @@ void of_show_measurement(const char *text) {
     }];
 }
 - (void)finishSave:(int)action item:(NSDictionary *)item {
-    pendingReplace=action==5?item:nil;
+    permitReplacement(action==5?item:nil);
     if (action==8) selectedImport=[item[@"path"] lastPathComponent];
     else selectedSlot=[item[@"slot"] unsignedIntValue];
     [self finish:action];
@@ -731,7 +764,7 @@ void of_show_measurement(const char *text) {
         if (v.intValue) _values[@"wide_ten"]=@(v.intValue==1);
     }
     if ([key isEqual:@"resolution"]) {
-        if ([heights() containsObject:v]) _lastHeight=v;
+        if (SinnerIsRenderHeight(v)) _lastHeight=v;
         else { _values[@"fsr"]=@0; _values[@"autoScale"]=@0; }
     }
     [self render];
@@ -848,6 +881,12 @@ void of_show_measurement(const char *text) {
             }
         }
 #endif
+        UILabel *duration=label(playClock.summary,UIFontTextStyleFootnote,UIColor.secondaryLabelColor);
+        duration.accessibilityIdentifier=@"playtime";
+        duration.textAlignment=NSTextAlignmentCenter;
+        duration.font=[UIFont monospacedDigitSystemFontOfSize:duration.font.pointSize weight:UIFontWeightRegular];
+        duration.adjustsFontForContentSizeCategory=YES;
+        [_body addArrangedSubview:duration];
         UIButton *go=button(_mode==1?@"Play":@"Resume",@"play.fill",YES,^{[weak finish:1];});
         go.accessibilityIdentifier=@"resume";
         [_body addArrangedSubview:go];
@@ -870,6 +909,16 @@ void of_show_measurement(const char *text) {
             pair.distribution=UIStackViewDistributionFillEqually;
             [_body addArrangedSubview:group(pair)];
         }
+        UIButton *recent=[self recentSavesButton];
+        if (recent) {
+            recent.enabled=!cardBusy;
+#if SINNER_PORTABLE
+            if (_mode==1) { recentButton=recent; updateLaunchActions(); }
+#endif
+            [_body addArrangedSubview:recent];
+        }
+        NSString *folder=SinnerSaveFolders.current.active;
+        if (folder.length) [self note:[@"Save folder · " stringByAppendingString:folder] in:_body];
         UIButton *backup=button(@"Memory Card & Backups",@"externaldrive",NO,^{ [weak openCard]; });
         backup.accessibilityIdentifier=@"backupCard";
         backup.enabled=!cardBusy;
@@ -885,17 +934,26 @@ void of_show_measurement(const char *text) {
         }
 
         [_body addArrangedSubview:[self presetsButton]];
+        [_body addArrangedSubview:SinnerAction(@"Transfer Settings",@"slider.horizontal.3",@"transferSettings",NO,^{
+            [weak openSettingsTransfer];
+        })];
         s=[self card:@"Internal resolution"];
         NSInteger h=_values[@"resolution"].integerValue;
-        BOOL preset=[heights() containsObject:@(h)];
+        BOOL preset=SinnerIsRenderHeight(@(h));
         NSNumber *height=preset?@(h):(_lastHeight?:_initial[@"resolution"]);
-        if (![heights() containsObject:height]) height=@1080;
+        if (!SinnerIsRenderHeight(height)) height=@1080;
         [self segments:@"resolution" title:@"Render size" values:@[@416,@832,height]
                 labels:@[@"1× Original",@"2×",@"Height preset"] in:s];
         BOOL adaptive=preset && _values[@"autoScale"].boolValue;
         if(preset) {
-            UIButton *pixels=[self menu:@"resolution" title:@"Render height" values:heights()
-                                   labels:@[@"480p",@"720p",@"1080p",@"1440p",@"2160p"] in:s];
+            CGSize size=surface.window.windowScene.screen.nativeBounds.size;
+            NSInteger native=SinnerDisplayHeight((NSInteger)size.width,(NSInteger)size.height,_values);
+            NSArray *heights=SinnerRenderHeights(native,height);
+            NSMutableArray *labels=[NSMutableArray array];
+            for (NSNumber *rows in heights) [labels addObject:SinnerRenderLabel(rows,native)];
+            UIButton *pixels=[self menu:@"resolution" title:@"Render height" values:heights labels:labels in:s];
+            if (native && h>=native && !_values[@"retinaOutput"].boolValue)
+                [self note:@"Turn on Retina output to present at full display resolution." in:s];
             pixels.accessibilityIdentifier=@"resolutionHeight";
         }
         BOOL wide=_values[@"widescreen"].boolValue;
@@ -949,8 +1007,8 @@ void of_show_measurement(const char *text) {
         }
         if(!fsr && !_values[@"displayFilter"].intValue)
             [self toggle:@"antialias" title:@"Smooth edges" in:s];
-        [self menu:@"font" title:@"Text style" values:@[@0,@6,@3,@1,@2,@4,@5,@7,@8]
-              labels:@[@"Original",@"HD",@"HD Slim",@"M PLUS Rounded",@"Chakra Petch",@"Share Tech",@"Rajdhani",@"Ubuntu",@"Electrolize"] in:s];
+        [self menu:@"font" title:@"Text style" values:fontOptions(@[@0,@6,@3,@1,@2,@4,@5,@7,@8],@9)
+              labels:fontOptions(@[@"Original",@"HD",@"HD Slim",@"M PLUS Rounded",@"Chakra Petch",@"Share Tech",@"Rajdhani",@"Ubuntu",@"Electrolize"],@"My Font") in:s];
         if (_values[@"font"].intValue>0) {
             BOOL spatial=!fsr && _values[@"displayFilter"].intValue==5;
             [self toggle:@"nativeText" title:@"Native text (Beta)" in:s].enabled=spatial;
@@ -1049,7 +1107,8 @@ void of_show_measurement(const char *text) {
         [self toggle:@"menu_hint" title:@"Show menu hint at startup" in:s];
         s=[self card:@"Text style"];
         [self note:@"HD uses Cabin. HD Slim uses Barlow Condensed. Choose another typeface here or change which elements use it." in:s];
-        [self menu:@"font" title:@"Typeface" values:@[@0,@1,@2,@3,@4,@5,@6,@7,@8] labels:@[@"Original",@"M PLUS Rounded",@"Chakra Petch",@"Barlow Condensed",@"Share Tech",@"Rajdhani",@"Cabin",@"Ubuntu",@"Electrolize"] in:s];
+        [self menu:@"font" title:@"Typeface" values:fontOptions(@[@0,@1,@2,@3,@4,@5,@6,@7,@8],@9) labels:fontOptions(@[@"Original",@"M PLUS Rounded",@"Chakra Petch",@"Barlow Condensed",@"Share Tech",@"Rajdhani",@"Cabin",@"Ubuntu",@"Electrolize"],@"My Font") in:s];
+        [self note:@"For My Font, put font.ttf or font.otf in the Sinner folder in Files and reopen the app. An optional font-numbers.ttf or .otf changes the digits." in:s];
         if(_values[@"font"].intValue){
             [self toggle:@"font_subtitles" title:@"Subtitles" in:s];
             [self toggle:@"font_menus" title:@"Menus" in:s];
@@ -1096,6 +1155,9 @@ void of_show_measurement(const char *text) {
         [self menu:@"mod_encounters" title:@"Random encounters" values:@[@0,@50,@100,@200] labels:nil in:s];
         [self toggle:@"mod_skip" title:@"Hold × to skip cutscenes" in:s];
         [self menu:@"mod_speed" title:@"Fast-forward" values:@[@100,@150,@200,@300,@400,@600,@800] labels:@[@"Off",@"1.5×",@"2×",@"3×",@"4×",@"6×",@"8×"] in:s];
+        [self toggle:@"mod_speed_music" title:@"Keep music at normal speed" in:s];
+        [self toggle:@"mod_speed_cut" title:@"Mute voices and effects" in:s];
+        [self note:@"These two audio options apply only during fast-forward." in:s];
         [_body addArrangedSubview:button(@"Speed buttons",@"gamecontroller",NO,^{[weak editBinding:weak.bindings.firstObject];})];
         s=[self card:@"Battle"];
         [self toggle:@"mod_sensor" title:@"Sensor" in:s];
@@ -1244,6 +1306,7 @@ void of_show_measurement(const char *text) {
 @end
 
 void of_attach(UIView *view,UIView *pad) {
+    observePlaytime();
     surface=view; padView=pad;
     [NSUserDefaults.standardUserDefaults registerDefaults:@{@"showSticks":@YES,@"hideGamepad":@YES,@"padOpacity":@100}];
     for(NSNotificationName event in @[GCKeyboardDidConnectNotification,GCKeyboardDidDisconnectNotification])
@@ -1276,13 +1339,43 @@ void of_attach(UIView *view,UIView *pad) {
     playing=NO; hidePauseIcon(); padPrefs(nil); request=1;
     if ([NSUserDefaults.standardUserDefaults boolForKey:@"checkSinnerReleases"]) checkRelease();
 }
+// UIKit may suspend the app just after Quick Save. Give the atomic
+// writer time to finish. Expiry never removes the last published slot.
+static UIBackgroundTaskIdentifier saveTask;
+static BOOL saveTaskActive;
+void sinner_end_save(void) {
+    if (!saveTaskActive) return;
+    UIBackgroundTaskIdentifier task = saveTask;
+    saveTaskActive = NO;
+    [UIApplication.sharedApplication endBackgroundTask:task];
+}
+void sinner_begin_save(void) {
+    sinner_end_save();
+    NSUInteger token;
+    @synchronized (SinnerSaveLibrary.class) { token=++saveGeneration; }
+    saveTask = [UIApplication.sharedApplication beginBackgroundTaskWithName:@"Quick Save"
+        expirationHandler:^{ if (token==saveGeneration) sinner_end_save(); }];
+    saveTaskActive = saveTask != UIBackgroundTaskInvalid;
+}
+// The frame loop may already be suspended. End the grant as soon as
+// the writer finishes syncing, without waiting for a foreground frame.
+void sinner_snapshot_written(void) {
+    NSUInteger token;
+    @synchronized (SinnerSaveLibrary.class) {
+        token=saveGeneration;
+        pendingReplace=nil;
+    }
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (token==saveGeneration) sinner_end_save();
+    });
+}
 int of_request(void) { return request; }
 int of_result(void) { return result; }
 const char *of_changes(void) { return changes.UTF8String; }
 void of_present(int mode,const char *text,uint32_t packs,bool voices,const char *catalogue,int sigils,
                 bool busy,bool benchmark) {
     request=0; result=0; changes=@"";
-    selectedImport=nil; selectedSlot=0; pendingReplace=nil; measurement=nil;
+    selectedImport=nil; selectedSlot=0; permitReplacement(nil); measurement=nil;
     cardBusy=busy; canMeasure=benchmark; measuring=NO; sheetReady=NO;
     UIViewController *host=surface.window.rootViewController;
     if (!host || host.presentedViewController) { request=mode; result=1; return; }
@@ -1307,7 +1400,7 @@ void of_present(int mode,const char *text,uint32_t packs,bool voices,const char 
     d[@"displayFilter"]=@(of_filter());
     d[@"displaySync"]=@(of_sync_policy());
     d[@"padOpacity"]=[defaults objectForKey:@"padOpacity"]?:@100;
-    if (![heights() containsObject:d[@"resolution"]]) d[@"autoScale"]=@0;
+    if (!SinnerIsRenderHeight(d[@"resolution"])) d[@"autoScale"]=@0;
     int language=[d[@"language"] intValue];
     if(language && !(packs & (1u<<language)) && (language!=2 || (packs>>8)==2)) d[@"language"]=@0;
     d[@"camera"]=@(![d[@"widescreen"] boolValue]?0:([d[@"wide_ten"] boolValue]?1:2));

@@ -217,6 +217,7 @@ fn lock() -> std::sync::MutexGuard<'static, Snd> {
 /// Resets the state (tests and loading of a state save).
 pub fn reset() {
     *lock() = Snd::default();
+    clear_music();
 }
 
 /// p2s resume without IOP state: simulates active voices/streams for `duration`
@@ -304,6 +305,7 @@ pub fn pause_for_menu() -> impl Drop {
 pub fn discard_previous_timeline() {
     let mut out = OUT.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(out) = out.as_mut() { out.discard_previous_timeline(); }
+    clear_music();
 }
 
 /// Mixes `frames` stereo frames and pushes them to `out`.
@@ -313,8 +315,26 @@ pub fn mix_into(out: &mut audio::AudioOut, frames: usize) {
     out.push(&buf);
 }
 
-/// Called at each VBlank (lib.rs, `fire_vblank`). Without FFX_AUDIO=1: does
-/// nothing (no cost).
+/// Music played at its own speed while the game goes faster: waits here for the speakers (interleaved stereo, 48 kHz).
+static MUSIC: Mutex<std::collections::VecDeque<i16>> = Mutex::new(std::collections::VecDeque::new());
+
+// Buffered music belongs to the previous timeline just like queued effects.
+fn clear_music() { MUSIC.lock().unwrap_or_else(|e| e.into_inner()).clear(); }
+
+pub fn push_music(samples: &[i16]) {
+    if !samples.is_empty() && *AUDIO { MUSIC.lock().unwrap_or_else(|e| e.into_inner()).extend(samples); }
+}
+
+/// Frames of music waiting.
+pub fn music_waiting() -> usize { MUSIC.lock().unwrap_or_else(|e| e.into_inner()).len() / 2 }
+
+/// Adds the waiting music to what leaves for the speakers.
+pub(crate) fn mix_music(out: &mut [i16]) {
+    let mut m = MUSIC.lock().unwrap_or_else(|e| e.into_inner());
+    let n = m.len().min(out.len());
+    for (o, s) in out.iter_mut().zip(m.drain(..n)) { *o = o.saturating_add(s); }
+}
+
 /// Pushes already-mixed 48 kHz i16 stereo frames (from the emulated IOP's SPU2) to
 /// the output. Without FFX_AUDIO=1: ignored.
 pub fn push_pcm(samples: &[i16]) {
@@ -403,6 +423,7 @@ pub fn mailbox_step<M: Mem + ?Sized>(m: &mut M, now: u64, life: u64) -> u32 {
     cleared
 }
 
+/// Mix audio for this VBlank when audio output is enabled.
 pub fn vblank_audio() {
     if !*AUDIO || crate::iop::lle::enabled() {
         return;
@@ -685,6 +706,17 @@ pub fn rpc_call<M: Mem + ?Sized>(
 #[cfg(test)]
 mod tests_fps60 {
     use super::*;
+
+    #[test]
+    fn quick_load_discards_separate_fast_forward_music() {
+        // A concurrent context reset is allowed to clear this queue too.
+        MUSIC.lock().unwrap().extend([1, -1, 2, -2]);
+        discard_previous_timeline();
+        let mut next = [0; 4];
+        mix_music(&mut next);
+        assert_eq!(next, [0; 4]);
+        assert_eq!(music_waiting(), 0);
+    }
 
     /// FFX_VBL_HZ=50 (PAL, default): 960 frames per VBlank, i.e. 48 000/s.
     /// FFX_VBL_HZ=60 (NTSC): 800 frames per VBlank, same rate of 48 000/s.

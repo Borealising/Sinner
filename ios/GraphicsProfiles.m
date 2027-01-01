@@ -1,5 +1,43 @@
 #import "GraphicsProfiles.h"
 
+BOOL SinnerIsRenderHeight(id value) {
+    if (![value isKindOfClass:NSNumber.class]) return NO;
+    NSInteger rows=[value integerValue];
+    return rows>=480 && rows<=4320 && !(rows%2) && rows!=832 && [value isEqualToNumber:@(rows)];
+}
+
+NSInteger SinnerDisplayHeight(NSInteger width, NSInteger height, NSDictionary *v) {
+    // Use landscape pixels even when the screen reports portrait bounds.
+    if (width<=0 || height<=0 || width>65536 || height>65536) return 0;
+    BOOL wide=[v[@"widescreen"] boolValue] && ![v[@"expand_y"] boolValue];
+    BOOL ten=[v[@"wide_ten"] boolValue];
+    NSInteger w=MAX(width,height), h=MIN(width,height);
+    NSInteger rows=MIN(h,wide ? (ten ? w*5/8 : w*9/16) : w*3/4);
+    rows=MIN(rows,4320) & ~1L;
+    if (rows==832) rows-=2;
+    return SinnerIsRenderHeight(@(rows)) ? rows : 0;
+}
+
+NSArray<NSNumber *> *SinnerRenderHeights(NSInteger native, NSNumber *current) {
+    NSMutableSet *heights=[NSMutableSet setWithArray:@[@480,@720,@1080,@1440,@2160]];
+    if (SinnerIsRenderHeight(@(native))) {
+        NSInteger top=MIN(4320,2*native);
+        for (NSNumber *n in heights.allObjects) {
+            if (n.integerValue>top || labs(n.integerValue-native)*50<=native) [heights removeObject:n];
+        }
+        [heights addObject:@(native)];
+        [heights addObject:@(top)];
+    }
+    if (SinnerIsRenderHeight(current)) [heights addObject:current];
+    return [heights.allObjects sortedArrayUsingSelector:@selector(compare:)];
+}
+
+NSString *SinnerRenderLabel(NSNumber *height, NSInteger native) {
+    NSString *suffix=height.integerValue==native ? @" · Display" :
+        height.integerValue==native*2 ? @" · 2× display" : @"";
+    return [NSString stringWithFormat:@"%@p%@",height,suffix];
+}
+
 static NSDictionary *options(void) {
     static NSDictionary *values;
     static dispatch_once_t once;
@@ -49,6 +87,7 @@ NSArray<NSDictionary *> *SinnerFraming(void) {
     ];
 }
 static BOOL valid(NSString *key, id value) {
+    if ([key isEqual:@"resolution"] && SinnerIsRenderHeight(value)) return YES;
     return [value isKindOfClass:NSNumber.class] && [options()[key] containsObject:value];
 }
 NSDictionary *SinnerGraphicsSnapshot(NSDictionary *values) {

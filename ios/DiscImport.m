@@ -3,6 +3,7 @@
 #import <UIKit/UIKit.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import "DiscInstaller.h"
+#import "SaveFolders.h"
 
 static int64_t verifiedBytes;
 static NSTimeInterval prepareTime;
@@ -358,6 +359,25 @@ static NSURL *previousDisc(void) {
         self.status.text = @"Disc verified  ·  Waiting for Sinner to be active";
         [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(sceneReady:)
             name:UISceneDidActivateNotification object:setupWindow.windowScene];
+        return;
+    }
+    if (!SinnerPrepareSaveFolder()) {
+        // A folder moved or replaced in Files must never silently redirect
+        // new progress to another card. Do not repeat disc setup on retry.
+        UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"Save folder unavailable"
+            message:@"Restore your folder in Files and retry, or choose the original Sinner folder. Your saves will stay in place."
+            preferredStyle:UIAlertControllerStyleAlert];
+        __weak typeof(self) owner=self;
+        [alert addAction:[UIAlertAction actionWithTitle:@"Try Again" style:UIAlertActionStyleCancel
+            handler:^(UIAlertAction *action) { [owner performSelector:@selector(startPlayer) withObject:nil afterDelay:0.3]; }]];
+        if ([SinnerSaveFolders.current location:@""]) {
+            [alert addAction:[UIAlertAction actionWithTitle:@"Use Original Folder" style:UIAlertActionStyleDefault
+                handler:^(UIAlertAction *action) {
+                    [SinnerSaveFolders.current select:@""];
+                    [owner performSelector:@selector(startPlayer) withObject:nil afterDelay:0.3];
+                }]];
+        }
+        [self presentViewController:alert animated:YES completion:nil];
         return;
     }
     self.starting = NO;

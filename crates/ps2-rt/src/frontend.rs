@@ -19,9 +19,10 @@
 //! The module makes no SDL call: dynamic loading of SDL2 is the job of the
 //! `ffx-play` crate.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
-use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::sync::mpsc::{sync_channel, SyncSender};
+use std::sync::{Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 use crate::Ctx;
@@ -457,7 +458,7 @@ pub fn restart_session() {
     s.stats = Stats::default();
     drop(s);
     *PATH_STATE.lock().unwrap_or_else(|e| e.into_inner()) = None;
-    *ISSUE_STATE.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    SAVE_RESULTS.lock().unwrap_or_else(|e| e.into_inner()).clear();
 }
 
 /// Callback slot: global, NOT a `thread_local`.
@@ -683,6 +684,11 @@ pub fn f5_start_vbl(c: &mut Ctx) {
             }
         }
         c.lle_join_up();
+        if !finish_saves() {
+            EXPORT_REQUEST.store(false, Relaxed);
+            record_save(path, false);
+            return;
+        }
         match wait_state_front(Duration::from_secs(60)) {
             Some(gs_state) => match c.snapshot_save_front(&path, &gs_state) {
                 Ok(()) => {
@@ -698,13 +704,93 @@ pub fn f5_start_vbl(c: &mut Ctx) {
         }
     } else {
         c.lle_join_up();
-        let issue = c.snapshot_save(&path);
-        match &issue {
-            Ok(()) => eprintln!("PLAY-SAVE vbl={vbl} -> {path}"),
-            Err(err) => eprintln!("PLAY-SAVE error vbl={vbl} ({path}): {err}"),
+        // Only the picture is taken here: the file is written by another thread.
+        match c.snapshot_bytes() {
+            Ok(bytes) => {
+                let line = c.snapshot_line(&path, bytes.len());
+                send_save(SaveJob { path, vbl, bytes, line });
+            }
+            Err(err) => {
+                eprintln!("PLAY-SAVE error vbl={vbl} ({path}): {err}");
+                record_save(path, false);
+            }
         }
-        *ISSUE_STATE.lock().unwrap_or_else(|e| e.into_inner()) = Some((path, issue.is_ok()));
     }
+}
+
+const SAVE_THREAD: &str = "save-state";
+/// Saves sent to the writer and not yet on disk.
+static SAVES_PENDING: (Mutex<usize>, Condvar) = (Mutex::new(0), Condvar::new());
+
+struct SaveJob {
+    path: String,
+    vbl: u64,
+    bytes: Vec<u8>,
+    line: String,
+}
+
+fn write_save(job: SaveJob) {
+    let SaveJob { path, vbl, bytes, line } = job;
+    let issue = crate::snapshot::write_snapshot(&path, &bytes);
+    match &issue {
+        Ok(()) => eprintln!("{line}\nPLAY-SAVE vbl={vbl} -> {path}"),
+        Err(err) => eprintln!("PLAY-SAVE error vbl={vbl} ({path}): {err}"),
+    }
+    record_save(path, issue.is_ok());
+}
+
+fn save_done() {
+    *SAVES_PENDING.0.lock().unwrap_or_else(|e| e.into_inner()) -= 1;
+    SAVES_PENDING.1.notify_all();
+}
+
+/// Hands a state to the writer thread (waits if one is already queued); writes it here if there is no thread.
+fn send_save(job: SaveJob) {
+    static WRITER: OnceLock<Option<SyncSender<SaveJob>>> = OnceLock::new();
+    let writer = WRITER.get_or_init(|| {
+        let (tx, rx) = sync_channel::<SaveJob>(1);
+        let started = std::thread::Builder::new().name(SAVE_THREAD.into()).spawn(move || {
+            for job in rx {
+                write_save(job);
+                save_done();
+            }
+        });
+        match started {
+            Ok(_) => Some(tx),
+            Err(e) => {
+                eprintln!("PLAY-SAVE: no writer thread: {e}");
+                None
+            }
+        }
+    });
+    let Some(writer) = writer else { return write_save(job) };
+    *SAVES_PENDING.0.lock().unwrap_or_else(|e| e.into_inner()) += 1;
+    if let Err(refused) = writer.send(job) {
+        write_save(refused.0);
+        save_done();
+    }
+}
+
+/// The menu can defer presentation for a frame while the writer is busy.
+pub fn saves_pending() -> bool {
+    *SAVES_PENDING.0.lock().unwrap_or_else(|e| e.into_inner()) != 0
+}
+
+/// Waits until every save sent is on disk (30 s at most). To call before reading, replacing or removing a state
+/// file, and before the program ends.
+pub fn finish_saves() -> bool {
+    if std::thread::current().name() == Some(SAVE_THREAD) {
+        return false;
+    }
+    let pending = SAVES_PENDING.0.lock().unwrap_or_else(|e| e.into_inner());
+    let (pending, _) = SAVES_PENDING
+        .1
+        .wait_timeout_while(pending, Duration::from_secs(30), |n| *n > 0)
+        .unwrap_or_else(|e| e.into_inner());
+    if *pending > 0 {
+        eprintln!("PLAY-SAVE warning: a save is still being written after 30 s");
+    }
+    *pending == 0
 }
 
 /// Called at the end of each VBlank by the runtime.
@@ -947,6 +1033,24 @@ mod tests {
     use super::*;
     use std::time::Duration;
 
+    #[test]
+    fn saves_written_in_order() {
+        let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let folder = std::env::temp_dir().join(format!("test_save_state_{}_{nonce}", std::process::id()));
+        std::fs::create_dir(&folder).unwrap();
+        let file = |n: &str| folder.join(n).to_string_lossy().into_owned();
+        for (name, fill) in [("a.bin", 1u8), ("b.bin", 2u8), ("a.bin", 3u8), ("missing/refused", 4u8)] {
+            send_save(SaveJob { path: file(name), vbl: 0, bytes: vec![fill; 1 << 20], line: String::new() });
+        }
+        assert!(finish_saves());
+        assert!(!saves_pending());
+        let results: Vec<_> = std::iter::from_fn(next_save_result).filter(|(p, _)| std::path::Path::new(p).starts_with(&folder)).collect();
+        assert_eq!(results, [(file("a.bin"), true), (file("b.bin"), true), (file("a.bin"), true), (file("missing/refused"), false)]);
+        assert_eq!(std::fs::read(file("a.bin")).unwrap(), vec![3u8; 1 << 20]);
+        assert_eq!(std::fs::read(file("b.bin")).unwrap(), vec![2u8; 1 << 20]);
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
     /// `FFX_FPS60`: the intermediate image is the byte-by-byte average of the
     /// two images, and the buffer is reused (no accumulation).
     #[test]
@@ -1015,6 +1119,25 @@ pub static AUTOSAVE_REQUEST: std::sync::atomic::AtomicBool = std::sync::atomic::
 /// Called at every vertical blank, with the whole machine.
 pub static EACH_VBLANK: Mutex<Option<fn(&mut Ctx)>> = Mutex::new(None);
 pub static PATH_STATE: Mutex<Option<String>> = Mutex::new(None);
-/// Outcome of the last state save (file, success), to show to the player.
-pub static ISSUE_STATE: Mutex<Option<(String, bool)>> = Mutex::new(None);
+// An automatic save can complete between two frames. It must not
+// overwrite the result that pairs the player's save with its thumbnail.
+static SAVE_RESULTS: Mutex<VecDeque<(String, bool)>> = Mutex::new(VecDeque::new());
+
+fn record_save(path: String, success: bool) {
+    #[cfg(target_os = "ios")]
+    if path.ends_with(".ffxsnap") {
+        extern "C" { fn sinner_snapshot_written(); }
+        // SAFETY: the iPad bridge takes the matching ticket under its
+        // lock, then schedules UIKit work asynchronously on the main queue.
+        unsafe { sinner_snapshot_written(); }
+    }
+    let mut results = SAVE_RESULTS.lock().unwrap_or_else(|e| e.into_inner());
+    // Headless consumers can run indefinitely without a UI to drain results.
+    if results.len() == 32 { results.pop_front(); }
+    results.push_back((path, success));
+}
+
+pub fn next_save_result() -> Option<(String, bool)> {
+    SAVE_RESULTS.lock().unwrap_or_else(|e| e.into_inner()).pop_front()
+}
 static AUTOSAVE_NUMBER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);

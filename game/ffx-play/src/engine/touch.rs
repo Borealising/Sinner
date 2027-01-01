@@ -4,7 +4,7 @@ use super::*;
 use ffx_engine::menus::functions::{CURSOR, MENU_CURSOR, SHAPE, SPHERE_GRID_CURSOR};
 use settings::Scene;
 
-#[cfg(target_os = "ios")]
+#[cfg(any(target_os = "ios", feature = "replay-checks"))]
 pub fn cross_cue(scene: Scene, skip: bool) -> bool {
     let Some(&(start, size)) = RAM.get() else {
         return false;
@@ -15,6 +15,27 @@ pub fn cross_cue(scene: Scene, skip: bool) -> bool {
     ffx_rewritten::engine_hooks::with_calls(|calls| {
         available(ram, calls, !messages.is_empty(), scene, skip)
     })
+}
+
+// Private test builds report only the flags used by the assertions.
+// Disabled in the iPad app and in ordinary desktop builds.
+#[cfg(all(feature = "replay-checks", not(target_os = "ios")))]
+pub fn replay_frame(vbl: u64, scene: Scene, skip: bool, suppressed: bool) {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*ENABLED.get_or_init(|| {
+        std::env::var("SINNER_REPLAY").as_deref() == Ok("1")
+            && std::env::var_os("FFX_PLAY_NOSDL").is_some()
+    }) || !active_value() {
+        return;
+    }
+    let Some(&(start, size)) = RAM.get() else { return };
+    // SAFETY: Called synchronously from the same frame hook as cross_cue.
+    let ram = unsafe { std::slice::from_raw_parts(start as *const u8, size) };
+    let place = word_value(ram, PLACE as u32) as u16;
+    let battle = ram[BATTLE_STATE] != 0;
+    let prompt = !suppressed && cross_cue(scene, skip);
+    eprintln!("SINNER-REPLAY vbl={vbl} scene={scene:?} place={place} battle={} prompt={} paused={}",
+        battle as u8, prompt as u8, game_in_pause() as u8);
 }
 
 fn available(ram: &[u8], calls: &[CallMenu], messages: bool, scene: Scene, skip: bool) -> bool {

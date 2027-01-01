@@ -255,8 +255,48 @@ static NSString *familyKey(SinnerPromptFamily family) {
     _layouts=_initial.mutableCopy;
     [values addEntriesFromDictionary:[self layoutForFamily:_family]];
 }
+static NSArray *familyNames(void) {
+    return @[@"playstation",@"switch",@"xbox"];
+}
+
+- (NSDictionary *)portableLayouts:(NSDictionary *)values {
+    [self stash:values];
+    NSMutableDictionary *out=[@{@"shared":_layouts[@(SinnerAutomatic)]} mutableCopy];
+    for (SinnerPromptFamily f=SinnerPlayStation; f<SinnerAutomatic; f++) {
+        NSDictionary *record=_layouts[@(f)];
+        if (record) out[familyNames()[f]]=record;
+    }
+    return out.copy;
+}
+
+- (BOOL)stageLayouts:(NSDictionary *)layouts values:(NSMutableDictionary *)values {
+    if (![layouts isKindOfClass:NSDictionary.class]) return NO;
+    NSDictionary *shared=SinnerLayoutSnapshot(layouts[@"shared"]);
+    if (!shared || ![shared isEqual:layouts[@"shared"]]) return NO;
+    NSMutableDictionary *staged=[@{@(SinnerAutomatic):shared} mutableCopy];
+    for (SinnerPromptFamily f=SinnerPlayStation; f<SinnerAutomatic; f++) {
+        NSDictionary *record=layouts[familyNames()[f]];
+        if (!record) continue;
+        if (![record isKindOfClass:NSDictionary.class] || record.count!=2 ||
+            ![@[@0,@1] containsObject:record[@"enabled"]]) return NO;
+        NSDictionary *clean=SinnerLayoutSnapshot(record[@"layout"]);
+        if (!clean || ![clean isEqual:record[@"layout"]]) return NO;
+        staged[@(f)]=@{@"layout":clean, @"enabled":@([record[@"enabled"] boolValue])};
+    }
+    if (layouts.count!=staged.count) return NO;
+    _layouts=staged;
+    [values addEntriesFromDictionary:[self layoutForFamily:_family]];
+    return YES;
+}
+
 - (void)apply:(NSDictionary *)values {
     [self stash:values];
+    // A confirmed import replaces the draft as a set. Clear old per-family
+    // overrides only when Play or Resume actually commits this draft.
+    for (NSNumber *f in _initial) {
+        if (!_layouts[f] && f.unsignedCharValue<SinnerAutomatic)
+            [_defaults removeObjectForKey:familyKey(f.unsignedCharValue)];
+    }
     for (NSNumber *f in _layouts) {
         NSDictionary *current=_layouts[f], *original=_initial[f];
         if ([current isEqual:original]) continue;

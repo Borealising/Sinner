@@ -30,6 +30,8 @@ static int play(int argc,char **argv) {
         NSString *path = [NSString stringWithContentsOfFile:@"resume.txt" encoding:NSUTF8StringEncoding error:NULL];
         if (path) {
             unlink("resume.txt");
+            // Old relative resume requests belong only to the original card.
+            if (getenv("FFX_STATES") || getenv("FFX_MC_DIR")) path=nil;
             if ([path hasPrefix:@"states/"] && ![path.pathComponents containsObject:@".."] && !access(path.fileSystemRepresentation,R_OK))
                 setenv("FFX_SNAPSHOT_LOAD",path.fileSystemRepresentation,1);
         }

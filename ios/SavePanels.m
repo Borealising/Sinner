@@ -1,4 +1,5 @@
 #import "SavePanelTools.h"
+#import "SaveFolders.h"
 
 static BOOL saving;
 static NSProgress *activeSaveJob;
@@ -248,6 +249,31 @@ static BOOL originalImport(NSDictionary *item) {
 - (UIButton *)checkButton {
     __weak typeof(self) owner=self;
     return SinnerAction(@"Check All Saves",@"checkmark.shield",@"checkAllSaves",NO,^{ [owner checkSaves:NO]; });
+}
+- (UIButton *)recentSavesButton {
+    if (!SinnerSaveLibrary.current.recentSlots.count) return nil;
+    __weak typeof(self) owner=self;
+    return SinnerAction(@"Recent Quick Saves",@"clock",@"recentQuickSaves",NO,^{
+        [owner showPanel:@"Recent Quick Saves" content:^(FaythOptions *page) {
+            page.reloadOnReturn=YES;
+            NSArray *recent=SinnerSaveLibrary.current.recentSlots;
+            __weak FaythOptions *list=page;
+            if (!recent.count) [page note:@"No recent quick saves are available." in:page.body];
+            for (NSDictionary *item in recent) {
+                NSString *key=[@"recent-slot-" stringByAppendingString:[item[@"slot"] stringValue]];
+                UIButton *row=SinnerAction(item[@"title"],@"clock",key,NO,^{
+                    [list slotAction:4 item:item];
+                });
+                NSString *detail=[item[@"name"] length] ? when(item[@"date"]) : bytes([item[@"info"] fileSize]);
+                subtitle(row,[item[@"locked"] boolValue] ? [detail stringByAppendingString:@"  ·  Locked"] : detail);
+                showPreview(row,item);
+                [page.body addArrangedSubview:row];
+            }
+            [page.body addArrangedSubview:SinnerAction(@"All Quick Saves",@"list.bullet",@"allQuickSaves",NO,^{
+                [list open:6];
+            })];
+        }];
+    });
 }
 - (UIButton *)latestButton {
     NSDictionary *item=[SinnerSaveLibrary.current slots:SinnerNewest].firstObject;
@@ -587,11 +613,56 @@ static BOOL originalImport(NSDictionary *item) {
         }
     }];
 }
+static NSString *folderTitle(NSString *name) {
+    return name.length ? [@"Save Folders / " stringByAppendingString:name] : @"Original folder";
+}
+- (void)openFolders {
+    [self showPanel:@"Save Folder" content:^(FaythOptions *page) {
+        page.reloadOnReturn=YES;
+        SinnerSaveFolders *folders=SinnerSaveFolders.current;
+        __weak FaythOptions *owner=page;
+        UIStackView *box=[page card:@"Next launch"];
+        [page note:[NSString stringWithFormat:@"Playing in %@. Each folder has separate quick saves, a memory card and backups. Changing folders leaves every file in place.",folderTitle(folders.active)] in:box];
+        NSArray *options=folders.choices;
+        for (NSString *name in options) {
+            BOOL chosen=[name isEqual:folders.selected];
+            NSString *title=folderTitle(name);
+            UIButton *row=SinnerAction(title,chosen?@"checkmark.circle.fill":@"folder",nil,NO,^{
+                NSString *message=[NSString stringWithFormat:@"Sinner will open %@ the next time you launch it. Until then, your current saves and card stay active.",title];
+                [owner confirm:@"Change Save Folder?" message:message action:@"Use on Next Launch" perform:^{
+                    if ([folders select:name]) [owner returnWithTitle:nil message:nil];
+                    else [owner returnWithTitle:@"Folder unavailable" message:@"Check this folder in Files."];
+                }];
+            });
+            row.enabled=!chosen;
+            if (chosen) subtitle(row,@"Selected for next launch");
+            [box addArrangedSubview:row];
+        }
+        [box addArrangedSubview:SinnerAction(@"New Playthrough Folder",@"folder.badge.plus",@"newSaveFolder",NO,^{
+            [owner confirm:@"Create Save Folder?" message:@"Start with a separate empty card and quick save list on the next launch. Existing progress stays in the current folder." action:@"Create Folder" perform:^{
+                NSString *name=[folders create];
+                if (name && [folders select:name]) [owner returnWithTitle:nil message:nil];
+                else [owner returnWithTitle:@"Could not create folder" message:@"Check storage and the Save Folders directory in Files."];
+            }];
+        })];
+        [page note:@"New folders appear in Files → Sinner → Save Folders. Choose the original folder to return to older saves. Only rename inactive folders while Sinner is closed." in:box];
+    }];
+}
 - (void)renderCard {
     __weak typeof(self) owner=self;
     SinnerSaveLibrary *lib=SinnerSaveLibrary.current;
     NSDictionary *summary=lib.cardSummary;
     NSArray *items=lib.cardBackups;
+    SinnerSaveFolders *folders=SinnerSaveFolders.current;
+    if (folders) {
+        self.reloadOnReturn=YES;
+        UIButton *folder=SinnerAction(@"Save Folder",@"folder",@"saveFolder",NO,^{ [owner openFolders]; });
+        NSString *title=folderTitle(folders.active);
+        if (![folders.active isEqual:folders.selected])
+            title=[title stringByAppendingFormat:@"  ·  Next launch · %@",folderTitle(folders.selected)];
+        subtitle(folder,title);
+        [self.body addArrangedSubview:folder];
+    }
     UIStackView *s=[self card:@"Memory card"];
     if ([summary[@"slots"] unsignedIntegerValue]) {
         [self note:[NSString stringWithFormat:@"%@ English PAL slots  ·  Last saved %@",summary[@"slots"],when(summary[@"date"])] in:s];
@@ -601,7 +672,7 @@ static BOOL originalImport(NSDictionary *item) {
             return [lib backupCard:NO error:error];
         } finished:^(NSString *ok,NSString *failure){
             [owner returnWithTitle:ok?@"Backup verified":@"Could not back up"
-                           message:ok?[NSString stringWithFormat:@"Saved in Files → Card Backups → %@.",ok]:failure];
+                           message:ok?[NSString stringWithFormat:@"Saved in the current folder under Card Backups → %@.",ok]:failure];
         }];
     })];
     [self toggle:@"autoCardBackup" title:@"Automatic backups" in:s];

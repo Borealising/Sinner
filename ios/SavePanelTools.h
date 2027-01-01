@@ -22,6 +22,8 @@ static NSString *checkedSave(SinnerSaveLibrary *lib, NSDictionary *item, NSError
 }
 
 @interface FaythOptions (SaveTransfers) <UIDocumentPickerDelegate>
+- (void)clearExchange;
+- (void)presentExport:(NSArray<NSURL *> *)files;
 - (UIButton *)exportButton;
 - (void)importFile:(BOOL)card;
 - (void)exportItem:(NSDictionary *)item card:(BOOL)card;

@@ -1,8 +1,8 @@
 cmake_minimum_required(VERSION 3.24)
 project(OpenFayth LANGUAGES C OBJC)
 set(SINNER_UI
-    Options.m GlassFocus.m Touch.m Spatial.m
-    SaveLibrary.m SavePanels.m SaveTransfers.m GraphicsProfiles.m GraphicsPanels.m
+    Options.m GlassFocus.m Touch.m Spatial.m PlayClock.m SettingsFile.m
+    SaveLibrary.m SaveFolders.m SavePanels.m SaveTransfers.m GraphicsProfiles.m GraphicsPanels.m
     ButtonPrompts.m ControllerLayout.m ControllerPanels.m ProfilePanels.m)
 add_executable(OpenFayth MACOSX_BUNDLE main.m ${SINNER_UI})
 option(SINNER_PORTABLE "Game-free iPad importer and PAL interpreter" OFF)

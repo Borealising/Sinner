@@ -18,6 +18,7 @@ typedef void (^SinnerSaveProgress)(NSUInteger done, NSUInteger total);
 + (instancetype)current;
 - (instancetype)initWithStates:(NSString *)directory card:(NSString *)card;
 - (NSArray<NSDictionary *> *)slots:(SinnerSaveOrder)order;
+- (NSArray<NSDictionary *> *)recentSlots;
 - (BOOL)isCurrent:(NSDictionary *)item;
 - (int)publishSnapshot:(NSString *)temporary to:(NSString *)destination replacing:(NSDictionary *)item;
 - (BOOL)edit:(NSDictionary *)item name:(NSString *)name favorite:(BOOL)favorite

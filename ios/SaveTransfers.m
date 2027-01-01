@@ -1,5 +1,14 @@
 #import "SavePanelTools.h"
+#import "SettingsFile.h"
+#import "GraphicsProfiles.h"
+#import "ControllerLayout.h"
+extern bool of_spatial_available(void);
+extern bool sinner_custom_font(void);
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+
+@interface FaythOptions (SettingsFiles)
+- (void)readSettings:(NSURL *)url;
+@end
 
 @implementation FaythOptions (SaveTransfers)
 #pragma mark - Files
@@ -178,11 +187,17 @@
     [self presentViewController:picker animated:YES completion:nil];
 }
 - (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)picker {
+    self.settingsPicker=nil;
     [self clearExchange];
 }
 - (void)documentPicker:(UIDocumentPickerViewController *)picker didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
     if (self.exchangeFolder) {
         [self clearExchange];
+        return;
+    }
+    if (picker==self.settingsPicker) {
+        self.settingsPicker=nil;
+        if (urls.count==1) [self readSettings:urls.firstObject];
         return;
     }
     if (!self.importingCard && urls.count>1) {
@@ -208,4 +223,82 @@
     }];
 }
 
+@end
+
+@implementation FaythOptions (SettingsFiles)
+- (void)readSettings:(NSURL *)url {
+    if (!url.isFileURL) return;
+    __block NSDictionary *doc=nil;
+    NSArray *catalogue=self.bindings;
+    __weak typeof(self) owner=self;
+    [self storage:@"Checking settings…" work:^NSString *(NSError **error) {
+        doc=SinnerDecodeSettings(SinnerReadSettingsFile(url),catalogue);
+        return doc?@"":nil;
+    } finished:^(NSString *outcome,NSString *error) {
+        if (!doc) {
+            [owner notice:@"Settings unchanged" message:@"Choose a compatible Sinner settings JSON file up to 64 KB."];
+            return;
+        }
+        NSDictionary *v=doc[@"values"];
+        NSUInteger count=[doc[@"controllers"] count]-1;
+        NSString *text=[NSString stringWithFormat:@"%@\n%@\nShared layout and %lu controller overrides\n\nReplace your draft, including shortcuts and gameplay options? Review the changes before Play or Resume. Revert discards all pending edits.",
+            SinnerGraphicsTarget(v),SinnerFramingLabel(v),(unsigned long)count];
+        [owner confirm:@"Import Settings?" message:text action:@"Use Settings" perform:^{
+            if (!SinnerStageSettings(doc,owner.values,owner.layouts,owner.bindings,of_spatial_available(),
+                                     sinner_custom_font(),owner.voices,owner.packs)) {
+                [owner returnWithTitle:@"Settings unchanged" message:@"This file contains an incompatible value."];
+                return;
+            }
+            for (FaythOptions *page in owner.navigationController.viewControllers) {
+                page.lastHeight=SinnerIsRenderHeight(v[@"resolution"])?v[@"resolution"]:nil;
+            }
+            BOOL fallback=NO;
+            for (NSString *key in v) if (![v[key] isEqual:owner.values[key]]) fallback=YES;
+            [owner returnWithTitle:@"Settings ready" message:fallback?
+                @"Some options were unavailable on this iPad. Review display, fonts and language before continuing.":
+                @"Review the changes in Glass. Choose Play or Resume to keep them, or Revert to undo all pending edits."];
+        }];
+    }];
+}
+@end
+
+@implementation FaythOptions (SettingsTransfer)
+- (void)openSettingsTransfer {
+    [self showPanel:@"Transfer Settings" content:^(FaythOptions *page) {
+        __weak FaythOptions *owner=page;
+        UIStackView *box=[page card:@"Current settings"];
+        [page note:@"Move graphics, audio, language, touch controls, controller layouts, shortcuts and gameplay options between installations." in:box];
+        [box addArrangedSubview:SinnerAction(@"Export to Files",@"square.and.arrow.up",@"exportSettings",YES,^{
+            if (!owner || SinnerStorageBusy() || owner.presentedViewController || owner.exchangeFolder) return;
+            NSData *data=SinnerEncodeSettings(owner.values,owner.layouts,owner.bindings);
+            if (!data) {
+                [owner notice:@"Settings unavailable" message:@"Review your current settings and shortcuts, then try again."];
+                return;
+            }
+            NSFileManager *fm=NSFileManager.defaultManager;
+            NSURL *folder=[fm.temporaryDirectory URLByAppendingPathComponent:NSUUID.UUID.UUIDString isDirectory:YES];
+            NSURL *file=[folder URLByAppendingPathComponent:@"Sinner-Settings.json"];
+            if (![fm createDirectoryAtURL:folder withIntermediateDirectories:NO attributes:nil error:NULL]) {
+                [owner notice:@"Could not export" message:@"Check available storage and try again."];
+                return;
+            }
+            owner.exchangeFolder=folder;
+            if (![data writeToURL:file options:NSDataWritingAtomic error:NULL]) {
+                [owner clearExchange];
+                [owner notice:@"Could not export" message:@"Check available storage and try again."];
+                return;
+            }
+            [owner presentExport:@[file]];
+        })];
+        [box addArrangedSubview:SinnerAction(@"Import from Files",@"square.and.arrow.down",@"importSettings",NO,^{
+            if (!owner || SinnerStorageBusy() || owner.presentedViewController || owner.exchangeFolder) return;
+            UIDocumentPickerViewController *picker=[[UIDocumentPickerViewController alloc]
+                initForOpeningContentTypes:@[UTTypeJSON] asCopy:YES];
+            picker.delegate=owner;
+            owner.settingsPicker=picker;
+            [owner presentViewController:picker animated:YES completion:nil];
+        })];
+        [page note:@"Export includes your current edits. Saves, named presets, font files, playtime, automatic backups and update preferences stay on this iPad." in:box];
+    }];
+}
 @end
