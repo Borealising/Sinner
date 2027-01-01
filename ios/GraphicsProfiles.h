@@ -6,6 +6,8 @@ NSArray<NSDictionary *> *SinnerPresets(NSInteger maximumHz);
 NSArray<NSDictionary *> *SinnerFraming(void);
 NSDictionary *SinnerGraphicsSnapshot(NSDictionary *values);
 BOOL SinnerApplyGraphics(NSMutableDictionary *draft, NSDictionary *settings, BOOL metalFX);
+NSString *SinnerGraphicsTarget(NSDictionary *settings);
+NSString *SinnerPresetSubtitle(NSDictionary *preset);
 NSString *SinnerGraphicsSummary(NSDictionary *settings);
 NSString *SinnerGraphicsLabel(NSDictionary *draft, NSInteger maximumHz);
 NSString *SinnerFramingLabel(NSDictionary *settings);

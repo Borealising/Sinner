@@ -1,22 +1,12 @@
-#import "GlassPage.h"
-#import "SaveLibrary.h"
-#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#import "SavePanelTools.h"
 
-extern uint8_t sinner_check_snapshot(const char *path);
 static BOOL saving;
+static NSProgress *activeSaveJob;
+void SinnerCancelSaveJob(void) { [activeSaveJob cancel]; }
 BOOL SinnerStorageBusy(void) { return saving; }
 static NSString *when(NSDate *date) {
     return [NSDateFormatter localizedStringFromDate:date dateStyle:NSDateFormatterMediumStyle
                                          timeStyle:NSDateFormatterMediumStyle];
-}
-static NSString *bytes(unsigned long long length) {
-    return [NSByteCountFormatter stringFromByteCount:(long long)length countStyle:NSByteCountFormatterCountStyleFile];
-}
-static void subtitle(UIButton *button, NSString *text) {
-    UIButtonConfiguration *config=button.configuration;
-    config.subtitle=text;
-    config.titleAlignment=UIButtonConfigurationTitleAlignmentLeading;
-    button.configuration=config;
 }
 static UIImage *previewImage(NSString *path) {
     NSString *file=[path.stringByDeletingPathExtension stringByAppendingPathExtension:@"ppm"];
@@ -53,28 +43,25 @@ static BOOL originalImport(NSDictionary *item) {
     return [now.fileType isEqual:NSFileTypeRegular] && [now.fileModificationDate isEqual:item[@"date"]] &&
            now.fileSize==then.fileSize && now.fileSystemFileNumber==then.fileSystemFileNumber;
 }
-static NSString *checkedSave(SinnerSaveLibrary *lib, NSDictionary *item, NSError **error) {
-    if (![lib verifyCopy:item error:error]) return nil;
-    uint8_t check=sinner_check_snapshot([item[@"path"] fileSystemRepresentation]);
-    if (!check || ![lib isCurrent:item]) {
-        *error=[NSError errorWithDomain:@"Sinner.SaveLibrary" code:2 userInfo:@{
-            NSLocalizedDescriptionKey:@"This save could not be read. It may be incomplete or incompatible. Try another slot or a memory card save."}];
-        return nil;
-    }
-    return check==2?@"File layout and saved checksum match. Gameplay has not been tested.":
-        @"File layout passed. This save has no internal checksum, so some damage may go undetected.";
-}
-
-@implementation FaythOptions (SavePanels)
+@implementation FaythOptions (SaveWork)
 
 // Keep the emulated machine paused through the whole operation. Only the
 // main queue touches UIKit. Cancel, Escape and Select cannot resume early.
 - (void)storage:(NSString *)title work:(NSString *(^)(NSError **error))work
        finished:(void (^)(NSString *outcome, NSString *failure))finished {
+    [self storage:title progress:nil stop:nil work:work finished:finished];
+}
+- (void)storage:(NSString *)title progress:(NSProgress *)job stop:(NSString *)stop work:(NSString *(^)(NSError **error))work
+       finished:(void (^)(NSString *outcome, NSString *failure))finished {
     if (saving || !self.navigationController) return;
     saving=YES;
+    activeSaveJob=job;
     UIView *host=self.navigationController.view;
-    host.userInteractionEnabled=NO;
+    UIGestureRecognizer *back=self.navigationController.interactivePopGestureRecognizer;
+    BOOL interactive=back.enabled;
+    back.enabled=NO;
+    // A batch may stop between files. A single write or restore must finish.
+    host.userInteractionEnabled=job!=nil;
     UIView *shade=[[UIView alloc] initWithFrame:host.bounds];
     shade.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
     shade.backgroundColor=[UIColor.blackColor colorWithAlphaComponent:.76];
@@ -85,6 +72,24 @@ static NSString *checkedSave(SinnerSaveLibrary *lib, NSDictionary *item, NSError
     note.text=title; note.numberOfLines=0; note.textColor=UIColor.whiteColor;
     note.font=[UIFont preferredFontForTextStyle:UIFontTextStyleHeadline];
     UIStackView *line=SinnerPair(spinner,note);
+    if (job) {
+        shade.accessibilityViewIsModal=YES;
+        UIProgressView *bar=[UIProgressView new];
+        bar.observedProgress=job;
+        bar.accessibilityLabel=title;
+        UIButton *cancel=SinnerAction(stop,@"xmark",@"cancelSaveJob",NO,^{ [job cancel]; });
+        __weak UIButton *control=cancel;
+        __weak UILabel *status=note;
+        job.cancellationHandler=^{
+            dispatch_async(dispatch_get_main_queue(),^{
+                control.enabled=NO;
+                status.text=@"Stopping after this file…";
+            });
+        };
+        line=[[UIStackView alloc] initWithArrangedSubviews:@[line,bar,cancel]];
+        line.axis=UILayoutConstraintAxisVertical;
+        line.spacing=18;
+    }
     line.translatesAutoresizingMaskIntoConstraints=NO;
     [shade addSubview:line];
     [NSLayoutConstraint activateConstraints:@[
@@ -100,6 +105,9 @@ static NSString *checkedSave(SinnerSaveLibrary *lib, NSDictionary *item, NSError
             dispatch_async(dispatch_get_main_queue(), ^{
                 [shade removeFromSuperview];
                 host.userInteractionEnabled=YES;
+                back.enabled=interactive;
+                job.cancellationHandler=nil;
+                activeSaveJob=nil;
                 saving=NO;
                 finished(result,result?nil:detail);
             });
@@ -111,80 +119,11 @@ static NSString *checkedSave(SinnerSaveLibrary *lib, NSDictionary *item, NSError
     [self render];
     if (message) [self notice:title message:message];
 }
-#pragma mark - Files
+@end
 
-- (void)clearExchange {
-    NSURL *folder=self.exchangeFolder;
-    self.exchangeFolder=nil;
-    if (folder) [NSFileManager.defaultManager removeItemAtURL:folder error:NULL];
-}
-- (void)exportItem:(NSDictionary *)item card:(BOOL)card {
-    if (self.presentedViewController || self.exchangeFolder) return;
-    SinnerSaveLibrary *lib=SinnerSaveLibrary.current;
-    NSFileManager *fm=NSFileManager.defaultManager;
-    NSURL *folder=[fm.temporaryDirectory URLByAppendingPathComponent:NSUUID.UUID.UUIDString isDirectory:YES];
-    if (![fm createDirectoryAtURL:folder withIntermediateDirectories:NO attributes:nil error:NULL]) {
-        [self notice:@"Could not export" message:@"Check available storage and try again."];
-        return;
-    }
-    self.exchangeFolder=folder;
-    NSString *name=card?[item[@"name"] stringByAppendingPathExtension:@"sinnercard"]:
-        [NSString stringWithFormat:@"Sinner-Slot-%@.ffxsnap",item[@"slot"]];
-    NSURL *file=[folder URLByAppendingPathComponent:name];
-    [self storage:@"Preparing a copy…" work:^NSString *(NSError **error){
-        BOOL ok=card?[lib exportCard:item to:file.path error:error]:
-            (checkedSave(lib,item,error) && [lib exportSnapshot:item to:file.path error:error]);
-        return ok?@"":nil;
-    } finished:^(NSString *ok,NSString *failure){
-        if (!ok) {
-            [self clearExchange];
-            [self notice:@"Could not export" message:failure];
-            return;
-        }
-        UIDocumentPickerViewController *picker=[[UIDocumentPickerViewController alloc]
-            initForExportingURLs:@[file] asCopy:YES];
-        picker.delegate=self;
-        [self presentViewController:picker animated:YES completion:nil];
-    }];
-}
-- (void)importFile:(BOOL)card {
-    if (self.presentedViewController || self.exchangeFolder) return;
-    self.importingCard=card;
-    UTType *type=[UTType typeWithFilenameExtension:card?@"sinnercard":@"ffxsnap"];
-    // The system finishes downloading the selected file and hands the app
-    // a copy. We never move, edit or delete a URL supplied by the picker.
-    UIDocumentPickerViewController *picker=[[UIDocumentPickerViewController alloc]
-        initForOpeningContentTypes:@[type?:UTTypeData] asCopy:YES];
-    picker.allowsMultipleSelection=NO;
-    picker.delegate=self;
-    [self presentViewController:picker animated:YES completion:nil];
-}
-- (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)picker {
-    [self clearExchange];
-}
-- (void)documentPicker:(UIDocumentPickerViewController *)picker didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
-    if (self.exchangeFolder) {
-        [self clearExchange];
-        return;
-    }
-    NSURL *file=urls.firstObject;
-    if (!file.isFileURL || urls.count!=1) return;
-    BOOL card=self.importingCard;
-    SinnerSaveLibrary *lib=SinnerSaveLibrary.current;
-    [self storage:@"Checking the file…" work:^NSString *(NSError **error){
-        if (card) {
-            NSString *backup=[lib importCard:file.path error:error];
-            return backup?@"The card was added to Card Backups. Restore it before Play to use it. Your active card is unchanged.":nil;
-        }
-        NSNumber *n=[lib importSnapshot:file.path check:^BOOL(NSString *path){
-            return sinner_check_snapshot(path.fileSystemRepresentation)!=0;
-        } error:error];
-        return n?[NSString stringWithFormat:@"Added quick save #%@. No existing slot was replaced.",n]:nil;
-    } finished:^(NSString *ok,NSString *failure){
-        if (ok && !card) self.saveOrder=SinnerNewest;
-        [self returnWithTitle:ok?@"Imported":@"Could not import" message:ok?:failure];
-    }];
-}
+@implementation FaythOptions (SavePanels)
+
+#pragma mark - Quick saves
 
 - (void)slotAction:(int)action item:(NSDictionary *)item {
     NSString *verb=action==5?@"Replace":action==0?@"Move to Recovery":@"Load";
@@ -221,14 +160,103 @@ static NSString *checkedSave(SinnerSaveLibrary *lib, NSDictionary *item, NSError
         }
     }];
 }
+- (void)offerLatest:(NSArray<NSDictionary *> *)results {
+    NSDictionary *row=results.lastObject, *item=row[@"snapshot"];
+    if (!item || [row[@"status"] unsignedIntValue]==SinnerUnreadable) {
+        [self notice:@"No readable quick save" message:@"Your files are unchanged. Check Quick Load → Recovery, or load a memory card save from the title screen."];
+        return;
+    }
+    BOOL fallback=results.count>1;
+    NSString *intro=fallback?[NSString stringWithFormat:@"%lu newer %@ failed the file check. Nothing was changed.\n\n",
+        (unsigned long)(results.count-1),results.count==2?@"save":@"saves"]:@"";
+    NSString *message=[NSString stringWithFormat:@"%@%@\n%@\n%@\n\nYour memory card will stay unchanged.",
+        intro,item[@"title"],when(item[@"date"]),row[@"detail"]];
+    __weak typeof(self) owner=self;
+    [self confirm:fallback?@"Load an earlier save?":@"Load latest quick save?"
+        message:message action:[NSString stringWithFormat:@"Load Slot #%@",item[@"slot"]] perform:^{
+            // The runtime validates the actual bytes again before loading.
+            if ([SinnerSaveLibrary.current isCurrent:item]) [owner finishSave:4 item:item];
+            else [owner returnWithTitle:@"Save changed" message:@"Check your saves again before continuing."];
+        }];
+}
+
+- (void)showChecks:(NSArray<NSDictionary *> *)results {
+    if (!results.count) {
+        [self notice:@"No saves found" message:@"Save at a sphere or choose Quick Save during play."];
+        return;
+    }
+    __weak typeof(self) owner=self;
+    NSMutableArray *issues=[NSMutableArray array], *passed=[NSMutableArray array];
+    NSUInteger legacy=0;
+    for (NSDictionary *row in results) {
+        SinnerSaveStatus status=[row[@"status"] unsignedCharValue];
+        if (status==SinnerLayoutOnly) legacy++;
+        [status==SinnerUnreadable?issues:passed addObject:row];
+    }
+    NSArray *rows=[issues arrayByAddingObjectsFromArray:passed];
+    NSString *summary=[NSString stringWithFormat:@"%lu need review  ·  %lu checksummed  ·  %lu layout only",
+        (unsigned long)issues.count,(unsigned long)(passed.count-legacy),(unsigned long)legacy];
+    [self showPanel:@"Save Check" content:^(FaythOptions *page){
+        UIStackView *s=[page card:summary];
+        [page note:@"No files were changed. Layout checks can miss damage inside a save. A file check cannot confirm gameplay." in:s];
+        if (issues.count) [page note:@"Review the flagged entries first. Keep an older copy until you’ve played from the save you want." in:s];
+        NSUInteger end=MIN(page.limit,rows.count);
+        for (NSUInteger i=0;i<end;i++) {
+            NSDictionary *row=rows[i], *snapshot=row[@"snapshot"], *backup=row[@"backup"];
+            SinnerSaveStatus status=[row[@"status"] unsignedCharValue];
+            NSString *icon=status==SinnerUnreadable?@"exclamationmark.triangle":status==SinnerLayoutOnly?@"doc.text":@"checkmark.shield";
+            if (!snapshot && ![backup[@"kind"] length]) {
+                [page note:[NSString stringWithFormat:@"%@\n%@",row[@"title"],row[@"detail"]] in:s];
+                continue;
+            }
+            UIButton *entry=SinnerAction(row[@"title"],icon,[NSString stringWithFormat:@"check-%lu",(unsigned long)i],NO,^{
+                if (backup) [owner reviewCard:backup];
+                else if (![SinnerSaveLibrary.current isCurrent:snapshot])
+                    [owner returnWithTitle:@"Save changed" message:@"Run the check again to refresh the list."];
+                else if (snapshot[@"archive"]) [owner reviewRecovery:snapshot];
+                else [owner manage:snapshot];
+            });
+            if (status==SinnerUnreadable) entry.tintColor=UIColor.systemOrangeColor;
+            subtitle(entry,row[@"detail"]);
+            [s addArrangedSubview:entry];
+        }
+        __weak FaythOptions *review=page;
+        if (end<rows.count) [s addArrangedSubview:SinnerAction(@"Show More Results",@"chevron.down",@"moreChecks",NO,^{
+            review.limit+=20;
+            [review render];
+        })];
+    }];
+}
+
+- (void)checkSaves:(BOOL)latest {
+    SinnerSaveLibrary *lib=SinnerSaveLibrary.current;
+    NSProgress *job=[NSProgress discreteProgressWithTotalUnitCount:1];
+    __block NSArray *rows=nil;
+    [self storage:latest?@"Finding your latest readable save…":@"Checking saves and backups…" progress:job stop:@"Cancel Check"
+        work:^NSString *(NSError **error){
+            rows=[lib checkSaves:job latestOnly:latest reader:snapshotReader update:^(NSUInteger done,NSUInteger total){
+                job.totalUnitCount=MAX(1,total);
+                job.completedUnitCount=done;
+            }];
+            return @"";
+        } finished:^(NSString *ok,NSString *failure){
+            if (!rows || job.cancelled) return;
+            if (latest) [self offerLatest:rows];
+            else [self showChecks:rows];
+        }];
+}
+- (UIButton *)checkButton {
+    __weak typeof(self) owner=self;
+    return SinnerAction(@"Check All Saves",@"checkmark.shield",@"checkAllSaves",NO,^{ [owner checkSaves:NO]; });
+}
 - (UIButton *)latestButton {
     NSDictionary *item=[SinnerSaveLibrary.current slots:SinnerNewest].firstObject;
-    if (![item[@"sizeOK"] boolValue]) return nil;
+    if (!item) return nil;
     __weak typeof(self) owner=self;
     UIButton *latest=SinnerAction(@"Continue Latest Quick Save",@"clock.fill",@"continueLatest",NO,^{
-        [owner slotAction:4 item:item];
+        [owner checkSaves:YES];
     });
-    subtitle(latest,item[@"title"]);
+    subtitle(latest,[item[@"sizeOK"] boolValue]?item[@"title"]:@"Newest file needs review  ·  Check for an earlier save");
     return latest;
 }
 - (void)copySlot:(NSDictionary *)item {
@@ -322,6 +350,32 @@ static NSString *checkedSave(SinnerSaveLibrary *lib, NSDictionary *item, NSError
     }];
 }
 
+- (void)reviewRecovery:(NSDictionary *)item {
+    __weak typeof(self) owner=self;
+    [owner showPanel:@"Recovery Copy" content:^(FaythOptions *page){
+        UIStackView *detail=[page card:item[@"title"]];
+        [page note:when(item[@"date"]) in:detail];
+        [detail addArrangedSubview:SinnerAction(@"Restore to New Slot",@"plus.square.on.square",@"recoverSlot",YES,^{
+            [owner copySlot:item];
+        })];
+        [detail addArrangedSubview:SinnerAction(@"Check File & Checksum",@"checkmark.shield",@"verifyRecovery",NO,^{
+            [owner verifySlot:item];
+        })];
+        UIButton *discard=SinnerAction(@"Delete Permanently",@"trash",@"discardSlot",NO,^{
+            [owner confirm:@"Delete recovery copy?" message:@"This cannot be undone. Active quick saves and memory card saves will stay unchanged."
+                action:@"Delete Permanently" perform:^{
+                    SinnerSaveLibrary *lib=SinnerSaveLibrary.current;
+                    [owner storage:@"Checking recovery copy…" work:^NSString *(NSError **error){
+                        return [lib discard:item error:error]?@"":nil;
+                    } finished:^(NSString *ok,NSString *failure){
+                        [owner returnWithTitle:@"Could not delete" message:failure];
+                    }];
+                }];
+        });
+        discard.tintColor=UIColor.systemRedColor;
+        [detail addArrangedSubview:discard];
+    }];
+}
 - (void)renderRecovery {
     __weak typeof(self) owner=self;
     NSArray *items=SinnerSaveLibrary.current.recovered;
@@ -333,29 +387,7 @@ static NSString *checkedSave(SinnerSaveLibrary *lib, NSDictionary *item, NSError
         NSDictionary *item=items[i];
         UIButton *review=SinnerAction(item[@"title"],@"arrow.counterclockwise",
                                        [@"archive-" stringByAppendingString:item[@"archive"]],NO,^{
-            [owner showPanel:@"Recovery Copy" content:^(FaythOptions *page){
-                UIStackView *detail=[page card:item[@"title"]];
-                [page note:when(item[@"date"]) in:detail];
-                [detail addArrangedSubview:SinnerAction(@"Restore to New Slot",@"plus.square.on.square",@"recoverSlot",YES,^{
-                    [owner copySlot:item];
-                })];
-                [detail addArrangedSubview:SinnerAction(@"Check File & Checksum",@"checkmark.shield",@"verifyRecovery",NO,^{
-                    [owner verifySlot:item];
-                })];
-                UIButton *discard=SinnerAction(@"Delete Permanently",@"trash",@"discardSlot",NO,^{
-                    [owner confirm:@"Delete recovery copy?" message:@"This cannot be undone. Active quick saves and memory card saves will stay unchanged."
-                        action:@"Delete Permanently" perform:^{
-                            SinnerSaveLibrary *lib=SinnerSaveLibrary.current;
-                            [owner storage:@"Checking recovery copy…" work:^NSString *(NSError **error){
-                                return [lib discard:item error:error]?@"":nil;
-                            } finished:^(NSString *ok,NSString *failure){
-                                [owner returnWithTitle:@"Could not delete" message:failure];
-                            }];
-                        }];
-                });
-                discard.tintColor=UIColor.systemRedColor;
-                [detail addArrangedSubview:discard];
-            }];
+            [owner reviewRecovery:item];
         });
         subtitle(review,[NSString stringWithFormat:@"%@  ·  %@",when(item[@"date"]),bytes([item[@"info"] fileSize])]);
         showPreview(review,item);
@@ -391,7 +423,9 @@ static NSString *checkedSave(SinnerSaveLibrary *lib, NSDictionary *item, NSError
     if (recovered.count) subtitle(history,[NSString stringWithFormat:@"%lu saved  ·  %@",(unsigned long)recovered.count,bytes(archived)]);
     else subtitle(history,@"No recovery copies yet");
     [s addArrangedSubview:history];
-    [s addArrangedSubview:SinnerAction(@"Import Quick Save",@"square.and.arrow.down",@"importSlot",NO,^{
+    [s addArrangedSubview:[self checkButton]];
+    [s addArrangedSubview:[self exportButton]];
+    [s addArrangedSubview:SinnerAction(@"Import Quick Saves",@"square.and.arrow.down",@"importSlot",NO,^{
         [owner importFile:NO];
     })];
     [self note:@"Only import your own trusted English PAL .ffxsnap files. Each gets a new slot." in:s];
@@ -572,6 +606,8 @@ static NSString *checkedSave(SinnerSaveLibrary *lib, NSDictionary *item, NSError
     })];
     [self toggle:@"autoCardBackup" title:@"Automatic backups" in:s];
     [self note:@"After you apply this setting, Sinner checks for changes at launch and when you pause with an idle card. It keeps the latest three automatic copies. Manual copies stay until you delete them." in:s];
+    [s addArrangedSubview:[self checkButton]];
+    [s addArrangedSubview:[self exportButton]];
     s=[self card:@"Card Backups"];
     [s addArrangedSubview:SinnerAction(@"Import Card Backup",@"square.and.arrow.down",@"importCard",NO,^{
         [owner importFile:YES];

@@ -20,6 +20,7 @@ For **0.1**, a player with an iPad and an English Europe/Australia PAL image (SC
 | **[0.0.7 · iPad preview](TESTING_007.md)** | Test fixed 1× and 2× render sizes for at least 30 minutes each. Compare detailed models at 60, 90 and 120 fps on the bridge. Check sound, heat, memory, frame pacing, Auto, FSR 1 and MetalFX fallback. |
 | **[0.0.8 · Luca checks](TESTING_008.md)** | Kilika trials, a Luca tournament checkpoint, equipment, Sphere Grid and save recovery. A complete iPad playthrough through the ending remains open for 0.1. |
 | **[0.0.9 · Playthrough tools](TESTING_009.md)** | Verify save management, card recovery, graphics presets, controller layouts, dynamic prompts and selected OpenFayth 1.3.7 changes. Test a clean build and an in-place upgrade. |
+| **[0.0.10 Pre 1 · Setup and transfers](TESTING_DEV.md)** | Test resumable imports, Metal setup progress, save checks, transfers, controller switching and the reorganized preset list on hardware. |
 | **0.1** | Pass all seven checks below on the iPad-built game. A save-loss or progression bug takes priority over the planned order. |
 
 ## Release checks

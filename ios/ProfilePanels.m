@@ -115,10 +115,16 @@ static NSString *summary(NSDictionary *settings, BOOL pad) {
         NSDictionary *saved=readSlot(i,pad);
         UIButton *entry=SinnerAction(titleFor(i,pad),saved?@"bookmark.fill":@"bookmark",
             [NSString stringWithFormat:@"%@-%ld",pad?@"layout":@"profile",(long)i],NO,^{ [owner showProfile:i controller:pad]; });
-        UIButtonConfiguration *c=entry.configuration;
-        c.subtitle=summary(saved,pad);
-        c.titleAlignment=UIButtonConfigurationTitleAlignmentLeading;
-        entry.configuration=c;
+        if (pad) {
+            UIButtonConfiguration *c=entry.configuration;
+            c.subtitle=summary(saved,YES);
+            c.titleAlignment=UIButtonConfigurationTitleAlignmentLeading;
+            entry.configuration=c;
+        } else {
+            NSString *detail=saved?[NSString stringWithFormat:@"%@  ·  %@",SinnerGraphicsTarget(saved),SinnerFramingLabel(saved)]:
+                @"Empty  ·  Save current settings";
+            SinnerDescribeGraphics(entry,detail);
+        }
         [s addArrangedSubview:entry];
     }
 }

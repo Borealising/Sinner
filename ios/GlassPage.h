@@ -1,10 +1,13 @@
 #import "GlassFocus.h"
+@class SinnerLayoutDraft;
 
 // Shared by the startup and pause sheets. Each child edits the same settings
 // draft. File operations have their own explicit controls and confirmations.
 UIButton *SinnerAction(NSString *title, NSString *icon, NSString *key, BOOL primary, void(^tap)(void));
 UIStackView *SinnerPair(UIView *left, UIView *right);
+void SinnerDescribeGraphics(UIButton *action, NSString *text);
 BOOL SinnerStorageBusy(void);
+void SinnerCancelSaveJob(void);
 
 @interface SinnerMeter : NSObject
 - (void)sample:(uint16_t)raw axes:(const int16_t *)axes;
@@ -12,6 +15,7 @@ BOOL SinnerStorageBusy(void);
 
 @interface FaythOptions : UIViewController
 @property(nonatomic,strong) SinnerMeter *meter;
+@property(nonatomic,strong) SinnerLayoutDraft *layouts;
 @property(nonatomic,weak) UILabel *vibrationStatus;
 @property(nonatomic) uint8_t pendingVibration;
 @property(nonatomic,strong) NSMutableDictionary<NSString*,NSNumber*> *values;
@@ -56,7 +60,7 @@ BOOL SinnerStorageBusy(void);
 - (UIButton *)menu:(NSString *)key title:(NSString *)title values:(NSArray *)numbers labels:(NSArray *)titles in:(UIStackView *)s;
 @end
 
-@interface FaythOptions (SavePanels) <UIDocumentPickerDelegate>
+@interface FaythOptions (SavePanels)
 - (void)autoBackupIfNeeded;
 - (void)openCard;
 - (UIButton *)latestButton;

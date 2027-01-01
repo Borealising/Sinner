@@ -3,10 +3,15 @@
 
 extern bool of_spatial_available(void);
 
-static void describe(UIButton *action, NSString *text) {
+void SinnerDescribeGraphics(UIButton *action, NSString *text) {
     UIButtonConfiguration *c=action.configuration;
     c.subtitle=text;
     c.titleAlignment=UIButtonConfigurationTitleAlignmentLeading;
+    c.titlePadding=2;
+    c.imagePadding=12;
+    c.subtitleLineBreakMode=NSLineBreakByWordWrapping;
+    c.contentInsets=NSDirectionalEdgeInsetsMake(10,18,10,18);
+    action.contentHorizontalAlignment=UIControlContentHorizontalAlignmentLeading;
     action.configuration=c;
 }
 
@@ -33,24 +38,29 @@ static void describe(UIButton *action, NSString *text) {
     NSString *active=SinnerGraphicsLabel(self.values,hz);
     UIStackView *s=[self card:[NSString stringWithFormat:@"Current · %@",active]];
     [self note:[NSString stringWithFormat:@"%@  ·  %@",SinnerGraphicsSummary(self.values),SinnerFramingLabel(self.values)] in:s];
-    [self note:@"Choose a preset, then Play or Resume. Targets depend on the scene and device. Presets leave your framing, text, audio, controls and game speed alone." in:s];
+    [self note:@"Choose a target, then Play or Resume. Framing stays separate." in:s];
     for (NSDictionary *preset in SinnerPresets(hz)) {
         BOOL chosen=[active isEqual:preset[@"title"]];
         UIButton *entry=SinnerAction(preset[@"title"],chosen?@"checkmark.circle.fill":preset[@"symbol"],
             [@"preset-" stringByAppendingString:preset[@"id"]],chosen,^{ [owner applyDisplay:preset[@"values"]]; });
         entry.enabled=[preset[@"enabled"] boolValue];
-        describe(entry,entry.enabled?SinnerGraphicsSummary(preset[@"values"]):@"Requires a 90 Hz or faster display");
+        SinnerDescribeGraphics(entry,SinnerPresetSubtitle(preset));
+        if (chosen) entry.accessibilityTraits|=UIAccessibilityTraitSelected;
         [s addArrangedSubview:entry];
     }
-    [self note:@"Built-in presets use automatic VSync, bilinear scaling and standard display output. Adaptive uses FSR 1 with a 1080p ceiling. High Refresh targets up to 120 fps on supported displays." in:s];
+    [self note:@"Frame rates are targets. Adaptive adjusts resolution as you play. All presets use detailed models except Battery Saver." in:s];
 
     s=[self card:@"Framing"];
     [self note:@"Expanded views show more above and below in 3D. Some scripted shots can reveal gaps." in:s];
     for (NSDictionary *item in SinnerFraming()) {
         BOOL chosen=[SinnerFramingLabel(item[@"values"]) isEqual:SinnerFramingLabel(self.values)];
-        [s addArrangedSubview:SinnerAction(item[@"title"],chosen?@"checkmark.circle.fill":@"aspectratio",nil,chosen,^{
-            [owner applyDisplay:item[@"values"]];
-        })];
+        UIButton *entry=SinnerAction(item[@"title"],chosen?@"checkmark.circle.fill":@"aspectratio",
+            [@"framing-" stringByAppendingString:SinnerFramingLabel(item[@"values"])],chosen,^{
+                [owner applyDisplay:item[@"values"]];
+            });
+        SinnerDescribeGraphics(entry,nil);
+        if (chosen) entry.accessibilityTraits|=UIAccessibilityTraitSelected;
+        [s addArrangedSubview:entry];
     }
     s=[self card:@"My profiles"];
     [self note:@"Save up to three setups on this iPad, including framing, texture packs, lighting, filtering and Retina output. Saving or clearing a profile takes effect immediately." in:s];
@@ -67,7 +77,7 @@ static void describe(UIButton *action, NSString *text) {
     UIButton *entry=SinnerAction(@"Graphics Presets",@"slider.horizontal.3",@"graphicsPresets",NO,^{
         [owner showPanel:@"Graphics Presets" content:^(FaythOptions *page){ [page renderGraphicsPresets]; }];
     });
-    describe(entry,[NSString stringWithFormat:@"%@  ·  %@",SinnerGraphicsLabel(self.values,[self screenRate]),SinnerGraphicsSummary(self.values)]);
+    SinnerDescribeGraphics(entry,[NSString stringWithFormat:@"%@  ·  %@",SinnerGraphicsLabel(self.values,[self screenRate]),SinnerGraphicsTarget(self.values)]);
     return entry;
 }
 @end

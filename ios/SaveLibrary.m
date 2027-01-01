@@ -1,6 +1,8 @@
 #import "SaveLibrary.h"
 #import <CommonCrypto/CommonDigest.h>
 #import <stdio.h>
+#import <fcntl.h>
+#import <sys/stat.h>
 #import <errno.h>
 #import <unistd.h>
 
@@ -93,20 +95,27 @@ static NSArray *sorted(NSArray *items, SinnerSaveOrder order) {
 static NSData *digestOf(NSString *path) {
     NSDictionary *before = attributes(path);
     if (!regular(before) || before.fileSize > (256ull<<20)) return nil;
-    FILE *f = fopen(path.fileSystemRepresentation, "rb");
-    if (!f) return nil;
+    int fd = open(path.fileSystemRepresentation, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) return nil;
+    struct stat opened;
+    if (fstat(fd, &opened) || !S_ISREG(opened.st_mode) || opened.st_nlink != 1 ||
+        opened.st_ino != before.fileSystemFileNumber || opened.st_size != (off_t)before.fileSize) {
+        close(fd);
+        return nil;
+    }
     CC_SHA256_CTX c;
     CC_SHA256_Init(&c);
     unsigned char buf[32768], digest[CC_SHA256_DIGEST_LENGTH];
-    size_t count, total = 0;
-    while ((count = fread(buf, 1, sizeof buf, f)) > 0) {
+    size_t total = 0;
+    ssize_t count = -1;
+    while (total <= before.fileSize) {
+        count = read(fd, buf, sizeof buf);
+        if (count < 0 && errno == EINTR) continue;
+        if (count <= 0) break;
         CC_SHA256_Update(&c, buf, (CC_LONG)count);
-        total += count;
-        if (total > before.fileSize) break;
+        total += (size_t)count;
     }
-    BOOL valid = feof(f) && !ferror(f) && total == before.fileSize && unchanged(before, attributes(path));
-    fclose(f);
-    if (!valid) return nil;
+    if (close(fd) || total != before.fileSize || count != 0 || !unchanged(before, attributes(path))) return nil;
     CC_SHA256_Final(digest, &c);
     return [NSData dataWithBytes:digest length:sizeof digest];
 }
@@ -508,6 +517,110 @@ static BOOL writeReceipt(NSString *folder, NSString *kind, NSDictionary *hashes,
 - (BOOL)verifyCard:(NSDictionary *)backup error:(NSError **)error {
     return [self checkedManifest:backup error:error] != nil;
 }
+#pragma mark - Read-only checks
+
+- (SinnerSaveStatus)checkSnapshot:(NSDictionary *)item reader:(SinnerSnapshotReader)read error:(NSError **)error {
+    if (![self verifyCopy:item error:error]) return SinnerUnreadable;
+    uint64_t size = [item[@"info"] fileSize];
+    if (size < (32ull<<20) || size > (256ull<<20)) {
+        fail(error, @"Unexpected size. The save may be incomplete.");
+        return SinnerUnreadable;
+    }
+    uint8_t result = read(item[@"path"]);
+    if (![self isCurrent:item]) {
+        fail(error, @"The file changed while being checked. Reopen the list.");
+        return SinnerUnreadable;
+    }
+    if (result != SinnerChecksummed && result != SinnerLayoutOnly) {
+        fail(error, @"The save could not be verified. It may be damaged or incompatible.");
+        return SinnerUnreadable;
+    }
+    return result;
+}
+
+static NSDictionary *unavailable(NSString *title) {
+    return @{@"title":title, @"status":@(SinnerUnreadable),
+             @"detail":@"Missing, linked or unrecognized. Review the folder in Files."};
+}
+
+- (NSArray<NSDictionary *> *)checkSaves:(NSProgress *)job latestOnly:(BOOL)latest
+                                  reader:(SinnerSnapshotReader)read update:(SinnerSaveProgress)update {
+    if (job.cancelled) return nil;
+    NSArray *slots = [self slots:SinnerNewest];
+    NSMutableArray *snapshots = [slots mutableCopy];
+    NSMutableArray *rows = [NSMutableArray array];
+    NSArray *backups = @[];
+    BOOL live = NO;
+    if (!latest) {
+        [snapshots addObjectsFromArray:self.recovered];
+        backups = self.cardBackups;
+        NSArray *contents = directory(_card) ? [files() contentsOfDirectoryAtPath:_card error:NULL] : nil;
+        live = attributes(_card) && (!contents || contents.count != 0);
+        // Enumeration for normal play hides links and malformed entries.
+        // Surface problems here without passing these paths to a reader.
+        NSMutableSet *known = [NSMutableSet set];
+        for (NSDictionary *item in snapshots) [known addObject:item[@"archive"] ?: item[@"slot"]];
+        for (NSString *folder in @[_directory, self.recovery, self.backups]) {
+            if ([folder isEqual:self.recovery] && !directory(_directory)) continue;
+            if (!attributes(folder)) continue;
+            NSArray *names = directory(folder) ? [files() contentsOfDirectoryAtPath:folder error:NULL] : nil;
+            if (!names) {
+                [rows addObject:unavailable(folder.lastPathComponent)];
+                continue;
+            }
+            for (NSString *name in names) {
+                if ([folder isEqual:_directory]) {
+                    NSNumber *n = slotNumber(name);
+                    if (n && ![known containsObject:n])
+                        [rows addObject:unavailable([NSString stringWithFormat:@"Quick save #%@", n])];
+                } else if ([folder isEqual:self.recovery]) {
+                    if ([[NSUUID alloc] initWithUUIDString:name] && ![known containsObject:name])
+                        [rows addObject:unavailable(@"Incomplete recovery copy")];
+                } else if (![name hasPrefix:@"."] && !directory(join(folder,name))) {
+                    [rows addObject:unavailable(@"Card backup")];
+                }
+            }
+        }
+    }
+    NSUInteger total = rows.count + snapshots.count + backups.count + (live ? 1 : 0);
+    update(rows.count, total);
+    for (NSDictionary *item in snapshots) {
+        if (job.cancelled) return nil;
+        @autoreleasepool {
+            NSError *error = nil;
+            SinnerSaveStatus status = [self checkSnapshot:item reader:read error:&error];
+            NSString *title = [NSString stringWithFormat:@"%@  ·  %@", item[@"archive"] ? @"Recovery" : @"Quick save", item[@"title"]];
+            NSString *detail = status == SinnerChecksummed ? @"Layout and checksum match" :
+                status == SinnerLayoutOnly ? @"Layout only  ·  No internal checksum" : error.localizedDescription;
+            [rows addObject:@{@"snapshot":item, @"status":@(status), @"title":title, @"detail":detail}];
+            update(rows.count, total);
+            if (latest && status != SinnerUnreadable) break;
+        }
+    }
+    if (job.cancelled) return nil;
+    if (live) {
+        BOOL ok = scanCard(_card, NO, NULL) != nil;
+        [rows addObject:@{@"title":@"Current memory card", @"status":@(ok ? SinnerLayoutOnly : SinnerUnreadable),
+            @"detail":ok ? @"Slot layout and file sizes match" : @"Incomplete or unexpected card files. Review your backups."}];
+        update(rows.count, total);
+    }
+    for (NSDictionary *item in backups) {
+        if (job.cancelled) return nil;
+        @autoreleasepool {
+            BOOL ok = [self verifyCard:item error:NULL];
+            BOOL legacy = [item[@"legacy"] boolValue];
+            NSString *title = [NSString stringWithFormat:@"%@ backup  ·  %@",
+                [item[@"kind"] length] ? item[@"kind"] : @"Card", displayDate(item[@"date"])];
+            [rows addObject:@{@"backup":item, @"title":title,
+                @"status":@(!ok ? SinnerUnreadable : legacy ? SinnerLayoutOnly : SinnerChecksummed),
+                @"detail":!ok ? @"Card backup failed verification" :
+                    legacy ? @"Layout only  ·  Older backup" : @"All card file checksums match"}];
+            update(rows.count, total);
+        }
+    }
+    return job.cancelled ? nil : [rows copy];
+}
+
 - (NSString *)backupCard:(BOOL)automatic error:(NSError **)error {
     NSDictionary *hashes = scanCard(_card, NO, error);
     if (!hashes || !ensure(self.backups, error)) return nil;
@@ -658,9 +771,7 @@ static NSData *checksum(const void *start, NSUInteger length) {
     CC_SHA256(start, (CC_LONG)length, hash);
     return [NSData dataWithBytes:hash length:sizeof hash];
 }
-- (BOOL)exportCard:(NSDictionary *)backup to:(NSString *)target error:(NSError **)error {
-    NSDictionary *hashes = [self checkedManifest:backup error:error];
-    if (!hashes) return NO;
+static BOOL writeCard(NSString *folder, NSDictionary *hashes, NSString *target, NSError **error) {
     NSArray *slots = folders(hashes);
     if (!slots.count || slots.count > 100) return fail(error, @"Invalid number of card slots.");
     NSMutableData *out = [NSMutableData dataWithBytes:cardHeader length:sizeof cardHeader];
@@ -672,7 +783,7 @@ static NSData *checksum(const void *start, NSUInteger length) {
         NSArray *expected = cardNames(slot);
         for (NSUInteger i=0; i<expected.count; i++) {
             NSString *key = join(slot, expected[i]);
-            NSString *file = join(backup[@"path"], key);
+            NSString *file = join(folder, key);
             NSDictionary *info = attributes(file);
             if (!regular(info) || info.fileSize != cardSizes[i]) return fail(error, @"A card file changed.");
             NSData *data = [NSData dataWithContentsOfFile:file options:0 error:error];
@@ -684,6 +795,93 @@ static NSData *checksum(const void *start, NSUInteger length) {
     [out appendData:checksum(out.bytes, out.length)];
     return [out writeToFile:target options:NSDataWritingWithoutOverwriting error:error];
 }
+- (BOOL)exportCard:(NSDictionary *)backup to:(NSString *)target error:(NSError **)error {
+    NSDictionary *hashes = [self checkedManifest:backup error:error];
+    return hashes && writeCard(backup[@"path"], hashes, target, error);
+}
+
+// Publish only portable copies in a newly created private staging folder.
+// The picker never receives a URL from Documents. A failed selection must
+// not look like a complete export even if the last file failed.
+- (NSArray<NSURL *> *)exportSaves:(NSArray<NSDictionary *> *)slots includeCard:(BOOL)card
+                        toFolder:(NSURL *)folder reader:(SinnerSnapshotReader)read
+                        progress:(NSProgress *)job error:(NSError **)error {
+    if (job.cancelled) return nil;
+    if ((!card && !slots.count) || !folder.isFileURL || !read) {
+        fail(error, @"Choose at least one save to export.");
+        return nil;
+    }
+    if (mkdir(folder.fileSystemRepresentation,0700)) {
+        fail(error, @"Can’t create the export folder. Check available storage.");
+        return nil;
+    }
+    NSMutableArray *copies = [NSMutableArray array];
+    NSString *prefix = backupName(@"Sinner");
+    job.totalUnitCount = slots.count + (card ? 1 : 0);
+    NSDictionary *hashes = card ? scanCard(_card, NO, error) : nil;
+    if (card && hashes && !job.cancelled) {
+        NSURL *file = [folder URLByAppendingPathComponent:[prefix stringByAppendingPathExtension:@"sinnercard"]];
+        if (writeCard(_card, hashes, file.path, error)) [copies addObject:file];
+    }
+    job.completedUnitCount = copies.count;
+    if (!card || copies.count) {
+        NSError *failure = nil;
+        for (NSDictionary *item in slots) {
+            if (job.cancelled) break;
+            @autoreleasepool {
+                if (item[@"archive"] || ![item[@"sizeOK"] boolValue] || ![self isCurrent:item]) {
+                    fail(&failure, @"A selected save changed or has an unexpected size. Reopen the selection.");
+                    break;
+                }
+                NSString *name = [NSString stringWithFormat:@"%@ Slot %@.ffxsnap", prefix, item[@"slot"]];
+                NSURL *target = [folder URLByAppendingPathComponent:name];
+                if (!copyChecked(item[@"path"], target.path, &failure)) break;
+                uint8_t status = read(target.path);
+                if ((status != SinnerLayoutOnly && status != SinnerChecksummed) || ![self isCurrent:item]) {
+                    fail(&failure, [NSString stringWithFormat:@"Slot #%@ could not be verified. Check the file or unselect it.", item[@"slot"]]);
+                    break;
+                }
+                [copies addObject:target];
+                job.completedUnitCount = copies.count;
+            }
+        }
+        if (failure && error) *error = failure;
+    }
+    BOOL complete = copies.count == slots.count + (card ? 1 : 0);
+    if (complete && card && ![hashes isEqual:scanCard(_card, NO, NULL)])
+        complete = fail(error, @"The card changed. Finish saving and try again.");
+    if (complete && !job.cancelled) return copies.copy;
+    [files() removeItemAtURL:folder error:NULL];
+    return nil;
+}
+
+// Each picked file is independent. A failed or stopped batch leaves the
+// earlier, successfully verified copies in new slots. Always account for
+// unprocessed files separately from files which failed verification.
+- (NSDictionary *)importSaves:(NSArray<NSURL *> *)urls reader:(SinnerSnapshotReader)read
+                      progress:(NSProgress *)job {
+    NSMutableArray *added = [NSMutableArray array], *failed = [NSMutableArray array];
+    job.totalUnitCount = urls.count;
+    for (NSURL *file in urls) {
+        if (job.cancelled) break;
+        @autoreleasepool {
+            NSNumber *slot = nil;
+            if (file.isFileURL && read) {
+                slot = [self importSnapshot:file.path check:^BOOL(NSString *path) {
+                    uint8_t status = read(path);
+                    return status == SinnerLayoutOnly || status == SinnerChecksummed;
+                } error:NULL];
+            }
+            if (slot) [added addObject:slot];
+            else [failed addObject:cleanName(file.lastPathComponent) ?: @"Unknown file"];
+            job.completedUnitCount = added.count + failed.count;
+        }
+    }
+    return @{@"added":added.copy, @"failed":failed.copy,
+             @"remaining":@(urls.count - added.count - failed.count)};
+}
+
+
 - (NSString *)importCard:(NSString *)source error:(NSError **)error {
     NSDictionary *info = attributes(source);
     NSUInteger header = sizeof cardHeader + 1, trailer = CC_SHA256_DIGEST_LENGTH;

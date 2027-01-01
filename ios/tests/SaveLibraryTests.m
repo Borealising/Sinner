@@ -300,6 +300,148 @@ static void testExchange(NSString *root) {
     writeTest(outside, 5, 7);
     assert(![dest importSnapshot:outside check:check error:NULL] && [dest slots:SinnerNewest].count == 3);
 }
+static NSProgress *batch(void) { return [NSProgress discreteProgressWithTotalUnitCount:1]; }
+static void testBatch(NSString *root) {
+    SinnerSaveLibrary *src = [[SinnerSaveLibrary alloc] initWithStates:path(root,@"states") card:path(root,@"memcard0")];
+    SinnerSaveLibrary *dest = [[SinnerSaveLibrary alloc] initWithStates:path(root,@"new/states") card:path(root,@"new/memcard0")];
+    mkdirTest(src.directory);
+    mkdirTest(dest.directory);
+    fakeCard(src.card);
+    for (NSInteger n=1;n<=2;n++) {
+        NSString *file=path(src.directory,[NSString stringWithFormat:@"state_%ld.ffxsnap",(long)n]);
+        writeTest(file,8,n);
+        NSFileHandle *handle=[NSFileHandle fileHandleForWritingAtPath:file];
+        assert([handle truncateAtOffset:32ull<<20 error:NULL]);
+        [handle closeFile];
+    }
+    assert([src edit:[src slots:SinnerSlotNumber][0] name:@"Private" favorite:YES locked:YES error:NULL]);
+    NSArray *slots=[src slots:SinnerSlotNumber];
+    SinnerSnapshotReader reader=^uint8_t(NSString *file){
+        assert([fm fileExistsAtPath:file] && ![file hasPrefix:src.directory]);
+        return SinnerChecksummed;
+    };
+    NSURL *folder=[NSURL fileURLWithPath:path(root,@"export") isDirectory:YES];
+    NSProgress *job=batch();
+    NSArray<NSURL *> *copies=[src exportSaves:slots includeCard:YES toFolder:folder reader:reader progress:job error:NULL];
+    assert(copies.count==3 && job.completedUnitCount==3 && job.totalUnitCount==3);
+    assert(!src.cardBackups.count && [src isCurrent:slots[0]] && [src isCurrent:slots[1]]);
+    assert([copies[0].pathExtension isEqual:@"sinnercard"]);
+    for (NSUInteger i=1;i<=2;i++) {
+        assert([copies[i].pathExtension isEqual:@"ffxsnap"]);
+        assert(![copies[i].lastPathComponent containsString:@"Private"]);
+        assert([fm contentsEqualAtPath:copies[i].path andPath:slots[i-1][@"path"]]);
+    }
+    // Existing destinations, even empty ones, are never used for staging.
+    assert(![src exportSaves:slots includeCard:NO toFolder:folder reader:reader progress:batch() error:NULL]);
+    assert([fm contentsOfDirectoryAtPath:folder.path error:NULL].count==3);
+    assert([dest importCard:copies[0].path error:NULL]);
+    assert(![fm fileExistsAtPath:dest.card] && [dest verifyCard:dest.cardBackups.firstObject error:NULL]);
+    NSDictionary *report=[dest importSaves:copies reader:reader progress:batch()];
+    assert([report[@"added"] count]==2 && [report[@"failed"] count]==1 && [report[@"remaining"] isEqual:@0]);
+    assert([dest slots:SinnerNewest].count==2);
+    NSProgress *stop=batch();
+    NSArray *picks=@[copies[2],copies[1]];
+    report=[dest importSaves:picks reader:^uint8_t(NSString *file){
+        [stop cancel];
+        return reader(file);
+    } progress:stop];
+    assert([report[@"added"] count]==1 && [report[@"failed"] count]==0 && [report[@"remaining"] isEqual:@1]);
+    assert([dest slots:SinnerNewest].count==3);
+    NSURL *staging=[NSURL fileURLWithPath:path(root,@"staging") isDirectory:YES];
+    NSProgress *cancel=batch();
+    assert(![src exportSaves:slots includeCard:YES toFolder:staging reader:^uint8_t(NSString *file){
+        [cancel cancel];
+        return reader(file);
+    } progress:cancel error:NULL]);
+    assert(![fm fileExistsAtPath:staging.path]);
+    __block int checked=0;
+    NSError *error=nil;
+    assert(![src exportSaves:slots includeCard:NO toFolder:staging reader:^uint8_t(NSString *file){
+        return ++checked==1?reader(file):SinnerUnreadable;
+    } progress:batch() error:&error]);
+    assert([error.localizedDescription containsString:@"Slot #2"]);
+    assert(![fm fileExistsAtPath:staging.path]);
+    assert(![src exportSaves:slots includeCard:YES toFolder:staging reader:^uint8_t(NSString *file){
+        writeTest(cardFile(src.card),25848,56);
+        return reader(file);
+    } progress:batch() error:NULL]);
+    assert(![fm fileExistsAtPath:staging.path]);
+    assert([src exportSaves:@[] includeCard:YES toFolder:staging reader:reader progress:batch() error:NULL].count==1);
+    assert(!src.cardBackups.count && [src isCurrent:slots[0]] && [src isCurrent:slots[1]]);
+    puts("Batch transfers: selection, collision, mixed files, stop, changed card and failed export passed.");
+}
+
+static void testChecks(NSString *root) {
+    SinnerSaveLibrary *lib = [[SinnerSaveLibrary alloc] initWithStates:path(root,@"states") card:path(root,@"memcard0")];
+    mkdirTest(lib.directory);
+    __block NSUInteger reads = 0;
+    SinnerSnapshotReader reader = ^uint8_t(NSString *file) {
+        reads++;
+        if ([file.lastPathComponent isEqual:@"state_3.ffxsnap"]) return SinnerUnreadable;
+        if ([file.lastPathComponent isEqual:@"state_1.ffxsnap"]) return SinnerLayoutOnly;
+        return SinnerChecksummed;
+    };
+    __block NSUInteger progress = 0;
+    SinnerSaveProgress update = ^(NSUInteger done, NSUInteger total) {
+        assert(done <= total);
+        progress = done;
+    };
+    NSProgress *job = [NSProgress discreteProgressWithTotalUnitCount:1];
+    assert([lib checkSaves:job latestOnly:NO reader:reader update:update].count == 0);
+    for (NSInteger i=1;i<=4;i++) {
+        NSString *file = path(lib.directory,[NSString stringWithFormat:@"state_%ld.ffxsnap",(long)i]);
+        writeTest(file, 8, i);
+        if (i < 4) {
+            NSFileHandle *handle = [NSFileHandle fileHandleForWritingAtPath:file];
+            assert(handle && [handle truncateAtOffset:32ull<<20 error:NULL]);
+            [handle closeFile];
+        }
+        NSDate *date = [NSDate dateWithTimeIntervalSince1970:i];
+        assert([fm setAttributes:@{NSFileModificationDate:date} ofItemAtPath:file error:NULL]);
+    }
+    NSArray *slots = [lib slots:SinnerNewest];
+    assert(slots.count == 4);
+    assert([lib archive:slots[2] remove:NO error:NULL]);
+    assert([lib edit:slots[2] name:@"Keeper" favorite:YES locked:YES error:NULL]);
+    slots = [lib slots:SinnerNewest];
+    NSArray *results = [lib checkSaves:job latestOnly:YES reader:reader update:update];
+    assert(progress == 3 && reads == 2 && results.count == 3);
+    assert([results[0][@"status"] isEqual:@(SinnerUnreadable)] && [results[1][@"status"] isEqual:@(SinnerUnreadable)]);
+    assert([results[2][@"status"] isEqual:@(SinnerChecksummed)] && [results[2][@"snapshot"][@"slot"] isEqual:@2]);
+    assert([results[2][@"snapshot"][@"locked"] boolValue]);
+    assert([lib isCurrent:slots[0]] && [lib isCurrent:slots[1]]);
+    fakeCard(lib.card);
+    assert([lib backupCard:NO error:NULL].length);
+    results = [lib checkSaves:job latestOnly:NO reader:reader update:update];
+    assert(progress == 7 && results.count == 7 && reads == 6);
+    assert([results[3][@"status"] isEqual:@(SinnerLayoutOnly)]);
+    assert([results[4][@"status"] isEqual:@(SinnerChecksummed)] && results[4][@"snapshot"][@"archive"]);
+    assert([results[5][@"status"] isEqual:@(SinnerLayoutOnly)] && [results[6][@"status"] isEqual:@(SinnerChecksummed)]);
+    for (NSDictionary *item in slots) assert([lib isCurrent:item]);
+    NSProgress *stop = [NSProgress discreteProgressWithTotalUnitCount:1];
+    assert(![lib checkSaves:stop latestOnly:NO reader:reader update:^(NSUInteger done,NSUInteger total){
+        if (done && done < total) [stop cancel];
+    }]);
+    assert(reads == 6);
+    assert([fm createSymbolicLinkAtPath:path(lib.directory,@"state_5.ffxsnap")
+                     withDestinationPath:slots[2][@"path"] error:NULL]);
+    writeTest(cardFile(lib.cardBackups.firstObject[@"path"]),25848,14);
+    removeTest(cardFile(lib.card));
+    writeTest(lib.recovered.firstObject[@"path"],10,3);
+    results = [lib checkSaves:job latestOnly:NO reader:reader update:update];
+    assert(results.count == 8 && progress == 8 && reads == 9);
+    assert([results.firstObject[@"status"] isEqual:@(SinnerUnreadable)] && !results.firstObject[@"snapshot"]);
+    for (NSUInteger i=5;i<8;i++) assert([results[i][@"status"] isEqual:@(SinnerUnreadable)]);
+    // Never offer a candidate replaced in Files while its bytes were checked.
+    results = [lib checkSaves:job latestOnly:YES reader:^uint8_t(NSString *file) {
+        writeTest(file,10,3);
+        return SinnerChecksummed;
+    } update:update];
+    assert(results.count == 4);
+    for (NSDictionary *row in results) assert([row[@"status"] isEqual:@(SinnerUnreadable)]);
+    puts("Save check: latest fallback, cancellation, card, backup, recovery, link and stale-file checks passed.");
+}
+
 int main(int argc, const char **argv) {
     @autoreleasepool {
         assert(argc == 2);
@@ -309,6 +451,8 @@ int main(int argc, const char **argv) {
                                                                     card:path(root, @"memcard0")];
         testPublication(path(root, @"publish"));
         testSlots(lib);
+        testChecks(path(root,@"audit"));
+        testBatch(path(root,@"batch"));
         testCard(lib);
         testSelectiveRestore(path(root, @"selective"));
         testExchange(path(root, @"exchange"));

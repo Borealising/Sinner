@@ -5,6 +5,13 @@ typedef NS_ENUM(NSInteger, SinnerSaveOrder) {
     SinnerNewest, SinnerOldest, SinnerSlotNumber, SinnerFavorites
 };
 
+// These values also describe the Rust snapshot reader's result.
+typedef NS_ENUM(uint8_t, SinnerSaveStatus) {
+    SinnerUnreadable = 0, SinnerLayoutOnly = 1, SinnerChecksummed = 2
+};
+typedef uint8_t (^SinnerSnapshotReader)(NSString *path);
+typedef void (^SinnerSaveProgress)(NSUInteger done, NSUInteger total);
+
 @interface SinnerSaveLibrary : NSObject
 @property(nonatomic,copy,readonly) NSString *directory;
 @property(nonatomic,copy,readonly) NSString *card;
@@ -21,6 +28,13 @@ typedef NS_ENUM(NSInteger, SinnerSaveOrder) {
 - (BOOL)archive:(NSDictionary *)item remove:(BOOL)remove error:(NSError **)error;
 - (NSArray<NSDictionary *> *)recovered;
 - (BOOL)verifyCopy:(NSDictionary *)item error:(NSError **)error;
+- (SinnerSaveStatus)checkSnapshot:(NSDictionary *)item reader:(SinnerSnapshotReader)read error:(NSError **)error;
+// Read-only, newest first. A latest-only search stops at the first readable
+// live snapshot. A full check also covers recovery copies, card and backups.
+// Each row has title/status/detail and optionally a snapshot or a backup.
+// Cancellation returns nil, never a partial report.
+- (NSArray<NSDictionary *> *)checkSaves:(NSProgress *)job latestOnly:(BOOL)latest
+                                  reader:(SinnerSnapshotReader)read update:(SinnerSaveProgress)update;
 - (NSNumber *)duplicate:(NSDictionary *)item error:(NSError **)error;
 - (BOOL)discard:(NSDictionary *)item error:(NSError **)error;
 // Exchange files never replace a live slot or card. The caller validates
@@ -29,6 +43,14 @@ typedef NS_ENUM(NSInteger, SinnerSaveOrder) {
 - (BOOL)exportSnapshot:(NSDictionary *)item to:(NSString *)target error:(NSError **)error;
 - (NSString *)importCard:(NSString *)source error:(NSError **)error;
 - (BOOL)exportCard:(NSDictionary *)backup to:(NSString *)target error:(NSError **)error;
+
+// The caller supplies a new temporary folder and removes it after the Files
+// picker finishes. Exports are all-or-nothing before presenting the picker.
+- (NSArray<NSURL *> *)exportSaves:(NSArray<NSDictionary *> *)slots includeCard:(BOOL)card
+                        toFolder:(NSURL *)folder reader:(SinnerSnapshotReader)read
+                        progress:(NSProgress *)job error:(NSError **)error;
+- (NSDictionary *)importSaves:(NSArray<NSURL *> *)urls reader:(SinnerSnapshotReader)read
+                      progress:(NSProgress *)job;
 
 // Only activate a card from the startup panel, before the game touches it.
 - (NSArray<NSDictionary *> *)cardBackups;

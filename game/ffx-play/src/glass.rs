@@ -17,6 +17,16 @@ pub struct Controller {
 }
 
 impl Controller {
+    /// A wake or hot swap can start with Select, Confirm or a stick held.
+    /// Seed both input paths from that first sample. A held button is not
+    /// a fresh press, and a replacement pad has its own repeat setting.
+    pub fn attached(&mut self, held: u16, axes: Option<[u8; 4]>, repeat_mode: u8) {
+        *self = Self::default();
+        self.set_repeat(repeat_mode);
+        self.leave(held, axes);
+        self.enter(held, axes);
+    }
+
     /// Returns the buttons for the game and a single rising edge for Glass.
     pub fn play(&mut self, raw: u16) -> (u16, bool) {
         let open = raw & !self.previous & BTN_SELECT != 0;
@@ -150,6 +160,32 @@ mod tests {
         c.play(0);
         assert_eq!(c.play(BTN_CROSS), (BTN_CROSS, false));
         assert_eq!(c.play(BTN_SELECT), (0, true));
+    }
+
+    #[test]
+    fn reconnect_blocks_held_actions_in_glass_and_in_play() {
+        let mut pad = Controller::default();
+        let now = Instant::now();
+        let held = BTN_SELECT | BTN_CROSS;
+        let tilted = Some([255, 128, 128, 0]);
+        assert_eq!(pad.menu(BTN_LEFT, None, now), BTN_LEFT);
+        pad.attached(held, tilted, 3);
+        assert_eq!(pad.menu(held, tilted, now + Duration::from_secs(1)), 0);
+        assert_eq!(pad.menu(0, tilted, now + Duration::from_secs(2)), 0);
+        assert_eq!(pad.menu(0, None, now), 0);
+        assert_eq!(pad.menu(BTN_CROSS, None, now), BTN_CROSS);
+        assert_eq!(pad.menu(BTN_BOTTOM, None, now), BTN_BOTTOM);
+        assert_eq!(pad.menu(BTN_BOTTOM, None, now + Duration::from_secs(2)), 0);
+
+        pad.attached(held, tilted, 0);
+        assert_eq!(pad.play(held), (0, false));
+        assert_eq!(pad.sticks(tilted), Some([128; 4]));
+        assert_eq!(pad.play(held | BTN_START), (BTN_START, false));
+        assert_eq!(pad.play(0), (0, false));
+        assert_eq!(pad.sticks(None), None);
+        assert_eq!(pad.sticks(tilted), tilted);
+        assert_eq!(pad.play(BTN_CROSS), (BTN_CROSS, false));
+        assert_eq!(pad.play(BTN_SELECT), (0, true));
     }
 
     #[test]

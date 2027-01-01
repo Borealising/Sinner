@@ -2,7 +2,11 @@
 
 Sinner is an experimental iPadOS port of [OpenFayth](https://github.com/mugigi/OpenFayth) for Final Fantasy X. The name comes from Sin.
 
-**[Download the 0.0.9 iPad IPA](https://github.com/Borealising/Sinner/releases/download/v0.0.9/Sinner-0.0.9-iPadOS.ipa)** · [Release notes](https://github.com/Borealising/Sinner/releases/tag/v0.0.9) · [SHA-256](https://github.com/Borealising/Sinner/releases/download/v0.0.9/Sinner-0.0.9-iPadOS.ipa.sha256) · [Setup and signing](https://github.com/Borealising/Sinner/blob/v0.0.9/ios/ON_DEVICE.md)
+**[Try 0.0.10 Pre 1 for iPad](https://github.com/Borealising/Sinner/releases/download/v0.0.10-pre.1/Sinner-0.0.10-pre.1-iPadOS.ipa)** · [Release notes](https://github.com/Borealising/Sinner/releases/tag/v0.0.10-pre.1) · [SHA-256](https://github.com/Borealising/Sinner/releases/download/v0.0.10-pre.1/Sinner-0.0.10-pre.1-iPadOS.ipa.sha256) · [Test results](ios/TESTING_DEV.md)
+
+This prerelease lets you resume an interrupted disc import, watch Metal setup, check all saves, transfer a selection of saves and keep separate controller layouts by family. **Quality** replaces the name High Detail. The preset settings are unchanged. [Back up your saves](ios/ON_DEVICE.md#before-updating-or-reinstalling) before testing.
+
+**[Stable 0.0.9 iPad IPA](https://github.com/Borealising/Sinner/releases/download/v0.0.9/Sinner-0.0.9-iPadOS.ipa)** · [Release notes](https://github.com/Borealising/Sinner/releases/tag/v0.0.9) · [SHA-256](https://github.com/Borealising/Sinner/releases/download/v0.0.9/Sinner-0.0.9-iPadOS.ipa.sha256) · [Setup and signing](https://github.com/Borealising/Sinner/blob/v0.0.9/ios/ON_DEVICE.md)
 
 **0.0.9 adds save recovery, graphics presets and automatic controller prompts.** [See how to use them](ios/PLAYING.md) or read the [M2 iPad Pro tests](ios/TESTING_009.md).
 

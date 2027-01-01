@@ -142,10 +142,10 @@ void SinnerSticks(const SinnerController *layout, uint8_t axes[4]) {
 
 // SDL2 GameControllerType values. The active SDL handle is the authority,
 // including when the system has more than one controller paired.
-SinnerPromptFamily SinnerDetectPad(int type, NSString *name, NSString *bottomSymbol) {
+SinnerPromptFamily SinnerKnownFamily(int type, NSString *name) {
     switch (type) {
         case 5: case 11: case 12: case 13: return SinnerSwitch; // Pro / Joy-Con
-        case 1: case 2: case 8: case 9: case 10: return SinnerXbox; // ABXY
+        case 1: case 2: return SinnerXbox;
         case 3: case 4: case 7: return SinnerPlayStation;
     }
     NSString *n=name.lowercaseString;
@@ -154,6 +154,12 @@ SinnerPromptFamily SinnerDetectPad(int type, NSString *name, NSString *bottomSym
     if ([n containsString:@"xbox"]) return SinnerXbox;
     if ([n containsString:@"dualsense"] || [n containsString:@"dualshock"] ||
         [n containsString:@"playstation"]) return SinnerPlayStation;
+    return SinnerAutomatic;
+}
+SinnerPromptFamily SinnerDetectPad(int type, NSString *name, NSString *bottomSymbol) {
+    SinnerPromptFamily known=SinnerKnownFamily(type,name);
+    if (known!=SinnerAutomatic) return known;
+    if (type==8 || type==9 || type==10) return SinnerXbox; // ABXY
     if ([bottomSymbol hasPrefix:@"b."]) return SinnerSwitch;
     if ([bottomSymbol hasPrefix:@"a."]) return SinnerXbox;
     return SinnerPlayStation;
@@ -182,3 +188,84 @@ uint64_t SinnerPromptKey(SinnerController layout) {
     for (NSUInteger i=0;i<10;i++) key|=(uint64_t)SinnerSourceButton(layout,i)<<(4+i*4);
     return key;
 }
+
+// Preserve existing 0.0.9 shared defaults and named layouts. Store separate
+// copies only for recognized families the player explicitly enabled.
+static NSString *familyKey(SinnerPromptFamily family) {
+    return [NSString stringWithFormat:@"SinnerPadFamily1-%u",family];
+}
+@implementation SinnerLayoutDraft {
+    NSUserDefaults *_defaults;
+    NSDictionary *_initial;
+    NSMutableDictionary *_layouts;
+    BOOL _editing;
+}
+- (instancetype)initWithDefaults:(NSUserDefaults *)defaults {
+    if (!(self=[super init])) return nil;
+    _defaults=defaults;
+    _layouts=[NSMutableDictionary dictionary];
+    _family=SinnerAutomatic;
+    NSMutableDictionary *shared=[NSMutableDictionary dictionary];
+    for (NSString *key in SinnerControllerDefaults()) shared[key]=[defaults objectForKey:key];
+    _layouts[@(SinnerAutomatic)]=SinnerControllerPreferences(shared);
+    for (SinnerPromptFamily f=SinnerPlayStation;f<SinnerAutomatic;f++) {
+        NSDictionary *record=[defaults dictionaryForKey:familyKey(f)];
+        NSDictionary *layout=SinnerLayoutSnapshot(record[@"layout"]);
+        if (layout && [@[@YES,@NO] containsObject:record[@"enabled"]])
+            _layouts[@(f)]=@{@"enabled":record[@"enabled"],@"layout":layout};
+    }
+    _initial=_layouts.copy;
+    return self;
+}
+- (NSDictionary *)layoutForFamily:(SinnerPromptFamily)family {
+    if (family<SinnerAutomatic && [_layouts[@(family)][@"enabled"] boolValue])
+        return _layouts[@(family)][@"layout"];
+    return _layouts[@(SinnerAutomatic)];
+}
+- (BOOL)separate {
+    return _family<SinnerAutomatic && [_layouts[@(_family)][@"enabled"] boolValue];
+}
+- (void)stash:(NSDictionary *)values {
+    if (!_editing) return;
+    NSDictionary *settings=SinnerLayoutSnapshot(values);
+    if (!settings) return;
+    if (self.separate) _layouts[@(_family)]=@{@"enabled":@YES,@"layout":settings};
+    else _layouts[@(SinnerAutomatic)]=settings;
+}
+- (void)activate:(SinnerPromptFamily)family values:(NSMutableDictionary *)values {
+    [self stash:values];
+    _family=family<SinnerAutomatic?family:SinnerAutomatic;
+    [values addEntriesFromDictionary:[self layoutForFamily:_family]];
+    _editing=YES;
+}
+- (void)setSeparate:(BOOL)enabled values:(NSMutableDictionary *)values {
+    if (!_editing || _family>=SinnerAutomatic || enabled==self.separate) return;
+    [self stash:values];
+    NSDictionary *settings=_layouts[@(_family)][@"layout"]?:_layouts[@(SinnerAutomatic)];
+    if (!enabled && !_initial[@(_family)] && [settings isEqual:_layouts[@(SinnerAutomatic)]])
+        [_layouts removeObjectForKey:@(_family)];
+    else _layouts[@(_family)]=@{@"enabled":@(enabled),@"layout":settings};
+    [values addEntriesFromDictionary:[self layoutForFamily:_family]];
+}
+- (BOOL)hasChanges:(NSDictionary *)values {
+    [self stash:values];
+    return ![_layouts isEqualToDictionary:_initial];
+}
+- (void)revert:(NSMutableDictionary *)values {
+    _layouts=_initial.mutableCopy;
+    [values addEntriesFromDictionary:[self layoutForFamily:_family]];
+}
+- (void)apply:(NSDictionary *)values {
+    [self stash:values];
+    for (NSNumber *f in _layouts) {
+        NSDictionary *current=_layouts[f], *original=_initial[f];
+        if ([current isEqual:original]) continue;
+        if (f.unsignedCharValue==SinnerAutomatic) {
+            // Persist the validated permutation together, including repairs
+            // to invalid legacy entries which normalized to a default value.
+            for (NSString *key in current) [_defaults setObject:current[key] forKey:key];
+        } else [_defaults setObject:current forKey:familyKey(f.unsignedCharValue)];
+    }
+    _initial=_layouts.copy;
+}
+@end

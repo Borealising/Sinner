@@ -5,6 +5,9 @@ cd "$(dirname "$0")"
 build="$(mktemp -d)"
 trap 'rm -rf "$build"' EXIT
 xcrun --sdk macosx clang -fobjc-arc -Wall -Wextra -Werror -I.. -framework Foundation \
+    ../DiscInstaller.m DiscInstallerTests.m -o "$build/disc"
+"$build/disc" "$build"
+xcrun --sdk macosx clang -fobjc-arc -Wall -Wextra -Werror -I.. -framework Foundation \
     ../SaveLibrary.m SaveLibraryTests.m -o "$build/saves"
 "$build/saves" "$build"
 xcrun --sdk macosx clang -fobjc-arc -Wall -Wextra -Werror -I.. -framework Foundation \

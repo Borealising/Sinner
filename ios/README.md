@@ -6,12 +6,12 @@ For the portable iPad builds, start with [on-device setup](ON_DEVICE.md). That b
 
 ## Local build
 
-Run `ios/tests/run.sh` on macOS for the save library, graphics profiles and controller mapping tests. These checks use temporary fixtures and need no disc, signing identity or connected device.
+Run `ios/tests/run.sh` on macOS for the disc importer, save library, graphics profiles and controller mapping tests. See [development checks](TESTING_DEV.md) for current coverage. These checks use temporary fixtures and need no disc, signing identity or connected device.
 
 Use a new folder on an Apple silicon Mac with Xcode, a signed-in development team, an iPad on iPadOS 17 or later, CMake 3.24 or newer, Python 3.9 or later and rustup. Keep the checkout in a dedicated parent directory. The scripts use sibling directories SDL, sdlbuild and apple. Run the following in that parent directory.
 
 ```sh
-git clone --branch v0.0.9 https://github.com/Borealising/Sinner.git
+git clone --branch v0.0.10-pre.1 https://github.com/Borealising/Sinner.git
 cd Sinner
 rustup toolchain install 1.100.1 --profile minimal --target aarch64-apple-ios
 export RUSTUP_TOOLCHAIN=1.100.1
@@ -36,7 +36,7 @@ The app looks for Documents/game.iso. Choose **Play** on the startup panel. The 
 
 ## Glass pause menu
 
-In 0.0.9 (build 14), the Glass panel handles pause, saves, settings and the graphics test. The game’s own Start button still skips the logos and works in the game. Play and Resume apply pending settings. Revert discards pending edits. Saved profiles and file operations take effect immediately. See [the player guide](PLAYING.md) for save recovery, presets and controller setup.
+In 0.0.10 Pre 1 (build 15), the Glass panel handles pause, saves, settings and the graphics test. The game’s own Start button still skips the logos and works in the game. Play and Resume apply pending settings. Revert discards pending edits. Saved profiles and file operations take effect immediately. See [the player guide](PLAYING.md) for save recovery, presets and controller setup.
 
 - **Touch** · Tap near the top center to show the pause icon, then tap the icon. It hides after three seconds. This works when the rest of the touch controls are hidden.
 - **Controller** · Press **Select** to open Glass or resume. Use **−** on a Switch controller, **View** on Xbox or **Back** on older controllers. During play, **B** keeps its in-game action. In Glass, Select cancels a confirmation or applies a valid draft in the shortcut editor.

@@ -901,7 +901,21 @@ fn open_data(gl: bool, handles: Option<(RawDisplayHandle, RawWindowHandle)>) -> 
     Ok((engine_value, screen))
 }
 
+// The render worker can start before UIKit presents the first sheet.
+// Report real work boundaries. Drivers can take very different amounts of
+// time at each step, so these are completed groups, not a time estimate.
+#[cfg(target_os = "ios")]
+fn shader_step(completed: u32, title: &'static std::ffi::CStr) {
+    extern "C" {
+        fn of_shader_step(completed: u32, total: u32, title: *const std::ffi::c_char);
+    }
+    // SAFETY: the title is a static C string and the bridge queues UIKit work.
+    unsafe { of_shader_step(completed, 6, title.as_ptr()); }
+}
+
 fn loop_value(received: mpsc::Receiver<Request>, window: Option<Display>, progress: &Progress) -> Result<(), String> {
+    #[cfg(target_os = "ios")]
+    shader_step(0, c"Opening Metal");
     let path_value = std::env::var("FFX_ISO").map_err(|_| "FFX_ISO absent")?;
     let mut iso = ffx_assets::iso::Iso::open_data(std::path::Path::new(&path_value)).map_err(|e| e.to_string())?;
     #[cfg(any(target_os = "linux", target_os = "android"))]
@@ -935,6 +949,8 @@ fn loop_value(received: mpsc::Receiver<Request>, window: Option<Display>, progre
         if n < 10 { eprintln!("ENGINE GPU ERROR: {e}"); }
         if n >= 300 || matches!(e, wgpu::Error::OutOfMemory { .. }) { panic!("graphics card: {e}"); }
     }));
+    #[cfg(target_os = "ios")]
+    shader_step(1, c"Preparing scenery");
     let start = Choice { aniso: 1, hd: false, wide_value: false, ..settings::choice() };
     let allocate = |size: [u32; 2]| engine_value.try_target(size, || InternalTarget::aux_dimensions(&engine_value, size[0], size[1]));
     let mut targets = resolution::Targets::default();
@@ -957,6 +973,8 @@ fn loop_value(received: mpsc::Receiver<Request>, window: Option<Display>, progre
     let (mut plan_sphere_grid, mut memory_sphere_grid) = (None::<SphereGrid>, None::<Vec<u8>>);
     let (mut spells_layer, mut textures_sorts) = (Effects::new_value(&engine_value), None::<Textures>);
     // Everything is created in advance: a shader prepared in the middle of a fight makes pictures jump on small machines.
+    #[cfg(target_os = "ios")]
+    shader_step(2, c"Lighting and effects");
     let depart_shaders = std::time::Instant::now();
     let mut gradients = Some(color_ramps::Ramps::new_item(&engine_value));
     let mut compositions = Some(compose::Compositions::new_item(&engine_value));
@@ -966,6 +984,8 @@ fn loop_value(received: mpsc::Receiver<Request>, window: Option<Display>, progre
     engine_value.image_with_depth(&scene.view_value, &scene.depth_value, |p| spells_layer.prime(&engine_value, p));
     if let Some(h) = &mut halos_layer { h.prime(&engine_value, &scene.view_value, &scene.depth_value); }
     let mut mist_layer = Effects::new_value(&engine_value);
+    #[cfg(target_os = "ios")]
+    shader_step(3, c"Characters, menus and shadows");
     let mut characters_value = CharacterGpu::new_value(&engine_value);
     let mut backgrounds = (Interface::with_depth(&engine_value), 0);
     let mut texts = (Interface::new_data(&engine_value), 0);
@@ -975,6 +995,7 @@ fn loop_value(received: mpsc::Receiver<Request>, window: Option<Display>, progre
     let mut shadows_value = (cfg!(target_os = "ios") && supports_shadows).then(create_shadows);
     #[cfg(target_os = "ios")]
     {
+        shader_step(4, c"Upscaling, movies and Sphere Grid");
         filters.prepare_fsr(&engine_value);
         post.prepare_fsr(&engine_value);
         VideoLayer::prepare(&engine_value);
@@ -982,6 +1003,8 @@ fn loop_value(received: mpsc::Receiver<Request>, window: Option<Display>, progre
     }
     eprintln!("ENGINE shader preparation took {} ms", depart_shaders.elapsed().as_millis());
     let mut video: Option<(u32, Option<(Video, VideoLayer, i64)>)> = None;
+    #[cfg(target_os = "ios")]
+    shader_step(5, c"Loading shared effects");
     let common_value = iso.read_data(effects::COMMON_EFFECTS_FILE).map_err(|e| e.to_string())?;
     let mut current_value: Option<(u32, Option<Scene>)> = None;
     let mut advance_value = Advance::launch(&path_value, &iso.inputs, common_value.to_vec());

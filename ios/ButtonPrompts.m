@@ -10,10 +10,13 @@ extern const char *SDL_GameControllerGetAppleSFSymbolsNameForAxis(void *,int);
 static BOOL connected;
 static int padType;
 static SinnerPromptFamily family;
+static SinnerPromptFamily identified=SinnerAutomatic;
+SinnerPromptFamily SinnerAttachedFamily(void) { return identified; }
 static NSMutableDictionary<NSNumber *,NSString *> *symbols;
 void SinnerAttachPrompts(void *gamepad) {
     connected=gamepad!=NULL;
     family=SinnerPlayStation;
+    identified=SinnerAutomatic;
     padType=0;
     symbols=nil;
     if (!connected) return;
@@ -26,7 +29,9 @@ void SinnerAttachPrompts(void *gamepad) {
     }
     const char *name=SDL_GameControllerName(gamepad);
     padType=SDL_GameControllerGetType(gamepad);
-    family=SinnerDetectPad(padType,name?[NSString stringWithUTF8String:name]:nil,symbols[@8]);
+    NSString *controllerName=name?[NSString stringWithUTF8String:name]:nil;
+    identified=SinnerKnownFamily(padType,controllerName);
+    family=SinnerDetectPad(padType,controllerName,symbols[@8]);
 }
 SinnerController SinnerPromptLayout(SinnerController settings) {
     return SinnerResolveLayout(settings,connected,family);

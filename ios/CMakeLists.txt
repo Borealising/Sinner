@@ -2,15 +2,15 @@ cmake_minimum_required(VERSION 3.24)
 project(OpenFayth LANGUAGES C OBJC)
 set(SINNER_UI
     Options.m GlassFocus.m Touch.m Spatial.m
-    SaveLibrary.m SavePanels.m GraphicsProfiles.m GraphicsPanels.m
+    SaveLibrary.m SavePanels.m SaveTransfers.m GraphicsProfiles.m GraphicsPanels.m
     ButtonPrompts.m ControllerLayout.m ControllerPanels.m ProfilePanels.m)
 add_executable(OpenFayth MACOSX_BUNDLE main.m ${SINNER_UI})
 option(SINNER_PORTABLE "Game-free iPad importer and PAL interpreter" OFF)
 set(PLAYER_DISPLAY_NAME "OpenFayth")
 if(SINNER_PORTABLE)
  set(PLAYER_DISPLAY_NAME "Sinner")
- target_sources(OpenFayth PRIVATE DiscImport.m)
- set_source_files_properties(DiscImport.m PROPERTIES COMPILE_FLAGS "-fobjc-arc")
+ target_sources(OpenFayth PRIVATE DiscImport.m DiscInstaller.m)
+ set_source_files_properties(DiscImport.m DiscInstaller.m PROPERTIES COMPILE_FLAGS "-fobjc-arc")
  target_compile_definitions(OpenFayth PRIVATE SINNER_PORTABLE=1)
 endif()
 set_source_files_properties(${SINNER_UI} PROPERTIES COMPILE_FLAGS "-fobjc-arc")

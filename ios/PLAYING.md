@@ -1,4 +1,6 @@
-# Playing on iPad with Sinner 0.0.9
+# Playing on iPad with Sinner
+
+The stable download is [0.0.9](https://github.com/Borealising/Sinner/releases/tag/v0.0.9). Sections marked **development build** apply to [0.0.10 Pre 1, build 15](https://github.com/Borealising/Sinner/releases/tag/v0.0.10-pre.1). See the [testing notes](TESTING_DEV.md) for verified results and remaining checks.
 
 After [setup](ON_DEVICE.md), start with **Graphics Presets → Balanced** and leave **Gameplay → Fast-forward** off. Pick **Play** to apply the settings. Press Start at the logos.
 
@@ -11,13 +13,19 @@ Press **Select** to open Glass. On Switch use **−**. On Xbox use **View**. On 
 | I want to… | In Glass |
 | --- | --- |
 | Save right now | Pause and choose **Quick Save**. Wait for the saved-slot message before closing the app. |
-| Pick up where I left off | Choose **Continue Latest Quick Save** before Play. Check the slot and confirm. If the newest file fails, open **Quick Load** and choose an earlier save. |
+| Pick up where I left off | Choose **Continue Latest Quick Save** before Play. Check the slot and confirm. In 0.0.9, open **Quick Load** to choose an earlier save if the newest file fails. |
 | Mark a point to revisit | Open **Quick Load → •••**. Choose **Edit Label**, **Add to Favorites** or **Lock Quick Save**. A lock blocks replacement and removal in Glass. It still allows loading and copying. |
 | Play a different route | Choose **Duplicate to New Slot**. The duplicate starts unlocked. |
 | Undo a replacement or removal | Open **Quick Load → Recovery**, choose the earlier copy, then **Restore to New Slot**. Recovery retains the copy until you delete it permanently. |
 | Go back to the title | **Restart Game** returns to the opening logos. Unsaved progress is lost after confirmation. |
 
 **Quick Load** offers Newest, Oldest, Slot and Favorites. **Show More Saves** reveals older entries. Use **Check File** to verify the file layout and any embedded checksum. Sinner writes a checksum into new iPad snapshots. A legacy snapshot can pass structural checks despite damage inside a block. Only use trusted saves from the same edition. FFX Recomp snapshots are incompatible.
+
+### Checking saves in the development build
+
+Select **Check All Saves** in **Quick Load** or **Memory Card & Backups**. The report covers live quick saves, recovery copies, the current card and card backups. Entries that need review appear first. A checksum checks the saved bytes. A layout check only covers structure and expected sizes. Neither guarantees that the game will resume correctly. You can stop between files with **Cancel Check**, Back or Select.
+
+**Continue Latest Quick Save** on the startup panel checks the newest slot first. If it fails, Sinner offers the first earlier slot that passes. Check the number and date before confirming. Nothing loads automatically. Choosing a specific slot in **Quick Load** still checks only that slot.
 
 ### Memory cards
 
@@ -38,15 +46,24 @@ To recover after a mistake, reopen Sinner and stop at the startup panel. Select 
 
 Choose a destination outside the Sinner folder. Deleting Sinner can also delete its internal backups. To preserve all local metadata, copy **memcard0**, **states** and **Card Backups** in Files while the app is closed. Keep snapshots and logs private.
 
+### Moving several saves in the development build
+
+1. In **Quick Load** or **Memory Card & Backups**, choose **Export Saves to Files**. Select the **Current Memory Card**, quick saves or both. **All**, **Favorites** and **None** affect only the quick saves. You can also select individual slots.
+2. Choose **Export Selected to Files**. Allow storage for the copies. If any selected file fails, review it and try again with the files you want. Files opens after Sinner checks the entire selection.
+3. Choose a folder outside Sinner. Check the destination before removing the app. The card is one `.sinnercard` file. Each quick save is a separate `.ffxsnap`. Labels, locks, favorites and previews stay on the source device.
+4. On the destination, **Import Quick Saves** accepts multiple snapshots. Each readable file gets a new slot. **Stop After This File** keeps finished imports. The summary counts imported, failed and skipped files. Select the card separately with **Import Card Backup** and review it before restoring.
+
 ## Graphics presets
 
 | Preset | Render setting | Target | Detailed models | Other changes |
 | --- | --- | --- | --- | --- |
 | Battery Saver | 1× | 30 fps | Off | Original texture filtering |
 | Balanced | 2× | 60 fps | On | 4× anisotropic filtering |
-| High Detail | 1080p | 60 fps | On | Realistic shadows and 8× filtering |
 | Adaptive | Up to 1080p | 60 fps | On | Auto resolution and FSR 1 |
+| Quality (High Detail in 0.0.9) | 1080p | 60 fps | On | Realistic shadows and 8× filtering |
 | High Refresh | 2× | 120 or 90 fps | On | Requires a display reporting at least 90 Hz |
+
+In the **development build**, preset subtitles start with the target frame rate and render size. Standard and expanded framing choices sit together under each aspect ratio. The same presets still apply the same settings.
 
 Presets leave your framing, text, language, input and game speed alone. **Framing** offers original 4:3 and two views each for 16:10 and 16:9. Expanded views show more above and below. Some scripted shots can reveal gaps. Save up to three setups under **My profiles**. **Revert Graphics Edits** restores the graphics you had when you opened Glass.
 
@@ -67,6 +84,10 @@ Leave **Controls & Display → Controller Settings → Button prompts** on **Aut
 | Step through turns in battle | R1 / R2 | R / ZR | RB / RT | R1 / R2 |
 
 Use an on-screen game button or the touch stick to return to the original PS2 prompts. Press a controller button or move a stick to switch back. Disconnecting the controller also restores the original icons. The touchscreen keeps the PS2 layout. Printed text, videos and some scene-specific artwork can still show the original directions. For the game's own Select command, use touch Select or the space bar.
+
+In the **development build**, connect a recognized controller and open **Controller Settings**. Turn on **Separate Switch layout**, **Separate Xbox layout** or **Separate PlayStation layout** before making changes. The first time, Sinner starts with a copy of your shared layout. **Play** or **Resume** saves your changes. Connecting a different controller while editing keeps each draft. **Revert** discards the pending changes for all families.
+
+Controllers in the same family use the same separate settings. Turn the switch off to use shared settings again. Turning it back on restores that family’s settings. Unrecognized controllers use the shared layout. Choosing button prompts manually only changes the artwork. Release held controls after reconnecting.
 
 **Remap Gameplay Buttons** changes what the game receives. Assigning a button swaps it with the previous owner. The icons and shortcuts follow the swap. Select, Start and the D-pad remain reserved. Glass has a separate confirm setting.
 

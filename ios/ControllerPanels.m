@@ -132,7 +132,27 @@ static UILabel *readout(UIStackView *s, NSString *key) {
 - (void)renderController {
     self.controllerPage=YES;
     __weak typeof(self) owner=self;
-    UIStackView *s=[self card:@"Gamepad"];
+    SinnerPromptFamily family=self.layouts.family;
+    NSString *familyName=SinnerPromptStyleName(family);
+    BOOL separate=self.layouts.separate;
+    NSString *heading=separate?[familyName stringByAppendingString:@" layout"]:@"Shared layout";
+    UIStackView *s=[self card:heading];
+    if (family!=SinnerAutomatic) {
+        UISwitch *toggle=[UISwitch new];
+        toggle.on=separate;
+        toggle.accessibilityIdentifier=@"separateLayout";
+        toggle.accessibilityLabel=[NSString stringWithFormat:@"Separate %@ layout",familyName];
+        [toggle addAction:[UIAction actionWithHandler:^(UIAction *action){
+            if (owner.layouts.family!=family) return;
+            [owner.layouts setSeparate:[(UISwitch *)action.sender isOn] values:owner.values];
+            [owner render];
+        }] forControlEvents:UIControlEventValueChanged];
+        [self row:toggle.accessibilityLabel control:toggle in:s];
+        [self note:separate?[NSString stringWithFormat:@"These settings follow %@ controllers automatically. Turn this off to use the shared layout and keep your separate one for later.",familyName]:
+            @"Changes here apply to every controller using the shared layout. Enable a separate layout to personalize this family. Play or Resume saves your changes." in:s];
+    } else {
+        [self note:@"Connect a recognized Switch, Xbox or PlayStation controller to keep separate settings for that family. Other controllers use this shared layout." in:s];
+    }
     [s addArrangedSubview:SinnerAction(@"Test Controller",@"gamecontroller",@"testController",YES,^{ [owner inputTest]; })];
     [s addArrangedSubview:SinnerAction(@"Remap Gameplay Buttons",@"arrow.left.arrow.right",@"remapButtons",NO,^{
         [owner showPanel:@"Remap Buttons" content:^(FaythOptions *page){ [page renderAssignments]; }];
@@ -184,8 +204,13 @@ static UILabel *readout(UIStackView *s, NSString *key) {
     [self menu:@"padRepeat" title:@"Direction repeat" values:@[@0,@1,@2,@3] labels:@[@"Standard",@"Slow",@"Fast",@"Off"] in:s];
     [self note:@"The other face button goes back. These changes apply the next time you open Glass. Only direction inputs repeat." in:s];
     [s addArrangedSubview:SinnerAction(@"Reset Controller Settings",@"arrow.uturn.backward",@"resetController",NO,^{
-        [owner confirm:@"Reset controller settings?" message:@"Return the gamepad layout, sticks, triggers, vibration, disconnect behavior and Glass navigation to their defaults. Your game shortcuts and touch settings stay unchanged."
+        [owner confirm:[NSString stringWithFormat:@"Reset %@?",heading] message:@"Reset the buttons, sticks, triggers, vibration, disconnect behavior and Glass navigation for this layout. Other layouts, shortcuts and touch settings stay unchanged."
              action:@"Reset Controller" perform:^{
+                 if (owner.layouts.family!=family || owner.layouts.separate!=separate) {
+                     [owner.navigationController popToViewController:owner animated:NO];
+                     [owner notice:@"Controller changed" message:@"Reopen the reset prompt to reset the active layout."];
+                     return;
+                 }
                  [owner.values addEntriesFromDictionary:SinnerControllerDefaults()];
                  [owner.navigationController popToViewController:owner animated:NO];
                  [owner render];

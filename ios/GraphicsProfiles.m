@@ -34,18 +34,18 @@ NSArray<NSDictionary *> *SinnerPresets(NSInteger hz) {
     return @[
         preset(@"Battery Saver",@"leaf",@"battery",@416,@30,@1,NO,NO,NO),
         preset(@"Balanced",@"scale.3d",@"balanced",@832,@60,@4,YES,NO,NO),
-        preset(@"High Detail",@"sparkles",@"detail",@1080,@60,@8,YES,YES,NO),
         preset(@"Adaptive",@"gauge.with.dots.needle.50percent",@"adaptive",@1080,@60,@4,YES,NO,YES),
+        preset(@"Quality",@"sparkles",@"detail",@1080,@60,@8,YES,YES,NO),
         preset(@"High Refresh",@"speedometer",@"fast",@832,fast,@2,YES,NO,NO)
     ];
 }
 NSArray<NSDictionary *> *SinnerFraming(void) {
     return @[
-        @{@"title":@"Original 4:3", @"values":@{@"widescreen":@0,@"wide_ten":@0,@"expand_y":@0}},
-        @{@"title":@"16:10 · Expanded vertically", @"values":@{@"widescreen":@1,@"wide_ten":@1,@"expand_y":@1}},
-        @{@"title":@"16:9 · Expanded vertically", @"values":@{@"widescreen":@1,@"wide_ten":@0,@"expand_y":@1}},
+        @{@"title":@"4:3 · Original", @"values":@{@"widescreen":@0,@"wide_ten":@0,@"expand_y":@0}},
         @{@"title":@"16:10 · Standard", @"values":@{@"widescreen":@1,@"wide_ten":@1,@"expand_y":@0}},
+        @{@"title":@"16:10 · Expanded", @"values":@{@"widescreen":@1,@"wide_ten":@1,@"expand_y":@1}},
         @{@"title":@"16:9 · Standard", @"values":@{@"widescreen":@1,@"wide_ten":@0,@"expand_y":@0}},
+        @{@"title":@"16:9 · Expanded", @"values":@{@"widescreen":@1,@"wide_ten":@0,@"expand_y":@1}},
     ];
 }
 static BOOL valid(NSString *key, id value) {
@@ -76,12 +76,23 @@ BOOL SinnerApplyGraphics(NSMutableDictionary *draft, NSDictionary *changes, BOOL
     [draft setDictionary:result];
     return YES;
 }
-NSString *SinnerGraphicsSummary(NSDictionary *v) {
+NSString *SinnerGraphicsTarget(NSDictionary *v) {
     NSInteger h=[v[@"resolution"] integerValue],fps=[v[@"frame_rate"] integerValue];
     NSString *height=h==416?@"1×":h==832?@"2×":[NSString stringWithFormat:@"%ldp",(long)h];
     NSString *rate=fps==0?@"Original":fps==1000?@"Unlimited":[NSString stringWithFormat:@"%ld fps",(long)fps];
-    NSMutableArray *parts=[NSMutableArray arrayWithObjects:height,rate,nil];
-    if ([v[@"autoScale"] boolValue] && h!=416 && h!=832) [parts addObject:@"Auto"];
+    if ([v[@"autoScale"] boolValue] && h!=416 && h!=832) height=[@"Up to " stringByAppendingString:height];
+    return [NSString stringWithFormat:@"%@  ·  %@",rate,height];
+}
+// Keep the option list short. The Current section shows all active effects.
+NSString *SinnerPresetSubtitle(NSDictionary *preset) {
+    if (![preset[@"enabled"] boolValue]) return @"90–120 fps  ·  Requires a 90 Hz or faster display";
+    NSDictionary *v=preset[@"values"];
+    NSString *detail=[v[@"shadows"] boolValue]?@"Realistic shadows":[v[@"fsr"] boolValue]?@"FSR 1":
+        [v[@"mod_detailed"] boolValue]?@"Detailed models":@"Standard models";
+    return [NSString stringWithFormat:@"%@  ·  %@",SinnerGraphicsTarget(v),detail];
+}
+NSString *SinnerGraphicsSummary(NSDictionary *v) {
+    NSMutableArray *parts=[NSMutableArray arrayWithObject:SinnerGraphicsTarget(v)];
     if ([v[@"fsr"] boolValue]) [parts addObject:@"FSR 1"];
     else if ([v[@"displayFilter"] intValue]==5) [parts addObject:@"MetalFX"];
     if ([v[@"mod_detailed"] boolValue]) [parts addObject:@"Detailed models"];

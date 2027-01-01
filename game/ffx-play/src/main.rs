@@ -539,6 +539,7 @@ impl Sdl {
             #[cfg(target_os = "ios")]
             {
                 self.motors = glass::Motors::default();
+                self.glass = glass::Controller::default();
                 self.pad_announced = false;
                 unsafe { of_active_gamepad(std::ptr::null_mut()); }
             }
@@ -551,7 +552,9 @@ impl Sdl {
             if self.gc.is_null() { return 0; }
         }
         #[cfg(target_os = "ios")]
-        if !self.pad_announced {
+        let attached = !self.pad_announced;
+        #[cfg(target_os = "ios")]
+        if attached {
             // Query the attached device once. The UIKit side copies display
             // information synchronously and never retains the SDL handle.
             self.pad_announced = true;
@@ -615,6 +618,12 @@ impl Sdl {
             if (self.f_gc_axis)(self.gc, GC_AXIS_TRIGGERRIGHT) > threshold {
                 m |= BTN_R2;
             }
+        }
+        #[cfg(target_os = "ios")]
+        if attached {
+            extern "C" { fn of_menu_repeat() -> u8; }
+            let axes = self.external_sticks();
+            self.glass.attached(m, axes, unsafe { of_menu_repeat() });
         }
         m
     }

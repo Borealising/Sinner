@@ -1,7 +1,97 @@
 #import "ControllerLayout.h"
 
+// Exercise real preference serialization without using any player's domain.
+static void testLayouts(void) {
+    NSString *suite=[@"dev.sinner.tests." stringByAppendingString:NSUUID.UUID.UUIDString];
+    NSUserDefaults *defaults=[[NSUserDefaults alloc] initWithSuiteName:suite];
+    [defaults setObject:@18 forKey:@"padDeadZone"]; // upgrade from shared 0.0.9 settings
+    [defaults setObject:@1 forKey:@"padMenuEast"];
+    [defaults setObject:SinnerControllerDefaults() forKey:@"SinnerControllerProfile1-1"];
+    NSMutableDictionary *values=[@{@"hideGamepad":@1,@"shortcut_quick_load":@123,@"autoScale":@0} mutableCopy];
+    SinnerLayoutDraft *session=[[SinnerLayoutDraft alloc] initWithDefaults:defaults];
+    [session activate:SinnerSwitch values:values];
+    assert(!session.separate && [values[@"padDeadZone"] isEqual:@18]);
+    assert(![session hasChanges:values]);
+    [session setSeparate:YES values:values];
+    [session setSeparate:NO values:values];
+    assert(![session hasChanges:values]);
+    [session setSeparate:YES values:values];
+    assert(session.separate && [values[@"padMenuEast"] isEqual:@1]);
+    values[@"padDeadZone"]=@35;
+    values[@"padMenuEast"]=@0;
+    values[@"padVibration"]=@25;
+    values[@"padDisconnect"]=@0;
+    assert(SinnerAssign(values,@"padTo8",@7));
+    NSDictionary *nintendo=SinnerLayoutSnapshot(values);
+    [session activate:SinnerAutomatic values:values];
+    assert(!session.separate && [values[@"padTo8"] isEqual:@8]);
+    [session setSeparate:YES values:values];
+    assert(!session.separate);
+    [session activate:SinnerXbox values:values];
+    assert([values[@"padDeadZone"] isEqual:@18] && [values[@"padMenuEast"] isEqual:@1]);
+    [session setSeparate:YES values:values];
+    values[@"padRepeat"]=@3;
+    values[@"padTrigger"]=@50;
+    NSDictionary *xbox=SinnerLayoutSnapshot(values);
+    [session activate:SinnerPlayStation values:values];
+    assert(!session.separate && [values[@"padRepeat"] isEqual:@0]);
+    values[@"padResponse"]=@1;
+    [session activate:SinnerSwitch values:values];
+    assert(session.separate && [SinnerLayoutSnapshot(values) isEqual:nintendo]);
+    assert([session hasChanges:values]);
+    assert(![defaults objectForKey:@"SinnerPadFamily1-1"] && ![defaults objectForKey:@"padResponse"]);
+    [session revert:values];
+    assert(!session.separate && ![session hasChanges:values]);
+    assert([values[@"padDeadZone"] isEqual:@18] && [values[@"padMenuEast"] isEqual:@1]);
+    [session setSeparate:YES values:values];
+    [values addEntriesFromDictionary:nintendo];
+    [session activate:SinnerXbox values:values];
+    [session setSeparate:YES values:values];
+    [values addEntriesFromDictionary:xbox];
+    [session activate:SinnerAutomatic values:values];
+    values[@"padResponse"]=@1;
+    [session apply:values];
+    assert(![session hasChanges:values]);
+    session=[[SinnerLayoutDraft alloc] initWithDefaults:defaults];
+    assert([[session layoutForFamily:SinnerXbox] isEqual:xbox]);
+    assert([[session layoutForFamily:SinnerSwitch] isEqual:nintendo]);
+    assert([[session layoutForFamily:SinnerPlayStation][@"padResponse"] isEqual:@1]);
+    assert([[session layoutForFamily:SinnerAutomatic][@"padDeadZone"] isEqual:@18]);
+    assert([values[@"hideGamepad"] isEqual:@1] && [values[@"shortcut_quick_load"] isEqual:@123]);
+    assert(![defaults objectForKey:@"hideGamepad"] && ![defaults objectForKey:@"shortcut_quick_load"]);
+    assert([[defaults dictionaryForKey:@"SinnerControllerProfile1-1"] isEqual:SinnerControllerDefaults()]);
+    [session activate:SinnerSwitch values:values];
+    [session setSeparate:NO values:values];
+    [session apply:values];
+    session=[[SinnerLayoutDraft alloc] initWithDefaults:defaults];
+    [session activate:SinnerSwitch values:values];
+    assert(!session.separate && [values[@"padDeadZone"] isEqual:@18]);
+    [session setSeparate:YES values:values];
+    assert([SinnerLayoutSnapshot(values) isEqual:nintendo]);
+    [defaults setObject:@{@"enabled":@YES,@"layout":@{@"padTo8":@0}} forKey:@"SinnerPadFamily1-1"];
+    session=[[SinnerLayoutDraft alloc] initWithDefaults:defaults];
+    [session activate:SinnerSwitch values:values];
+    assert(!session.separate && [values[@"padTo8"] isEqual:@8] && [values[@"padDeadZone"] isEqual:@18]);
+    [defaults setObject:@1 forKey:@"padTo0"]; // invalid legacy permutation
+    session=[[SinnerLayoutDraft alloc] initWithDefaults:defaults];
+    [session activate:SinnerAutomatic values:values];
+    assert(SinnerAssign(values,@"padTo8",@7));
+    [session apply:values];
+    session=[[SinnerLayoutDraft alloc] initWithDefaults:defaults];
+    assert([[session layoutForFamily:SinnerAutomatic][@"padTo8"] isEqual:@7]);
+    assert([[session layoutForFamily:SinnerAutomatic][@"padTo0"] isEqual:@0]);
+    [defaults removePersistentDomainForName:suite];
+    assert(SinnerKnownFamily(0,nil)==SinnerAutomatic);
+    assert(SinnerKnownFamily(8,@"Generic Controller")==SinnerAutomatic);
+    assert(SinnerKnownFamily(0,@"Xbox Wireless Controller")==SinnerXbox);
+    assert(SinnerKnownFamily(0,@"Nintendo Switch Pro Controller")==SinnerSwitch);
+    assert(SinnerKnownFamily(0,@"DualSense Wireless Controller")==SinnerPlayStation);
+    puts("Automatic layouts: family switching, drafts, persistence, opt-out, shared fallback and revert passed.");
+}
+
 int main(void) {
     @autoreleasepool {
+        testLayouts();
         NSMutableDictionary *draft=SinnerControllerDefaults().mutableCopy;
         SinnerController standard=SinnerLayout(draft);
         assert(standard.deadZone==4000 && standard.trigger==8192 && !standard.eastConfirm);

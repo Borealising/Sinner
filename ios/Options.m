@@ -72,11 +72,14 @@ static void checkRelease(void) {
 #endif
 #if SINNER_PORTABLE
 static __weak UILabel *launchStatus;
+static __weak UIProgressView *launchProgress;
+static NSString *shaderStep;
+static float shaderProgress;
 static __weak UIButton *playButton, *quickButton, *continueButton;
 static enum { Preparing, Prepared, GraphicsWarning, GraphicsFailed } launchState;
 static NSString *buildStatus(void) {
     switch (launchState) {
-        case Preparing: return @"English PAL  ·  Preparing Metal shaders…";
+        case Preparing: return shaderStep ?: @"English PAL  ·  Preparing Metal shaders…";
         case Prepared: return of_resolution_fallback()?@"English PAL  ·  Ready with graphics reduced to 1×":@"English PAL  ·  Game and Metal shaders ready";
         case GraphicsWarning: return @"Metal reported a setup error. Check session.log in Files if graphics look wrong.";
         case GraphicsFailed: return @"Graphics setup failed. Close and reopen Sinner. Details are in session.log in Files.";
@@ -87,12 +90,27 @@ static BOOL canStart(void) {
 }
 static void updateLaunchActions(void) {
     launchStatus.text = buildStatus();
+    launchProgress.progress = shaderProgress;
+    launchProgress.hidden = launchState != Preparing;
     playButton.enabled = quickButton.enabled = continueButton.enabled = canStart();
     refreshFocus();
 }
 #endif
 
 // The startup sheet may open before or after the renderer reports its result.
+void of_shader_step(uint32_t completed, uint32_t total, const char *title) {
+#if SINNER_PORTABLE
+    if (!total || completed >= total || !title) return;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (launchState != Preparing) return;
+        shaderStep = [NSString stringWithFormat:@"Metal  ·  %u of %u  ·  %@…", completed+1, total, @(title)];
+        shaderProgress = (float)completed/total;
+        launchStatus.text = shaderStep;
+        launchProgress.progress = shaderProgress;
+    });
+#endif
+}
+
 void of_shaders_prepared(uint32_t errors) {
 #if SINNER_PORTABLE
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -128,7 +146,7 @@ static UIButtonConfiguration *style(BOOL primary) {
 }
 static UIButton *button(NSString *title,NSString *symbol,BOOL primary,void(^handler)(void)) {
     UIButtonConfiguration *c=style(primary);
-    c.title=title; c.image=[UIImage systemImageNamed:symbol];
+    c.title=title; if (symbol) c.image=[UIImage systemImageNamed:symbol];
     UIButton *b=[UIButton buttonWithConfiguration:c primaryAction:[UIAction actionWithHandler:^(UIAction *a){handler();}]];
     b.accessibilityIdentifier=title;
     [b.heightAnchor constraintGreaterThanOrEqualToConstant:46].active=YES;
@@ -186,7 +204,7 @@ uint8_t of_sync_policy(void) { return atomic_load(&requestedSync); }
 void of_active_sync(uint8_t mode) { atomic_store(&activeSync,mode); }
 extern bool of_spatial_available(void);
 static NSArray *deviceKeys(void) {
-    return [@[@"hideButtons",@"padOpacity",@"showSticks",@"hapticTouch",@"hideGamepad",@"hideKeyboard",@"autoScale",@"displayFilter",@"displaySync",@"retinaOutput",@"nativeText",@"extraAudioBuffer",@"checkSinnerReleases",@"autoCardBackup"] arrayByAddingObjectsFromArray:SinnerControllerDefaults().allKeys];
+    return @[@"hideButtons",@"padOpacity",@"showSticks",@"hapticTouch",@"hideGamepad",@"hideKeyboard",@"autoScale",@"displayFilter",@"displaySync",@"retinaOutput",@"nativeText",@"extraAudioBuffer",@"checkSinnerReleases",@"autoCardBackup"];
 }
 static BOOL automatic,retinaOutput;
 // SDL installs the Metal view as the window's root. Its frame can still be
@@ -359,11 +377,9 @@ void of_controller_sample(uint16_t raw,const int16_t *axes) {
     FaythOptions *page=(FaythOptions *)sheet.topViewController;
     [page.meter sample:raw axes:axes];
 }
-static NSDictionary *controllerPreferences(void) {
-    NSUserDefaults *defaults=NSUserDefaults.standardUserDefaults;
-    NSMutableDictionary *saved=[NSMutableDictionary dictionary];
-    for (NSString *key in SinnerControllerDefaults()) saved[key]=[defaults objectForKey:key];
-    return SinnerControllerPreferences(saved);
+static void loadActiveLayout(void) {
+    SinnerLayoutDraft *saved=[[SinnerLayoutDraft alloc] initWithDefaults:NSUserDefaults.standardUserDefaults];
+    controllerLayout=SinnerLayout([saved layoutForFamily:SinnerAttachedFamily()]);
 }
 static void updatePadVisibility(void) {
     NSUserDefaults *d=NSUserDefaults.standardUserDefaults;
@@ -375,18 +391,21 @@ static void updatePadVisibility(void) {
 }
 // Only hide touch controls once the game has actually opened a controller.
 void of_active_gamepad(void *handle) {
-    BOOL lost=gamepadAvailable && !handle;
+    BOOL pause=gamepadAvailable && !handle && playing && controllerLayout.pauseOnDisconnect;
     gamepadAvailable=handle!=NULL;
     lastButtons=0;
     stickActive=touchPrompts=NO;
     SinnerAttachPrompts(handle);
+    loadActiveLayout();
     publishPrompts();
     updatePadVisibility();
-    if (lost && playing && controllerLayout.pauseOnDisconnect) of_pause();
+    if (pause) of_pause();
     [UIMenuSystem.mainSystem setNeedsRebuild];
     // Rebuild only pages that refer to a physical controller. File
     // operations, text entry and confirmation pages keep their state.
     FaythOptions *page=(FaythOptions *)sheet.topViewController;
+    page.pendingVibration=0;
+    [page.layouts activate:SinnerAttachedFamily() values:page.values];
     if (page.isViewLoaded && (page.page==2 || page.page==5 || page.page==7 || page.controllerPage))
         [page render];
     refreshFocus();
@@ -394,7 +413,7 @@ void of_active_gamepad(void *handle) {
 static void padPrefs(void) {
     NSUserDefaults *d=NSUserDefaults.standardUserDefaults;
     updatePadVisibility();
-    controllerLayout=SinnerLayout(controllerPreferences());
+    loadActiveLayout();
     publishPrompts();
     of_pad_settings([d boolForKey:@"showSticks"],[d boolForKey:@"hapticTouch"]);
     NSInteger sync=[d integerForKey:@"displaySync"];
@@ -444,7 +463,11 @@ static void refreshFocus(void) {
     [page.focus refresh:showFocus()];
 }
 void of_pad_command(uint16_t pressed) {
-    if (!sheetReady || measuring || SinnerStorageBusy() || result || sheet.transitionCoordinator ||
+    if (SinnerStorageBusy()) {
+        if (SinnerMenuButtons(&controllerLayout,pressed) & (PadCircle|PadSelect)) SinnerCancelSaveJob();
+        return;
+    }
+    if (!sheetReady || measuring || result || sheet.transitionCoordinator ||
         sheet.presentedViewController || sheet.isBeingDismissed ||
         surface.window.windowScene.activationState!=UISceneActivationStateForegroundActive) return;
     FaythOptions *page=(FaythOptions *)sheet.topViewController;
@@ -530,7 +553,11 @@ void of_show_measurement(const char *text) {
     return commands;
 }
 - (void)key:(UIKeyCommand *)cmd {
-    if (!sheetReady || measuring || SinnerStorageBusy() || result || sheet.transitionCoordinator ||
+    if (SinnerStorageBusy()) {
+        if ([cmd.input isEqual:UIKeyInputEscape]) SinnerCancelSaveJob();
+        return;
+    }
+    if (!sheetReady || measuring || result || sheet.transitionCoordinator ||
         sheet.presentedViewController || sheet.topViewController!=self || self.presentedViewController) return;
     if (gamepadAvailable && !GCKeyboard.coalescedKeyboard) return;
     if ([cmd.input isEqual:UIKeyInputEscape]) { [self done]; return; }
@@ -541,6 +568,7 @@ void of_show_measurement(const char *text) {
 - (void)revert {
     if (SinnerStorageBusy()) return;
     [_values setDictionary:_initial];
+    [_layouts revert:_values];
     _lastHeight=nil;
     [self render];
 }
@@ -568,9 +596,10 @@ void of_show_measurement(const char *text) {
     if (_mode == 1 && !canStart()) return;
 #endif
     sheetReady=NO;
+    [_layouts apply:_values];
     NSMutableString *text=[NSMutableString string];
     for (NSString *key in _values) {
-        if ([key isEqual:@"camera"] || [_initial[key] isEqual:_values[key]]) continue;
+        if (SinnerControllerDefaults()[key] || [key isEqual:@"camera"] || [_initial[key] isEqual:_values[key]]) continue;
         if ([deviceKeys() containsObject:key])
             [NSUserDefaults.standardUserDefaults setObject:_values[key] forKey:key];
         else [text appendFormat:@"%@=%@\n",key,_values[key]];
@@ -586,7 +615,7 @@ void of_show_measurement(const char *text) {
 }
 - (FaythOptions *)child:(int)page {
     FaythOptions *p=[FaythOptions new];
-    p.page=page; p.mode=_mode; p.values=_values; p.initial=_initial; p.packs=_packs; p.voices=_voices;
+    p.page=page; p.mode=_mode; p.values=_values; p.initial=_initial; p.layouts=_layouts; p.packs=_packs; p.voices=_voices;
     p.bindings=_bindings; p.sigils=_sigils;
     return p;
 }
@@ -725,12 +754,16 @@ void of_show_measurement(const char *text) {
 }
 - (UIButton *)menu:(NSString *)key title:(NSString *)title values:(NSArray *)numbers labels:(NSArray *)titles in:(UIStackView *)s {
     NSMutableArray *items=[NSMutableArray array];
+    BOOL gamepadSetting=SinnerControllerDefaults()[key]!=nil;
+    SinnerPromptFamily editingFamily=_layouts.family;
     UIButtonConfiguration *c=style(NO); c.image=[UIImage systemImageNamed:@"chevron.up.chevron.down"];
     c.imagePlacement=NSDirectionalRectEdgeTrailing; c.buttonSize=UIButtonConfigurationSizeSmall;
     __weak typeof(self) weak=self;
     for (NSUInteger i=0;i<numbers.count;i++) {
         NSNumber *n=numbers[i]; NSString *name=titles?titles[i]:percent(n);
-        UIAction *a=[UIAction actionWithTitle:name image:nil identifier:nil handler:^(UIAction *a){[weak change:key to:n];}];
+        UIAction *a=[UIAction actionWithTitle:name image:nil identifier:nil handler:^(UIAction *a){
+            if (!gamepadSetting || editingFamily==weak.layouts.family) [weak change:key to:n];
+        }];
         if ([_values[key] isEqual:n]) { a.state=UIMenuElementStateOn; c.title=name; }
         [items addObject:a];
     }
@@ -750,10 +783,16 @@ void of_show_measurement(const char *text) {
         }
         [weak showPanel:title content:^(FaythOptions *page){
             __weak FaythOptions *picker=page;
+            page.controllerPage=gamepadSetting;
+            if (gamepadSetting && editingFamily!=page.layouts.family) {
+                [page note:@"Controller changed. Open the setting again for the active controller." in:page.body];
+                [page.body addArrangedSubview:button(@"Back",@"chevron.left",YES,^{ [picker done]; })];
+                return;
+            }
             for (NSInteger i=0;i<(NSInteger)numbers.count;i++) {
                 NSString *name=titles?titles[i]:percent(numbers[i]);
                 UIButton *option=button(name,i==selected?@"checkmark":nil,i==selected,^{
-                    [weak change:key to:numbers[i]];
+                    if (!gamepadSetting || editingFamily==weak.layouts.family) [weak change:key to:numbers[i]];
                     [picker done];
                 });
                 option.accessibilityIdentifier=[NSString stringWithFormat:@"%@-%ld",key,(long)i];
@@ -778,7 +817,12 @@ void of_show_measurement(const char *text) {
     [s addArrangedSubview:stack(@[l,v,pct],NO)];
 }
 - (void)render {
-    if (!_page) self.navigationItem.rightBarButtonItem.enabled=![_initial isEqualToDictionary:_values];
+    if (!_page) {
+        BOOL edits=[_layouts hasChanges:_values];
+        for (NSString *key in _values)
+            if (!SinnerControllerDefaults()[key] && ![_initial[key] isEqual:_values[key]]) edits=YES;
+        self.navigationItem.rightBarButtonItem.enabled=edits;
+    }
     [_focus beginRebuild];
     for (UIView *v in _body.arrangedSubviews.copy) [v removeFromSuperview];
     __weak typeof(self) weak=self;
@@ -792,6 +836,13 @@ void of_show_measurement(const char *text) {
             status.textAlignment=NSTextAlignmentCenter;
             [_body addArrangedSubview:status];
             launchStatus=status;
+            if (launchState==Preparing) {
+                UIProgressView *bar=[UIProgressView new];
+                bar.progressTintColor=aqua();
+                bar.accessibilityLabel=@"Metal setup steps completed";
+                [_body addArrangedSubview:bar];
+                launchProgress=bar;
+            }
         }
 #endif
         UIButton *go=button(_mode==1?@"Play":@"Resume",@"play.fill",YES,^{[weak finish:1];});
@@ -1248,7 +1299,8 @@ void of_present(int mode,const char *text,uint32_t packs,bool voices,const char 
     }
     NSUserDefaults *defaults=NSUserDefaults.standardUserDefaults;
     for(NSString *key in deviceKeys()) d[key]=@([defaults boolForKey:key]);
-    [d addEntriesFromDictionary:controllerPreferences()];
+    vc.layouts=[[SinnerLayoutDraft alloc] initWithDefaults:defaults];
+    [vc.layouts activate:SinnerAttachedFamily() values:d];
     d[@"displayFilter"]=@(of_filter());
     d[@"displaySync"]=@(of_sync_policy());
     d[@"padOpacity"]=[defaults objectForKey:@"padOpacity"]?:@100;

@@ -1,0 +1,38 @@
+# Sinner 0.0.10 Pre 1 · Build 15
+
+## iPad upgrade
+
+A developer-signed build updated 0.0.9 (build 14) in place on an M2 iPad Pro. It reopened the existing English PAL installation, verified the disc in 2.79 seconds and prepared Metal shaders in 1.15 seconds on that launch. The Glass startup panel opened. Two independent copies of the original save folders and settings matched before the update. After installation and again after launch, every file matched its backup by SHA-256. The app preferences also matched.
+
+This check stopped before Play. It covered an existing installation. Fresh setup through Files, interactive save transfers and physical controller switching on this build still need iPad testing. See the [0.0.9 report](TESTING_009.md) for earlier gameplay checks.
+
+## Local checks
+
+| Area | What passed |
+| --- | --- |
+| Disc importer | The same Foundation worker used by the app paused an English Europe/Australia PAL copy at 1,105,199,104 bytes. A new worker compared the saved prefix and appended 3,492,970,496 bytes. Verification stopped once. A third worker verified all 4,598,169,600 bytes without the original, committed the private copy, and reopened it offline. The previous installation stayed in place until commit. |
+| Abrupt exits | A separate four-process test terminated during copying at 1,610,612,736 bytes and again during verification. The next process installed the complete verified copy without access to the original. The last process rechecked the installation offline. |
+| Setup failures | Synthetic files covered a partial block, different content of the same length, wrong size, insufficient capacity, linked files, a read-only copy, a replaced staging file and cancellation immediately before commit. |
+| Saves | Using disposable copies and the Rust validator, the latest-save search rejected a one-bit change in a checksummed snapshot, found the correct earlier slot and distinguished an older layout-only file. A recovery copy duplicated to a fresh slot. |
+| Transfer | A current 13-slot card and two snapshots moved to a temporary destination. All 39 restored card files and both snapshots matched the sources. An altered snapshot failed import. Separate tests covered an occupied export folder, interrupted batches and a card changing during export. |
+| Controllers | Five cycles with virtual Switch Pro, Xbox and DualSense devices on the Mac exercised 15 attachments and 15 removals using SDL 2.32.10. Switch B reached the game, minus opened Glass and Start stayed in the game. Xbox remaps, a second connected pad, held buttons and stick release passed. Preference tests covered opt-in, disabling, switching during edits, cold reload and Revert. |
+| Preset names | Compared every built-in preset by identifier against 0.0.9 for integer display limits from 0 through 240 Hz. All 1,205 sets of settings and availability flags matched. All five framing options retained their values. |
+
+The disc and save checks used private local files. No image, save, application container or device identifiers are needed for the repository tests.
+
+## Repeatable checks
+
+From the root of a clean checkout on a Mac, run **ios/tests/run.sh** for synthetic disc, save, controller and preset fixtures. Run **python3 -B tools/test_portable.py** for the empty build and **cargo test --locked -p ps2-rt --test snapshot_layout** for snapshot validation. Follow [the portable build checks](ON_DEVICE.md#developer-checks) for the interpreter and the player. The player tests run for both its library and executable.
+
+The Foundation fixtures also passed with AddressSanitizer and UndefinedBehaviorSanitizer. Clang static analysis of the changed iPad components completed with no diagnostics. Xcode built signed and unsigned arm64 apps targeting iPadOS 17 and later. The executable code in the main text section matched byte for byte. The two link steps selected equivalent Objective-C message dispatch entries in the linker stubs. The public IPA includes the executable, Info.plist, PkgInfo and license notices. It requires signing.
+
+## Next iPad checks
+
+Use an isolated test installation and copies of saves. Keep the playthrough installation intact.
+
+1. Import a local ISO through Files. Pause while copying, close the app, reopen and select the same file. Pause again during verification, remove access to the source and finish the check. Watch the Metal stages and launch offline. Retry with a mismatching image and confirm the last installation can still launch.
+2. Check all saves with a damaged copy present. Confirm that Continue offers a specific earlier save and that cancelling leaves the game paused. Export a selection through Files and import it into a separate test installation. Check cold launch, card restore and in-game load.
+3. Change controllers while a layout is being edited. Try a Switch controller with a physical keyboard attached, disconnect it, pair another family and return to the Switch. Check the Glass confirmation prompt, touch fallback, rumble, rotation, app switching and held input.
+4. Inspect preset title alignment, selected rows and long subtitles at larger text sizes. Exercise the native Files picker with local and cloud providers. Confirm that cancelling an export releases the temporary copies.
+
+A second supported iPad and a full playthrough remain open on the [roadmap](ROADMAP.md).
