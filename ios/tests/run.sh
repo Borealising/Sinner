@@ -16,3 +16,6 @@ xcrun --sdk macosx clang -fobjc-arc -Wall -Wextra -Werror -I.. -framework Founda
 xcrun --sdk macosx clang -fobjc-arc -Wall -Wextra -Werror -I.. -framework Foundation \
     ../ControllerLayout.m ControllerLayoutTests.m -o "$build/controller"
 "$build/controller"
+xcrun --sdk macosx clang -Wall -Wextra -Werror -I.. -framework CoreGraphics \
+    TouchControlsTests.c -o "$build/touch"
+"$build/touch"

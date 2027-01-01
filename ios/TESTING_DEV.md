@@ -1,12 +1,33 @@
-# Sinner 0.0.10 Pre 1 · Build 15
+# Sinner 0.0.10 test results
 
-## iPad upgrade
+## Pre 2 · Build 17
+
+### Touch controls on an M2 iPad Pro
+
+A developer-signed build updated build 16 in place. The tests used copies of English PAL quick saves, separate settings and a separate memory card. Scripted movement turned the player toward the case. Scripted button events exercised the actual UIKit controls on the iPad.
+
+| Situation | Observation |
+| --- | --- |
+| Ruins, small room | Facing away from the case left × unlit even while the game showed “Examine”. Turning toward the case lit the ring. A tap examined it. The pickup message lit × again, and dismissing the message cleared the ring. |
+| Underwater battle | The ring stayed off during the attack animation. It appeared with the command list. A short × tap chose Attack, and the ring stayed on while choosing a target. |
+| Glass | L3 and R3 appeared at the top. The pause panel and graphics preset list opened over play. The touch overlay stayed hidden while Glass was open. |
+| Normal relaunch | The installed disc passed verification and the startup panel opened without test inputs. All 35 files in the save and settings backup matched by SHA-256. App preferences were unchanged. |
+
+### Local checks for build 17
+
+- 121 checks passed across 48 local replays of copied game states. They cover facing and distance, held and cleared prompts, dialogue, passive subtitles, menus, combat and transitions.
+- The iOS tests passed, including touch layout, resizing, taps, holds and cancellation. The engine suite passed 175 tests and skipped two GPU tests. The portable dispatcher passed eight tests and the player passed 58 in each of its library and executable targets.
+- The highlight is advisory. Some scripted objects may behave differently. Keep testing with real finger input, other iPad sizes and later story events. This was a targeted check on one developer-signed iPad. AltStore installation and a full playthrough remain unverified.
+
+## Pre 1 · Build 15
+
+### iPad upgrade
 
 A developer-signed build updated 0.0.9 (build 14) in place on an M2 iPad Pro. It reopened the existing English PAL installation, verified the disc in 2.79 seconds and prepared Metal shaders in 1.15 seconds on that launch. The Glass startup panel opened. Two independent copies of the original save folders and settings matched before the update. After installation and again after launch, every file matched its backup by SHA-256. The app preferences also matched.
 
 This check stopped before Play. It covered an existing installation. Fresh setup through Files, interactive save transfers and physical controller switching on this build still need iPad testing. See the [0.0.9 report](TESTING_009.md) for earlier gameplay checks.
 
-## Local checks
+### Local checks
 
 | Area | What passed |
 | --- | --- |

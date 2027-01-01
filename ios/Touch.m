@@ -1,17 +1,20 @@
 #import <UIKit/UIKit.h>
 #import <GameController/GameController.h>
 #import <CoreHaptics/CoreHaptics.h>
+#import "TouchControls.h"
 
 // A double-tap on a stick and its separate L3/R3 button can overlap.
 extern void of_touch_input(void);
-static uint16_t pad, stickClicks;
+static SinnerTouchInput pad;
+static uint16_t stickClicks;
+static CGFloat outputAspect;
 static uint8_t axes[4]={128,128,128,128};
 static BOOL active[2], haptics;
 static UIImpactFeedbackGenerator *feedback;
 static void pulse(void) {
     if (haptics) [feedback impactOccurredWithIntensity:0.55];
 }
-uint16_t ios_buttons(void) { return pad | stickClicks; }
+uint16_t ios_buttons(void) { return SinnerTouchSample(&pad) | stickClicks; }
 bool ios_sticks(uint8_t *out) {
     for(int i=0;i<2;i++) if(active[i]) memcpy(out+i*2,axes+i*2,2);
     return active[0] || active[1];
@@ -74,23 +77,75 @@ bool ios_sticks(uint8_t *out) {
 - (void)touchesCancelled:(NSSet *)touches withEvent:(UIEvent *)event { [self reset]; }
 @end
 static ThumbZone *zones[2];
+static void updateCross(BOOL available);
 void of_release_buttons(void) {
-    pad=stickClicks=0;
+    pad=(SinnerTouchInput){0};
+    stickClicks=0;
+    updateCross(NO);
     for(int i=0;i<2;i++) [zones[i] reset];
 }
-void of_pad_settings(BOOL sticks,BOOL vibrate) {
+void of_pad_settings(BOOL sticks,BOOL vibrate,CGFloat aspect) {
+    if (aspect!=outputAspect) {
+        outputAspect=aspect;
+        [zones[0].superview setNeedsLayout];
+    }
     haptics=vibrate && CHHapticEngine.capabilitiesForHardware.supportsHaptics;
     if(haptics && !feedback) feedback=[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
     for(int i=0;i<2;i++) zones[i].hidden=!sticks;
     of_release_buttons();
 }
+@interface SinnerPadButton : UIButton
+@property(nonatomic) BOOL actionAvailable;
+@property(nonatomic,strong) UIImage *actionImage;
+@end
+@implementation SinnerPadButton
+- (void)refreshBackground {
+    if (self.highlighted) self.backgroundColor=[UIColor colorWithRed:0.10 green:0.42 blue:0.79 alpha:0.91];
+    else if (self.actionAvailable) self.backgroundColor=[UIColor colorWithRed:0.025 green:0.105 blue:0.22 alpha:0.86];
+    else self.backgroundColor=[UIColor colorWithWhite:0.06 alpha:0.45];
+}
+- (void)setHighlighted:(BOOL)value {
+    [super setHighlighted:value];
+    [self refreshBackground];
+}
+- (void)setActionAvailable:(BOOL)available {
+    if (_actionAvailable==available) return;
+    _actionAvailable=available;
+    // A cue can change during a press. Keep the same button, frame and
+    // tracking state so the finger that began the press still ends it.
+    [UIView performWithoutAnimation:^{
+        [self setTitle:available && self.actionImage ? nil : @"×" forState:UIControlStateNormal];
+        [self setImage:available ? self.actionImage : nil forState:UIControlStateNormal];
+        self.layer.borderWidth=available ? 2 : 1;
+        self.layer.borderColor=(available ? [UIColor colorWithRed:0.45 green:0.77 blue:1 alpha:1]
+                                          : [UIColor colorWithWhite:1 alpha:0.48]).CGColor;
+        self.accessibilityValue=available ? @"Action available" : nil;
+        [self refreshBackground];
+    }];
+}
+@end
+
+static __weak SinnerPadButton *crossButton;
+static void updateCross(BOOL available) {
+    SinnerPadButton *button=crossButton;
+    button.actionAvailable=available && !button.superview.hidden && button.window!=nil;
+}
+// Called by the same main-thread SDL loop that reads ios_buttons().
+void of_touch_action(bool available) { updateCross(available); }
+
 @interface PadView : UIView
 @property(nonatomic) CGSize controlSize;
 @property(nonatomic) UIInterfaceOrientation controlOrientation;
 @end
 @implementation PadView
-- (void)press:(UIButton *)b { of_touch_input(); if(!(pad & (1u<<b.tag))) pulse(); pad |= (1u << b.tag); }
-- (void)lift:(UIButton *)b { pad &= ~(1u << b.tag); }
+- (void)press:(UIButton *)b {
+    of_touch_input();
+    uint16_t bit=1u<<b.tag;
+    if (!(pad.held & bit)) pulse();
+    SinnerTouchDown(&pad,bit);
+}
+- (void)lift:(UIButton *)b { SinnerTouchUp(&pad,1u<<b.tag); }
+- (void)cancelTouch:(UIButton *)b { SinnerTouchCancel(&pad,1u<<b.tag); }
 - (void)reset:(NSNotification *)note { of_release_buttons(); }
 - (instancetype)initWithFrame:(CGRect)frame {
     self = [super initWithFrame:frame];
@@ -99,15 +154,27 @@ void of_pad_settings(BOOL sticks,BOOL vibrate) {
     self.autoresizingMask = UIViewAutoresizingFlexibleHeight | UIViewAutoresizingFlexibleWidth;
     NSArray *labels = @[@"Select", @"L3", @"R3", @"Start", @"▲", @"▶", @"▼", @"◀", @"L2", @"R2", @"L1", @"R1", @"△", @"○", @"×", @"□"];
     for (NSInteger i=0;i<16;i++) {
-        UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
+        SinnerPadButton *b = [[SinnerPadButton alloc] initWithFrame:CGRectZero];
         b.tag = i;
+        b.accessibilityIdentifier=[@"touch." stringByAppendingString:labels[i]];
         [b setTitle:labels[i] forState:UIControlStateNormal];
         b.titleLabel.font = [UIFont systemFontOfSize:(i>=12?30:i>=4&&i<=7?21:15) weight:UIFontWeightSemibold];
-        b.backgroundColor = [UIColor colorWithWhite:0.06 alpha:0.45];
-        b.layer.borderWidth = 1;
-        b.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.48].CGColor;
+        b.layer.borderWidth=1;
+        b.layer.borderColor=[UIColor colorWithWhite:1 alpha:0.48].CGColor;
+        if (i==SinnerCross) {
+            crossButton=b;
+            b.accessibilityLabel=@"Cross";
+            b.accessibilityHint=@"Confirm or examine";
+            b.accessibilityIdentifier=@"touch.cross";
+            UIImageSymbolConfiguration *config=[UIImageSymbolConfiguration
+                configurationWithPointSize:24 weight:UIImageSymbolWeightBold];
+            b.actionImage=[UIImage systemImageNamed:@"xmark" withConfiguration:config];
+            b.tintColor=UIColor.whiteColor;
+        }
+        b.highlighted=NO;
         [b addTarget:self action:@selector(press:) forControlEvents:UIControlEventTouchDown|UIControlEventTouchDragEnter];
-        [b addTarget:self action:@selector(lift:) forControlEvents:UIControlEventTouchUpInside|UIControlEventTouchUpOutside|UIControlEventTouchCancel|UIControlEventTouchDragExit];
+        [b addTarget:self action:@selector(lift:) forControlEvents:UIControlEventTouchUpInside|UIControlEventTouchUpOutside];
+        [b addTarget:self action:@selector(cancelTouch:) forControlEvents:UIControlEventTouchCancel|UIControlEventTouchDragExit];
         [self addSubview:b];
     }
     for(int i=0;i<2;i++) {
@@ -132,21 +199,13 @@ void of_pad_settings(BOOL sticks,BOOL vibrate) {
 - (void)layoutSubviews {
     [super layoutSubviews];
     [self syncPadGeometry];
-    CGFloat w=self.bounds.size.width,h=self.bounds.size.height;
-    CGFloat d=MIN(64,MIN(w/10,h/7)),x=d*1.85,y=h-2.35*d;
-    CGPoint centers[]={{w/2-d,h-d},{x,1.5*d+y},{w-x,1.5*d+y},{w/2+d,h-d},
-        {x,y-d},{x+d,y},{x,y+d},{x-d,y},
-        {d,d},{w-d,d},{2.6*d,d},{w-2.6*d,d},
-        {w-x,y-d},{w-x+d,y},{w-x,y+d},{w-x-d,y}};
-    for(int i=0;i<2;i++) {
-        zones[i].bounds=CGRectMake(0,0,d*2.15,d*2.15);
-        zones[i].center=CGPointMake(i?x:w-x,y-2.8*d);
-    }
-    for (UIButton *b in self.subviews) {
-        if (![b isKindOfClass:UIButton.class]) continue;
-        BOOL compact=b.tag<4 || (b.tag>=8 && b.tag<=11);
-        b.bounds=CGRectMake(0,0,compact?1.42*d:d*.95,compact?.57*d:d*.95);
-        b.center=centers[b.tag]; b.layer.cornerRadius=b.bounds.size.height/2;
+    SinnerTouchFrames frames=SinnerMakeTouchFrames(self.bounds.size,
+        UIEdgeInsetsInsetRect(self.bounds,self.safeAreaInsets),outputAspect);
+    for (int i=0;i<2;i++) zones[i].frame=frames.sticks[i];
+    for (SinnerPadButton *b in self.subviews) {
+        if (![b isKindOfClass:SinnerPadButton.class]) continue;
+        b.frame=frames.buttons[b.tag];
+        b.layer.cornerRadius=b.bounds.size.height/2;
     }
 }
 @end

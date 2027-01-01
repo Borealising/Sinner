@@ -4,6 +4,10 @@
 use ffx_engine::{widescreen::Framing, ambience::{self, ChunksMap, SceneryAnime, SceneryCharge, RenderingState}, effects::{self, Effects, Sprite, Textures}, map, backdrops::{self, BackgroundKey}, weather, compose, color_ramps, spells, sphere_grid::{self, SphereGrid}, menus::{self, CallMenu, Textures as TexturesMenu}, interface::{self, ElementInterface, Interface}, minimap, characters::{self, CharactersState, CharacterGpu, TrackingCharacters}, map::MapReady, post::{InternalTarget, ParametersPost, Post}, presenter::{ModePresentation, Presentation}, smooth_motion, video::{VideoLayer, Video, PACE}, ripples::{self, Waves, ParamWaves}, video_scene::{FilmState, ReaderFilm, TrackingFilm}, Ambience, Engine};
 use wgpu::rwh::{RawDisplayHandle, RawWindowHandle};
 mod resolution;
+#[cfg(any(target_os = "ios", test))]
+mod touch;
+#[cfg(target_os = "ios")]
+pub use touch::cross_cue;
 use crate::settings::{self, Choice};
 use std::sync::{atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering}, mpsc, Arc, Mutex};
 
@@ -795,17 +799,22 @@ pub fn scene_in_course() -> settings::Scene {
     RAM.get().map_or(settings::Scene::Player, |&(start_data, size_value)| scene_de(unsafe { std::slice::from_raw_parts(start_data as *const u8, size_value) }))
 }
 
+const CONTROL: u32 = 0x0058_d450; // g_AtelCtrlWorks[0]: flags, then the player's actor at +0xA
+const PLACE: usize = 0x0031_94d0;
+/// Blitzball match and menus: the game reads the pad itself there.
+const BLITZBALL: [u16; 2] = [62, 212];
+
+// Same condition as the game for counting steps (AtelExec).
+fn field_control(ram: &[u8]) -> bool {
+    word_value(ram, CONTROL + 8) >> 16 != 0xffff && word_value(ram, CONTROL) & 0x8400_051a == 0xa
+}
+
 fn scene_de(ram: &[u8]) -> settings::Scene {
     use settings::Scene;
-    const CONTROL: u32 = 0x0058_d450; // g_AtelCtrlWorks[0]: flags, then the player's actor at +0xA
     const WINDOWS: u32 = 0x0066_8740; // g_TOMsgWindows: eight pointers
-    const PLACE: usize = 0x0031_94d0;
-    /// Blitzball match and menus: the game reads the pad itself there.
-    const BLITZBALL: [u16; 2] = [62, 212];
     let short = |a: usize| ram.get(a..a + 2).map_or(0, |o| u16::from_le_bytes([o[0], o[1]]));
-    // Same condition as the game for counting steps (`AtelExec`, atel_141FF0.c).
     // Films never give control. A narrated scene can retain both the step flags and a character.
-    let main = short(CONTROL as usize + 10) != 0xffff && word_value(ram, CONTROL) & 0x8400_051a == 0xa && reading_video(ram).is_none();
+    let main = field_control(ram) && reading_video(ram).is_none();
     let doubt = main && !ffx_engine::characters::field_player_present(ram);
     let main = main && !doubt;
     if main || ram[BATTLE_STATE] != 0 || ram[REQUEST_BATTLE] != 0 || word_value(ram, MENU_OPEN) != 0 || BLITZBALL.contains(&short(PLACE)) || sphere_grid::open_value(ram) { return Scene::Player; }

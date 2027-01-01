@@ -1124,6 +1124,13 @@ impl App {
         let scene = if engine::game_in_pause() || self.menu_request { settings::Scene::Player } else { engine::scene_in_course() };
         let (pad, pass) = self.passage.turn(self.pad, mods.skip_value, scene, std::time::Instant::now());
         self.pad = pad;
+        #[cfg(target_os = "ios")]
+        {
+            extern "C" { fn of_touch_action(available: bool); }
+            let cue = !self.menu_request && !pass && engine::active_value()
+                && engine::cross_cue(scene, mods.skip_value);
+            unsafe { of_touch_action(cue); }
+        }
         if ps2_rt::frame_pacing::PASS.swap(pass, std::sync::atomic::Ordering::Relaxed) != pass { eprintln!("MODS vbl {}: scene skip {}", f.stats.vbl, if pass { "on".into() } else { format!("off ({})", engine::reason_stop()) }); }
         if fired == Some(settings::Fired::Speed) { let (shown, log) = settings::toggle_speed(); eprintln!("MODS vbl {}: {log}", f.stats.vbl); save_states::announce(shown); }
         // Two seconds of SELECT + START: the only exit of a console without keyboard.

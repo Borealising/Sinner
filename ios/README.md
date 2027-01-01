@@ -6,12 +6,12 @@ For the portable iPad builds, start with [on-device setup](ON_DEVICE.md). That b
 
 ## Local build
 
-Run `ios/tests/run.sh` on macOS for the disc importer, save library, graphics profiles and controller mapping tests. See [development checks](TESTING_DEV.md) for current coverage. These checks use temporary fixtures and need no disc, signing identity or connected device.
+Run `ios/tests/run.sh` on macOS for the disc importer, save library, graphics profiles, controller mapping and touch control tests. See [development checks](TESTING_DEV.md) for current coverage. These checks use temporary fixtures and need no disc, signing identity or connected device.
 
 Use a new folder on an Apple silicon Mac with Xcode, a signed-in development team, an iPad on iPadOS 17 or later, CMake 3.24 or newer, Python 3.9 or later and rustup. Keep the checkout in a dedicated parent directory. The scripts use sibling directories SDL, sdlbuild and apple. Run the following in that parent directory.
 
 ```sh
-git clone --branch v0.0.10-pre.1 https://github.com/Borealising/Sinner.git
+git clone --branch v0.0.10-pre.2 https://github.com/Borealising/Sinner.git
 cd Sinner
 rustup toolchain install 1.100.1 --profile minimal --target aarch64-apple-ios
 export RUSTUP_TOOLCHAIN=1.100.1
@@ -36,7 +36,7 @@ The app looks for Documents/game.iso. Choose **Play** on the startup panel. The 
 
 ## Glass pause menu
 
-In 0.0.10 Pre 1 (build 15), the Glass panel handles pause, saves, settings and the graphics test. The game’s own Start button still skips the logos and works in the game. Play and Resume apply pending settings. Revert discards pending edits. Saved profiles and file operations take effect immediately. See [the player guide](PLAYING.md) for save recovery, presets and controller setup.
+In 0.0.10 Pre 2 (build 17), the Glass panel handles pause, saves, settings and the graphics test. The game’s own Start button still skips the logos and works in the game. Play and Resume apply pending settings. Revert discards pending edits. Saved profiles and file operations take effect immediately. See [the player guide](PLAYING.md) for save recovery, presets and controller setup.
 
 - **Touch** · Tap near the top center to show the pause icon, then tap the icon. It hides after three seconds. This works when the rest of the touch controls are hidden.
 - **Controller** · Press **Select** to open Glass or resume. Use **−** on a Switch controller, **View** on Xbox or **Back** on older controllers. During play, **B** keeps its in-game action. In Glass, Select cancels a confirmation or applies a valid draft in the shortcut editor.
@@ -89,7 +89,7 @@ Back up progress before updating. Quick Load checks the header, memory sizes and
 
 ## iPad controls and display
 
-- Drag either analog stick beyond its ring for full travel. Double-tap and hold for L3 or R3. The separate L3/R3 buttons also work. Controls & Display offers automatic hiding with a gamepad or keyboard. Haptic feedback appears on devices that report hardware support.
+- Drag either analog stick beyond its ring for full travel. Double-tap and hold for L3 or R3. L3 and R3 sit beside L1 and R1 at the top. The × button gains a blue ring for detected actions and stays usable at all times. See the [touch guide](PLAYING.md#touch-controls). Controls & Display offers automatic hiding with a gamepad or keyboard. Haptic feedback appears on devices that report hardware support.
 - WASD moves the left stick. Arrows control the D-pad. Z, X, C and V map to Square, Cross, Circle and Triangle. Q/E and 1/3 control the shoulders. Return and Space send Start and Select. Escape requests Pause during play and Resume on the main pause panel. Leaving the active scene releases the touch buttons and requests Pause. Losing the active audio output or receiving a system interruption also requests Pause. Choose Resume when you are ready. The Glass panel holds buffered sound until play resumes.
 - Adaptive audio buffering starts with 180 ms of queued sound and reduces the target to 100 ms during steady play. Turn on **Audio & Language → Extra audio buffering** if you hear gaps. This keeps the 180 ms target. Choose **Resume** to apply the change. Quick Load clears the previous scene’s audio and waits for new sound.
 - Auto resolution is optional. It lowers working resolution under sustained slowdown or serious heat, with the selected resolution as the ceiling. A minute of nominal temperature and steady performance permits a step back up. Auto can reach 416 lines. At that minimum there is no smaller input for FSR 1.

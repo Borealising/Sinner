@@ -4,6 +4,7 @@
 #import "GlassPage.h"
 #import "ButtonPrompts.h"
 #import "SaveLibrary.h"
+#import "TouchControls.h"
 
 static UIView *surface, *padView;
 static UIButton *gear, *reveal;
@@ -192,7 +193,7 @@ static NSString *sizeLabel(NSInteger h, BOOL wide, BOOL ten) {
     return [NSString stringWithFormat:@"%u × %ld",of_render_width((uint16_t)h,wide,ten),(long)h];
 }
 static NSString *percent(NSNumber *v) { return [v.stringValue stringByAppendingString:@"%"]; }
-extern void of_pad_settings(BOOL sticks,BOOL vibrate);
+extern void of_pad_settings(BOOL sticks,BOOL vibrate,CGFloat aspect);
 extern void sinner_extra_audio_buffer(bool extra);
 #include <stdatomic.h>
 static _Atomic(bool) nativeText;
@@ -410,12 +411,14 @@ void of_active_gamepad(void *handle) {
         [page render];
     refreshFocus();
 }
-static void padPrefs(void) {
+static void padPrefs(NSDictionary *values) {
     NSUserDefaults *d=NSUserDefaults.standardUserDefaults;
     updatePadVisibility();
     loadActiveLayout();
     publishPrompts();
-    of_pad_settings([d boolForKey:@"showSticks"],[d boolForKey:@"hapticTouch"]);
+    BOOL wide=[values[@"widescreen"] boolValue] && ![values[@"expand_y"] boolValue];
+    CGFloat aspect=wide?([values[@"wide_ten"] boolValue]?16.0/10:16.0/9):4.0/3;
+    of_pad_settings([d boolForKey:@"showSticks"],[d boolForKey:@"hapticTouch"],aspect);
     NSInteger sync=[d integerForKey:@"displaySync"];
     atomic_store(&requestedSync,sync>=0 && sync<=2?sync:0);
     NSInteger filter=[d integerForKey:@"displayFilter"];
@@ -610,7 +613,7 @@ void of_show_measurement(const char *text) {
         [NSUserDefaults.standardUserDefaults setObject:@0 forKey:@"autoScale"];
     changes=[text copy];
     [self.navigationController dismissViewControllerAnimated:YES completion:^{
-        resetKeyboard(); playing=YES; hidePauseIcon(); padPrefs(); result=action;
+        resetKeyboard(); playing=YES; hidePauseIcon(); padPrefs(self.values); result=action;
     }];
 }
 - (FaythOptions *)child:(int)page {
@@ -1032,7 +1035,7 @@ void of_show_measurement(const char *text) {
             [self toggle:@"hideKeyboard" title:@"Hide with a keyboard" in:s];
             if(CHHapticEngine.capabilitiesForHardware.supportsHaptics)
                 [self toggle:@"hapticTouch" title:@"Button haptics" in:s];
-            [self note:@"Drag L or R to move. Double-tap and hold for L3 or R3." in:s];
+            [self note:@"Drag L or R to move. × lights up when you can interact or confirm. You can always tap it. L3 and R3 are at the top beside L1 and R1. You can also double-tap and hold a stick." in:s];
         }
         [self note:@"Tap near the top center to show Pause for three seconds, then tap the icon. This works even when the touch buttons are hidden." in:s];
         s=[self card:@"Controller"];
@@ -1266,11 +1269,11 @@ void of_attach(UIView *view,UIView *pad) {
         [reveal.centerXAnchor constraintEqualToAnchor:view.centerXAnchor],
         [reveal.topAnchor constraintEqualToAnchor:view.topAnchor],
         [reveal.bottomAnchor constraintEqualToAnchor:view.safeAreaLayoutGuide.topAnchor constant:84],
-        [reveal.widthAnchor constraintEqualToConstant:176],
+        [reveal.widthAnchor constraintEqualToConstant:SinnerPauseWidth],
         [gear.centerXAnchor constraintEqualToAnchor:view.centerXAnchor],
         [gear.topAnchor constraintEqualToAnchor:view.safeAreaLayoutGuide.topAnchor constant:10],
         [gear.widthAnchor constraintGreaterThanOrEqualToConstant:58]]];
-    playing=NO; hidePauseIcon(); padPrefs(); request=1;
+    playing=NO; hidePauseIcon(); padPrefs(nil); request=1;
     if ([NSUserDefaults.standardUserDefaults boolForKey:@"checkSinnerReleases"]) checkRelease();
 }
 int of_request(void) { return request; }

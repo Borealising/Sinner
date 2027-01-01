@@ -7,6 +7,9 @@ use crate::backdrops::{f32_, i32_, scene, WORK_PRINCIPAL};
 use crate::interface::{u16_, u32_, u8_, ElementInterface, BlendInterface, GS_OFFSET, SCREEN_LOGICAL};
 use std::f32::consts::TAU;
 
+mod interaction;
+pub use interaction::field_action;
+
 /// `g_GuideFlags`: bit 0 shown, bit 8 plan visible; then size, position of the centre.
 const FLAGS: usize = 0x313720;
 const SIZE: usize = 0x313728;

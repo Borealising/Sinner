@@ -203,15 +203,33 @@ fn line_width(ram: &[u8], font_value: &FontValue, mut a: usize, style: Style) ->
 /// finished displaying a page before asking it to stop the voice. A choice needs input.
 pub fn dialogue_page_ready(ram: &[u8]) -> bool {
     let mut ready = false;
-    for i in 0..WINDOWS_COUNT {
-        let w = u32_(ram, WINDOWS + 4 * i) as usize & 0x1ff_ffff;
-        if w == 0 || w + 0x2e > ram.len() || u16_(ram, w) == 0 || u16_(ram, w + 2) != 0 {
-            continue;
-        }
+    for w in visible_windows(ram) {
         if u16_(ram, w + 0x1e) == 1 { return false; }
         ready |= u16_(ram, w + 0x2c) == 2;
     }
     ready
+}
+
+fn visible_windows(ram: &[u8]) -> impl Iterator<Item = usize> + '_ {
+    (0..WINDOWS_COUNT).filter_map(move |i| {
+        let w = u32_(ram, WINDOWS + 4 * i) as usize & 0x1ff_ffff;
+        (w != 0 && w + 0x2e <= ram.len() && u16_(ram, w) != 0 && u16_(ram, w + 2) == 0)
+            .then_some(w)
+    })
+}
+
+/// A visible, fully opened confirmation or choice. Mode 2 includes both
+/// blocking dialogue (e.g. a merchant's greeting) and passive HUD captions.
+pub fn confirm_window(ram: &[u8], allow_page: bool) -> bool {
+    visible_windows(ram).any(|w| {
+        if u16_(ram, w + 0x2c) != 2 { return false; }
+        match u16_(ram, w + 8) {
+            0 => allow_page || u16_(ram, w + 0x1e) == 1,
+            2 => allow_page && u16_(ram, w + 0xc) == 1 && u16_(ram, w + 0x18) == 4
+                && u16_(ram, w + 0x24) == 0,
+            _ => false,
+        }
+    })
 }
 
 /// Adds the text of the open message windows. Returns the number of codes not handled (macros,

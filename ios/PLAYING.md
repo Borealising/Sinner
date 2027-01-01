@@ -1,10 +1,20 @@
 # Playing on iPad with Sinner
 
-The stable download is [0.0.9](https://github.com/Borealising/Sinner/releases/tag/v0.0.9). Sections marked **development build** apply to [0.0.10 Pre 1, build 15](https://github.com/Borealising/Sinner/releases/tag/v0.0.10-pre.1). See the [testing notes](TESTING_DEV.md) for verified results and remaining checks.
+The stable download is [0.0.9](https://github.com/Borealising/Sinner/releases/tag/v0.0.9). Sections marked **development build** apply to [0.0.10 Pre 2, build 17](https://github.com/Borealising/Sinner/releases/tag/v0.0.10-pre.2). See the [testing notes](TESTING_DEV.md) for verified results and remaining checks.
 
 After [setup](ON_DEVICE.md), start with **Graphics Presets → Balanced** and leave **Gameplay → Fast-forward** off. Pick **Play** to apply the settings. Press Start at the logos.
 
 Press **Select** to open Glass. On Switch use **−**. On Xbox use **View**. On a DualSense use **Create** and on a DualShock 4 use **Share**. If you prefer touch, tap near the top center of the screen to reveal the pause icon, then tap it. You can still do this with the touch controls hidden.
+
+### Touch controls
+
+In the **development build**, tap **×** at the bottom of the right-hand button group to confirm. A blue ring and a larger white × appear when Sinner detects an action. The button stays in the same place and always responds to touch. Some scripted interactions may have no highlight.
+
+- **Examine or talk** · Move close and face the object or person. In the small room in the Ruins, turn toward the open case on the left. The blue symbol beside the word “Examine” is a game hint. Tap the separate × above it.
+- **Dialogue and battles** · Tap when a message waits for you, or to confirm a choice, command or target. The ring fades as play resumes.
+- **Cutscenes** · With **Gameplay → Hold × to skip cutscenes** enabled, hold × for one second to skip a supported scene. Timed subtitles alone do not light the button.
+
+**L3** and **R3** sit beside L1 and R1 at the top. You can also double-tap and hold either stick. The middle of the top edge stays clear for Pause.
 
 ## Protect your progress
 
