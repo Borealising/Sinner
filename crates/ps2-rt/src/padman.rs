@@ -115,6 +115,11 @@ fn padman() -> &'static Mutex<Padman> {
     PADMAN.get_or_init(|| Mutex::new(Padman::default()))
 }
 
+#[cfg(target_os = "ios")]
+pub(crate) fn reset_ports() {
+    *padman().lock().unwrap_or_else(|e| e.into_inner()) = Padman::default();
+}
+
 impl Padman {
 
     fn port(&self, port: u32) -> Option<&PortState> {

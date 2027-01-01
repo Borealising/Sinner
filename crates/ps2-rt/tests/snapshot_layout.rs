@@ -26,6 +26,24 @@ fn detect_damaged_layout_before_overwriting_the_session() {
     let count = validate_layout(&data).unwrap();
     ctx.pc = 0x4567;
     ctx.ram[5] = 8;
+    // Sinner's optional field travels with the file, including after export.
+    assert_eq!(&data[40..48], &[0; 8]);
+    let crc = crc32fast::hash(&data[HEADER_LEN..]);
+    data[40..44].copy_from_slice(b"SNR1");
+    data[44..48].copy_from_slice(&crc.to_le_bytes());
+    assert_eq!(validate_layout(&data).unwrap(), count);
+    for index in [40, 44, 1 << 20, data.len() - 128] {
+        data[index] ^= 1;
+        assert!(validate_layout(&data).is_err());
+        assert!(ctx.snapshot_load_bytes(name, &data).is_err());
+        assert_eq!((ctx.pc, ctx.ram[5]), (0x4567, 8));
+        data[index] ^= 1;
+    }
+    ctx.snapshot_load_bytes(name, &data).unwrap();
+    assert_eq!((ctx.pc, ctx.ram[5]), (0x1234, 7));
+    ctx.pc = 0x4567;
+    ctx.ram[5] = 8;
+    data[40..48].fill(0);
     let end = data.len() - 12;
     assert!(validate_layout(&data[..HEADER_LEN - 1]).is_err());
     for offset in [

@@ -4,6 +4,10 @@
 use crate::{map::Image, sharp_font::{self, SMOOTHNESS}};
 use std::{collections::HashMap, sync::{Arc, Mutex}};
 
+#[cfg(any(target_os = "ios", test))]
+#[path = "button_prompts.rs"]
+pub(crate) mod button_prompts;
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Language { French, English, German, Italian, Spanish }
 /// One word: `id` is shared by all languages, `rect` is (x, y, width, height) in game texels around this word only.

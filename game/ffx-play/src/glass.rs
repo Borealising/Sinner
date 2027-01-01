@@ -12,6 +12,8 @@ pub struct Controller {
     stick_direction: u16,
     wait_for_center: bool,
     repeat: Option<Instant>,
+    repeat_mode: u8,
+    wait_for_right: bool,
 }
 
 impl Controller {
@@ -21,6 +23,13 @@ impl Controller {
         self.previous = raw;
         self.blocked &= raw;
         (raw & !self.blocked & !BTN_SELECT, open)
+    }
+
+    // 0 standard, 1 slow, 2 fast, 3 off. A setting change must not
+    // inherit the previous page's in-flight repeat.
+    pub fn set_repeat(&mut self, mode: u8) {
+        self.repeat_mode = mode;
+        self.repeat = None;
     }
 
     pub fn enter(&mut self, held: u16, axes: Option<[u8; 4]>) {
@@ -49,12 +58,17 @@ impl Controller {
         let held = if raw & ARROWS != 0 { raw } else { raw | direction };
         let pressed = held & !self.previous;
         self.previous = held;
-        if held & ARROWS == 0 || held & !ARROWS != 0 {
+        let (delay, interval) = match self.repeat_mode {
+            1 => (550, 200),
+            2 => (280, 75),
+            _ => (380, 115),
+        };
+        if self.repeat_mode == 3 || held & ARROWS == 0 || held & !ARROWS != 0 {
             self.repeat = None;
         } else if pressed & ARROWS != 0 {
-            self.repeat = Some(now + Duration::from_millis(380));
+            self.repeat = Some(now + Duration::from_millis(delay));
         } else if self.repeat.is_some_and(|at| now >= at) {
-            self.repeat = Some(now + Duration::from_millis(115));
+            self.repeat = Some(now + Duration::from_millis(interval));
             return held & ARROWS;
         }
         pressed
@@ -65,6 +79,7 @@ impl Controller {
         self.previous = raw;
         self.blocked = raw;
         self.wait_for_center = self.direction(axes) != 0;
+        self.wait_for_right = axes.is_some_and(|a| a[0].abs_diff(128).max(a[1].abs_diff(128)) >= 70);
         self.repeat = None;
     }
 
@@ -73,7 +88,32 @@ impl Controller {
             self.wait_for_center = self.direction(axes) != 0;
             if let Some(a) = axes.as_mut() { a[2..].fill(128); }
         }
+        if self.wait_for_right {
+            self.wait_for_right = axes.is_some_and(|a| a[0].abs_diff(128).max(a[1].abs_diff(128)) >= 42);
+            if let Some(a) = axes.as_mut() { a[..2].fill(128); }
+        }
         axes
+    }
+}
+
+/// SDL expires an active command in a quarter of a second if the producer
+/// stops. Refresh steady motors at most ten times a second.
+#[derive(Default)]
+pub struct Motors {
+    last: Option<([u16; 2], Instant)>,
+}
+
+impl Motors {
+    pub fn update(&mut self, motors: u16, percent: u8, now: Instant) -> Option<[u16; 2]> {
+        let scale = |level: u32| (level * u32::from(percent.min(100)) / 100) as u16;
+        let pair = [scale(u32::from(motors & 255) * 257),
+                    scale(if motors & 256 != 0 { 65535 } else { 0 })];
+        if pair == [0, 0] { return self.last.take().map(|_| pair); }
+        if self.last.is_some_and(|(p, t)| p == pair && now.duration_since(t) < Duration::from_millis(100)) {
+            return None;
+        }
+        self.last = Some((pair, now));
+        Some(pair)
     }
 }
 
@@ -142,5 +182,50 @@ mod tests {
         assert_eq!(c.sticks(up), Some([128;4]));
         assert_eq!(c.sticks(None), None);
         assert_eq!(c.sticks(up), up);
+    }
+
+    #[test]
+    fn repeat_speed_only_affects_navigation() {
+        let now = Instant::now();
+        for (mode, millis) in [(0, 380), (1, 550), (2, 280), (3, 3000)] {
+            let mut c = Controller::default();
+            c.set_repeat(mode);
+            c.enter(0, None);
+            assert_eq!(c.menu(BTN_RIGHT, None, now), BTN_RIGHT);
+            assert_eq!(c.menu(BTN_RIGHT, None, now + Duration::from_millis(millis - 1)), 0);
+            assert_eq!(c.menu(BTN_RIGHT, None, now + Duration::from_millis(millis)),
+                       if mode == 3 { 0 } else { BTN_RIGHT });
+            let later = now + Duration::from_secs(4);
+            assert_eq!(c.menu(BTN_ROUND, None, later), BTN_ROUND);
+            assert_eq!(c.menu(BTN_ROUND, None, later + Duration::from_secs(2)), 0);
+        }
+    }
+
+    #[test]
+    fn both_sticks_are_released_independently_after_testing() {
+        let mut c = Controller::default();
+        let both = Some([255, 80, 0, 128]);
+        c.leave(BTN_CROSS, both);
+        assert_eq!(c.sticks(both), Some([128; 4]));
+        assert_eq!(c.sticks(Some([128, 128, 0, 128])), Some([128; 4]));
+        assert_eq!(c.sticks(both), Some([255, 80, 128, 128]));
+        c.sticks(None);
+        assert_eq!(c.sticks(both), both);
+    }
+
+    #[test]
+    fn motor_requests_respect_off_scale_and_repeated_stops() {
+        let mut output = Motors::default();
+        let t = Instant::now();
+        assert_eq!(output.update(0x1ff, 0, t), None);
+        assert_eq!(output.update(0x1ff, 50, t), Some([32767, 32767]));
+        assert_eq!(output.update(0x1ff, 50, t + Duration::from_millis(99)), None);
+        assert_eq!(output.update(0x1ff, 50, t + Duration::from_millis(100)), Some([32767, 32767]));
+        let now = t + Duration::from_millis(110);
+        assert_eq!(output.update(180, 100, now), Some([46260, 0]));
+        assert_eq!(output.update(0, 100, now), Some([0, 0]));
+        assert_eq!(output.update(0, 100, now), None);
+        assert_eq!(output.update(0x100, 120, now), Some([0, 65535]));
+        assert_eq!(output.update(0x100, 0, now), Some([0, 0]));
     }
 }

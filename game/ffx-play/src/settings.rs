@@ -323,10 +323,11 @@ pub fn rule(mut c: Choice) {
 pub const FPS_SIZE: [f32; 2] = [232.0, 20.0];
 
 /// How to open the menu, shown during the logos. With a keyboard only, F2 opens it at any time.
-pub fn image_hint(keyboard: bool) -> Image {
+pub fn image_hint(keyboard: bool, button: &str) -> Image {
     use crate::ui_text::{pick, F2, SELECT, START};
     let text = if cfg!(target_os = "ios") {
-        "Pause  ·  Select on controller or tap top center".to_owned()
+        if button.is_empty() { "Tap top center to reveal Pause".to_owned() }
+        else { format!("Pause  ·  Press {button} or tap top center") }
     } else if keyboard { format!("{F2}  Menu") } else {
         pick(["{e}  Menu     En jeu :  {a}  puis  {e}", "{e}  Menu     In game:  {a}  then  {e}", "{e}  Menü     Im Spiel:  {a}  dann  {e}",
             "{e}  Menu     In gioco:  {a}  poi  {e}", "{e}  Menú     En partida:  {a}  y luego  {e}"]).replace("{e}", SELECT).replace("{a}", START)
@@ -538,8 +539,13 @@ pub fn ipad_options(sdl: &mut crate::Sdl, engine: Option<&crate::engine::Thread>
         fn of_track_display(enabled: bool);
         fn of_present(mode: i32, settings: *const c_char, packs: u32, voices: bool,
                       shortcuts: *const c_char, sigils: i32, card_busy: bool, can_measure: bool);
-        fn of_gamepad_available(available: bool);
         fn of_pad_command(buttons: u16);
+        fn of_menu_repeat() -> u8;
+        fn of_vibration_strength() -> u8;
+        fn of_vibration_test() -> u8;
+        fn of_vibration_result(sent: bool);
+        fn of_controller_testing() -> bool;
+        fn of_controller_sample(raw: u16, axes: *const i16);
         fn of_show_measurement(text: *const c_char);
         fn of_result() -> i32;
         fn of_changes() -> *const c_char;
@@ -548,7 +554,13 @@ pub fn ipad_options(sdl: &mut crate::Sdl, engine: Option<&crate::engine::Thread>
     let original = choice();
     let align = mode == 0 && original.pace_smooth() == 60 && !ps2_rt::frame_pacing::PASS.load(Relaxed);
     unsafe { of_track_display(align); }
-    if mode == 0 { return 0; }
+    use ffx_rewritten::mods::{RUMBLE, RUMBLE_ASKED};
+    let request = RUMBLE.swap(0, Relaxed);
+    if mode == 0 {
+        if request & RUMBLE_ASKED != 0 { sdl.vibrate(request as u16, unsafe { of_vibration_strength() }); }
+        return 0;
+    }
+    sdl.vibrate(0, 0);
     let _audio_pause = ps2_rt::sound::pause_for_menu();
     let text = CString::new(original.text_value()).unwrap();
     let packs = languages().1.iter().fold(languages().0.map_or(0, |l| (l.id() as u32) << 8), |bits, l| bits | 1 << l.id());
@@ -558,6 +570,7 @@ pub fn ipad_options(sdl: &mut crate::Sdl, engine: Option<&crate::engine::Thread>
     } else { -1 };
     let held = sdl.read_pad_gc();
     let axes = sdl.external_sticks();
+    sdl.glass.set_repeat(unsafe { of_menu_repeat() });
     sdl.glass.enter(held, axes);
     let can_measure = mode == 2 && engine.is_some() && crate::engine::active_value();
     unsafe {
@@ -582,7 +595,17 @@ pub fn ipad_options(sdl: &mut crate::Sdl, engine: Option<&crate::engine::Thread>
         let axes = sdl.external_sticks();
         let pressed = sdl.glass.menu(buttons, axes, std::time::Instant::now());
         unsafe {
-            of_gamepad_available(!sdl.gc.is_null());
+            let test = of_vibration_test();
+            if test > 0 { of_vibration_result(sdl.vibrate(0x1ff, test)); }
+            if of_controller_testing() {
+                // Six SDL axes are borrowed only during this synchronous call.
+                if sdl.gc.is_null() {
+                    of_controller_sample(0, std::ptr::null());
+                } else {
+                    let raw: [i16; 6] = std::array::from_fn(|axis| (sdl.f_gc_axis)(sdl.gc, axis as i32));
+                    of_controller_sample(buttons, raw.as_ptr());
+                }
+            }
             if pressed != 0 { of_pad_command(pressed); }
         }
         std::thread::sleep(std::time::Duration::from_millis(7));
@@ -590,6 +613,7 @@ pub fn ipad_options(sdl: &mut crate::Sdl, engine: Option<&crate::engine::Thread>
     let held = sdl.read_pad_gc();
     let axes = sdl.external_sticks();
     sdl.glass.leave(held, axes);
+    sdl.vibrate(0, 0);
     // The Objective-C owner retains this UTF-8 buffer through the next presentation.
     let changes = unsafe { CStr::from_ptr(of_changes()) }.to_string_lossy();
     if !changes.is_empty() {

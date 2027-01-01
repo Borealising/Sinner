@@ -2,15 +2,18 @@
 
 Sinner is an experimental iPadOS port of [OpenFayth](https://github.com/mugigi/OpenFayth) for Final Fantasy X. The name comes from Sin.
 
-**[Download the 0.0.8 iPad IPA](https://github.com/Borealising/Sinner/releases/download/v0.0.8/Sinner-0.0.8-iPadOS.ipa)** · [Release notes](https://github.com/Borealising/Sinner/releases/tag/v0.0.8) · [SHA-256](https://github.com/Borealising/Sinner/releases/download/v0.0.8/Sinner-0.0.8-iPadOS.ipa.sha256) · [Setup and signing](https://github.com/Borealising/Sinner/blob/v0.0.8/ios/ON_DEVICE.md)
+**[Download the 0.0.9 iPad IPA](https://github.com/Borealising/Sinner/releases/download/v0.0.9/Sinner-0.0.9-iPadOS.ipa)** · [Release notes](https://github.com/Borealising/Sinner/releases/tag/v0.0.9) · [SHA-256](https://github.com/Borealising/Sinner/releases/download/v0.0.9/Sinner-0.0.9-iPadOS.ipa.sha256) · [Setup and signing](https://github.com/Borealising/Sinner/blob/v0.0.9/ios/ON_DEVICE.md)
 
-**0.0.8 brings controller navigation to the [Glass pause menu](ios/README.md#glass-pause-menu).** Press **Select** to pause or resume. On a Nintendo Switch controller, use **−**. **B** stays available during play. On the touchscreen, tap near the top center to reveal the pause button, then tap it to open Glass.
+**0.0.9 adds save recovery, graphics presets and automatic controller prompts.** [See how to use them](ios/PLAYING.md) or read the [M2 iPad Pro tests](ios/TESTING_009.md).
 
-The **unsigned preview** targets arm64 iPads with iPadOS 17 or later. It needs signing before installation. We tested a developer-signed build on one M2 iPad Pro. Installation through AltStore Classic remains unverified.
+- Protect quick saves with a lock, restore a previous copy, or export progress to Files. Restore a single in-game slot or an entire card before Play.
+- Pick a graphics preset and save three setups. **Balanced** is a good first choice on an M2 iPad Pro. It targets 60 fps at 2× with detailed character models.
+- [In-game prompts](ios/PLAYING.md#controller-settings) and Glass follow the active controller. Touch controls restore the original PS2 icons. Remap buttons, adjust sticks, test vibration and save three layouts.
+- Press **Select** to pause or resume. On a Switch controller, use **−**. **B** stays available in the game. On the touchscreen, tap near the top center to reveal the pause button, then tap it to open Glass.
 
-This release includes the landscape fullscreen fix and [selected OpenFayth 1.3.6 changes](ios/UPSTREAM.md) from Pre 1. It fixes Auron’s battle pose with detailed models and reduces work for realistic shadows. Set up [button shortcuts and optional cheats](ios/README.md#button-shortcuts-and-optional-cheats) in the pause panel. Back up your saves before testing.
+The **unsigned IPA** targets arm64 iPads with iPadOS 17 or later. It needs signing before installation. We tested a developer-signed build on one M2 iPad Pro. Installation through AltStore Classic remains unverified.
 
-[0.0.7](https://github.com/Borealising/Sinner/releases/tag/v0.0.7) added fixed 1× and 2× render sizes, recovery from unsupported graphics settings, smoother 60 fps timing, adaptive audio buffering and a Quick Load audio fix. See the [iPad test results](ios/TESTING_007.md) and [0.0.6 playthrough](ios/TESTING_006.md).
+[Selected OpenFayth 1.3.7 changes](ios/UPSTREAM.md) bring faster startup, a direct frame cap, a fix for audio dropping out after scenes, and changes to the Sphere Grid, water, battle HUD and distant actors. Earlier [0.0.8](ios/TESTING_008.md) and [0.0.7](ios/TESTING_007.md) reports cover Luca, shortcuts and sustained rendering.
 
 ## Getting started
 
@@ -24,9 +27,9 @@ The **portable** build lets you prepare the game on your iPad. You need a signed
 
 ## Graphics and text
 
-Choose **Graphics → Internal resolution** for **1× Original**, **2×** or **Height preset**. At 4:3 or with **Expand vertically**, 1× uses 512 × 416 and 2× uses 1024 × 832. The [render size table](ios/README.md#graphics-in-007) also covers 16:10 and 16:9.
+In Glass choose **Internal resolution** for **1× Original**, **2×** or **Height preset**. At 4:3 or with **Expand vertically**, 1× uses 512 × 416 and 2× uses 1024 × 832. The [render size table](ios/README.md#graphics-in-007) also covers 16:10 and 16:9.
 
-Height presets support Auto resolution and FSR 1. Turn FSR 1 off to use MetalFX Spatial. **Retina output** under Controls & Display changes the display resolution. **Frame rate** interpolates motion while keeping normal game timing. To prevent accidental speed changes, set **Gameplay → Fast-forward** to **Off**.
+Height presets support Auto resolution and FSR 1. Turn FSR 1 off to use MetalFX Spatial. **Retina output** under Controls & Display changes the display resolution. **Frame rate** caps interpolated motion while keeping normal game timing. VSync follows the display modes available on the device. To prevent accidental speed changes, set **Gameplay → Fast-forward** to **Off**.
 
 Fresh settings prefer English when available. Try Original, HD (Cabin) or HD Slim (Barlow Condensed) text. With a replacement font and MetalFX Spatial, **Native text (Beta)** redraws supported interface layers at output resolution. [Language and text setup](ios/README.md#text-and-language-in-005) explains the disc requirements.
 
@@ -34,7 +37,7 @@ Fresh settings prefer English when available. Try Original, HD (Cabin) or HD Sli
 
 Use the D-pad or left stick in Glass to change graphics, controls, sound or gameplay settings. The highlighted control follows your selection. Choose **Resume** to apply changes. If you hear gaps, turn on **Audio & Language → Extra audio buffering**.
 
-Quick Save creates a new snapshot. Quick Load can reopen a recent snapshot from startup or during play. Use normal save spheres for long-term progress and keep a separate copy of the card and snapshots outside the app. FFX Recomp snapshots use a different format.
+**Quick Save** creates a new snapshot. Open **Quick Load → •••** to manage it. **Memory Card & Backups** manages in-game saves separately. Export both kinds to a location outside Sinner before changing signing methods or removing the app. Use normal save spheres for long-term progress and keep a separate copy of the card and snapshots outside the app. FFX Recomp snapshots use a different format.
 
 The [0.0.8 test report](ios/TESTING_008.md) covers the Kilika trials, the required Blitzball match in Luca and Quick Load checks. Development builds used scripted inputs and separate saves. The [0.1 roadmap](ios/ROADMAP.md) tracks the full iPad playthrough and installation checks still ahead.
 
@@ -42,4 +45,4 @@ The [0.0.8 test report](ios/TESTING_008.md) covers the Kilika trials, the requir
 
 [Roadmap](ios/ROADMAP.md) · [Earlier bridge benchmarks](ios/benchmarks/README.md) · [Upstream changes](ios/UPSTREAM.md) · [Credits](CREDITS.md) · [Original Mac translation path](ios/README.md#local-build)
 
-Based on [mugigi/OpenFayth at 1bf1b92](https://github.com/mugigi/OpenFayth/tree/1bf1b9267a8c882ab0ef7dd1a02b064d3cd37701) with [selected updates through 1.3.6](ios/UPSTREAM.md). The iPad interface takes design cues from [FFX Recomp for iPad](https://github.com/Borealising/ffx-recomp-ios). See the [license](LICENSE) and [third-party notices](LICENSES). This project is unaffiliated with Square Enix and Sony.
+Based on [mugigi/OpenFayth at 1bf1b92](https://github.com/mugigi/OpenFayth/tree/1bf1b9267a8c882ab0ef7dd1a02b064d3cd37701) with [selected updates through 1.3.7](ios/UPSTREAM.md). The iPad interface takes design cues from [FFX Recomp for iPad](https://github.com/Borealising/ffx-recomp-ios). See the [license](LICENSE) and [third-party notices](LICENSES). This project is unaffiliated with Square Enix and Sony.

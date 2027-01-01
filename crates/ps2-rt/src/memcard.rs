@@ -188,7 +188,7 @@ pub(crate) fn replace_value(file: File, tmp: &Path, target_value: &Path) -> std:
     drop(file);
     let mut trial = 0;
     loop {
-        match fs::rename(tmp, target_value) {
+        match publish_file(tmp, target_value) {
             Ok(()) => break,
             Err(_) if cfg!(windows) && trial < 10 => {
                 trial += 1;
@@ -203,6 +203,22 @@ pub(crate) fn replace_value(file: File, tmp: &Path, target_value: &Path) -> std:
         let _ = d.sync_all();
     }
     Ok(())
+}
+
+// Sinner numbers snapshots in a folder the user can edit in Files. The
+// host owns the one-shot replacement permission and checks the slot again.
+fn publish_file(tmp: &Path, dest: &Path) -> std::io::Result<()> {
+    #[cfg(target_os = "ios")]
+    if dest.extension().is_some_and(|ext| ext == "ffxsnap") {
+        use std::ffi::{c_char, CString};
+        use std::os::unix::ffi::OsStrExt;
+        extern "C" { fn sinner_publish_snapshot(source: *const c_char, dest: *const c_char) -> i32; }
+        let src = CString::new(tmp.as_os_str().as_bytes())?;
+        let name = CString::new(dest.as_os_str().as_bytes())?;
+        let errno = unsafe { sinner_publish_snapshot(src.as_ptr(), name.as_ptr()) };
+        return if errno == 0 { Ok(()) } else { Err(std::io::Error::from_raw_os_error(errno)) };
+    }
+    fs::rename(tmp, dest)
 }
 
 /// Data actually on disk; some file systems cannot do it, which is not a failure.

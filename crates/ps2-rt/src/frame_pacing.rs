@@ -343,6 +343,16 @@ pub static SPEED: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::n
 /// Scene skipped by the player: the game runs as fast as possible, without image or sound.
 pub static PASS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+// The time before the first logo is spent preparing the program. Drop
+// those silent buffers instead of queuing a burst of audio. This flag
+// never follows the player into a loaded save or changes their speed.
+pub static OPENING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn unpaced() -> bool {
+    use std::sync::atomic::Ordering::Relaxed;
+    PASS.load(Relaxed) || OPENING.load(Relaxed)
+}
+
 /// `FFX_PACE_FORCE`, `FFX_PACE`, `FFX_PLAY_NOSDL`: see `pace_required_from`.
 pub fn pace_required() -> bool {
     static A: OnceLock<bool> = OnceLock::new();

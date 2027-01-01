@@ -127,9 +127,20 @@ pub struct Textures {
     cases: Vec<Case>,
     index: HashMap<Key, usize>,
     image: u64,
+    #[cfg(any(target_os = "ios", test))]
+    prompts: crate::crisp_words::button_prompts::Prompts,
+    #[cfg(any(target_os = "ios", test))]
+    prompt_sheet: Option<usize>,
+    #[cfg(any(target_os = "ios", test))]
+    turn_sheet: Option<usize>,
 }
 
 impl Textures {
+    #[cfg(any(target_os = "ios", test))]
+    pub fn set_controller_prompts(&mut self, key: u64) {
+        self.prompts.requested = key;
+    }
+
     /// Start of an image: the animated palettes and the reloads will be checked again.
     pub fn new_image(&mut self) {
         self.image += 1;
@@ -179,6 +190,18 @@ impl Textures {
             if e != c.fingerprint || c.size_value != (l, h) {
                 c.fingerprint = e;
                 c.size_value = (l, h);
+                // The menu shape bank uses palette 50. Other uses of the
+                // same sheet (items, status effects, arrows) stay original.
+                #[cfg(any(target_os = "ios", test))]
+                if key_value == (Key { source: Source::Icons, cbp: 0x2ecc, csa: 2 }) {
+                    self.prompt_sheet = crate::crisp_words::find(pixels)
+                        .filter(|s| s.file == 420 && s.size == [l, h]).map(|_| n + 1);
+                }
+                #[cfg(any(target_os = "ios", test))]
+                if key_value == (Key { source: Source::Battle, cbp: 0x2ea4, csa: 0 }) {
+                    self.turn_sheet = crate::crisp_words::find(pixels)
+                        .filter(|s| s.file == 416 && s.size == [l, h]).map(|_| n + 1);
+                }
                 if sharp {
                     let p = (0..pixels.len() / 4).step_by(8).fold(a as u64, |h, i| blend_value(h, u32_(pixels, 4 * i) as u64));
                     c.wait_value = Some(crate::sharp_font::image(c.key_value.source, pixels, p, l, h, &colors, c.key_value.csa));
@@ -218,7 +241,14 @@ impl Textures {
         for c in &mut self.cases {
             if let Some(image) = c.wait_value.take() { c.atlas = Some(place(c.atlas, image)); }
         }
-        for e in elements {
+        let mut remaining = elements;
+        while let Some((e, tail)) = remaining.split_first_mut() {
+            remaining = tail;
+            #[cfg(any(target_os = "ios", test))]
+            if (Some(e.atlas) == self.prompt_sheet && self.prompts.redirect(e, &mut place))
+                || (Some(e.atlas) == self.turn_sheet && self.prompts.turn_list(e, remaining, &mut place)) {
+                continue;
+            }
             if e.atlas > 0 { e.atlas = self.cases[e.atlas - 1].atlas.unwrap_or(0); }
         }
     }

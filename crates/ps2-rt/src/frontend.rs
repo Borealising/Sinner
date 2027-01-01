@@ -436,6 +436,30 @@ fn state_value() -> MutexGuard<'static, State> {
     .unwrap_or_else(|e| e.into_inner())
 }
 
+/// Called only after dispatch has unwound, never inside the callback.
+/// Drop transient input and requests left over from the old timeline.
+#[cfg(target_os = "ios")]
+pub fn restart_session() {
+    let mut s = state_value();
+    s.quit = false;
+    s.pad = 0;
+    s.sticks = None;
+    s.save = None;
+    s.prims_last = 0;
+    s.prec.clear();
+    s.inter.clear();
+    s.vbl_t0 = None;
+    s.prec_t = None;
+    s.win_t = Instant::now();
+    s.win_images = s.images;
+    s.window_ticks = 0;
+    s.first_window = true;
+    s.stats = Stats::default();
+    drop(s);
+    *PATH_STATE.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    *ISSUE_STATE.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
 /// Callback slot: global, NOT a `thread_local`.
 ///
 /// With `FFX_SCHED_FIX=3` each game thread runs on its own host thread

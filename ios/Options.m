@@ -1,7 +1,9 @@
 #import <GameController/GameController.h>
 #import <CoreHaptics/CoreHaptics.h>
 #import <UIKit/UIKit.h>
-#import "GlassFocus.h"
+#import "GlassPage.h"
+#import "ButtonPrompts.h"
+#import "SaveLibrary.h"
 
 static UIView *surface, *padView;
 static UIButton *gear, *reveal;
@@ -13,12 +15,21 @@ static __weak UIButton *measureButton;
 static NSUInteger revealToken;
 static int request, result;
 static uint32_t selectedSlot;
+static NSDictionary *pendingReplace;
+// Glass and the snapshot writer run on the SDL thread. A permission to
+// replace one checked file expires on this write or the next menu opening.
+int sinner_publish_snapshot(const char *source, const char *destination) {
+    @autoreleasepool {
+        NSDictionary *item=pendingReplace;
+        pendingReplace=nil;
+        return [SinnerSaveLibrary.current publishSnapshot:@(source) to:@(destination) replacing:item];
+    }
+}
 static NSString *selectedImport;
 static NSString *releaseStatus;
 static __weak UILabel *releaseLabel;
 static __weak UIButton *releaseCheck;
 static BOOL checkingRelease;
-extern bool sinner_delete_slot(uint32_t slot);
 extern bool of_resolution_fallback(void);
 uint32_t of_selected_slot(void) { return selectedSlot; }
 const char *of_selected_import(void) { return selectedImport.UTF8String; }
@@ -61,7 +72,7 @@ static void checkRelease(void) {
 #endif
 #if SINNER_PORTABLE
 static __weak UILabel *launchStatus;
-static __weak UIButton *playButton, *quickButton;
+static __weak UIButton *playButton, *quickButton, *continueButton;
 static enum { Preparing, Prepared, GraphicsWarning, GraphicsFailed } launchState;
 static NSString *buildStatus(void) {
     switch (launchState) {
@@ -76,7 +87,7 @@ static BOOL canStart(void) {
 }
 static void updateLaunchActions(void) {
     launchStatus.text = buildStatus();
-    playButton.enabled = quickButton.enabled = canStart();
+    playButton.enabled = quickButton.enabled = continueButton.enabled = canStart();
     refreshFocus();
 }
 #endif
@@ -170,9 +181,12 @@ static _Atomic(bool) nativeText;
 bool of_native_text(void) { return atomic_load(&nativeText); }
 static _Atomic(uint8_t) displayFilter;
 uint8_t of_filter(void) { return atomic_load(&displayFilter); }
+static _Atomic uint8_t requestedSync, activeSync;
+uint8_t of_sync_policy(void) { return atomic_load(&requestedSync); }
+void of_active_sync(uint8_t mode) { atomic_store(&activeSync,mode); }
 extern bool of_spatial_available(void);
 static NSArray *deviceKeys(void) {
-    return @[@"hideButtons",@"padOpacity",@"showSticks",@"hapticTouch",@"hideGamepad",@"hideKeyboard",@"autoScale",@"displayFilter",@"retinaOutput",@"nativeText",@"extraAudioBuffer",@"checkSinnerReleases"];
+    return [@[@"hideButtons",@"padOpacity",@"showSticks",@"hapticTouch",@"hideGamepad",@"hideKeyboard",@"autoScale",@"displayFilter",@"displaySync",@"retinaOutput",@"nativeText",@"extraAudioBuffer",@"checkSinnerReleases",@"autoCardBackup"] arrayByAddingObjectsFromArray:SinnerControllerDefaults().allKeys];
 }
 static BOOL automatic,retinaOutput;
 // SDL installs the Metal view as the window's root. Its frame can still be
@@ -231,6 +245,7 @@ extern void of_display_tick(double age);
 }
 @end
 void of_track_display(bool enabled) {
+    if (of_sync_policy()==2) enabled=false;
     static CADisplayLink *link;
     if (enabled) {
         UIWindowScene *scene=surface.window.windowScene;
@@ -275,44 +290,81 @@ void of_pause(void) {
 int32_t of_auto_heat(void) {
     return automatic ? (int32_t)NSProcessInfo.processInfo.thermalState : -1;
 }
-static UIImage *previewImage(NSString *path) {
-    NSString *file=[path.stringByDeletingPathExtension stringByAppendingPathExtension:@"ppm"];
-    NSDictionary *a=[NSFileManager.defaultManager attributesOfItemAtPath:file error:NULL];
-    if(![a.fileType isEqual:NSFileTypeRegular] || a.fileSize>100000) return nil;
-    NSData *data=[NSData dataWithContentsOfFile:file];
-    for(int h=112;h<=150;h+=38) {
-        NSData *header=[[NSString stringWithFormat:@"P6\n200 %d\n255\n",h] dataUsingEncoding:NSASCIIStringEncoding];
-        if(data.length!=header.length+600*h || memcmp(data.bytes,header.bytes,header.length)) continue;
-        NSData *rgb=[data subdataWithRange:NSMakeRange(header.length,600*h)];
-        CGDataProviderRef provider=CGDataProviderCreateWithCFData((__bridge CFDataRef)rgb);
-        CGColorSpaceRef cs=CGColorSpaceCreateDeviceRGB();
-        CGImageRef im=CGImageCreate(200,h,8,24,600,cs,(CGBitmapInfo)kCGImageAlphaNone,provider,NULL,true,kCGRenderingIntentDefault);
-        UIImage *thumb=im?[UIImage imageWithCGImage:im scale:2 orientation:UIImageOrientationUp]:nil;
-        if(im) CGImageRelease(im);
-        CGColorSpaceRelease(cs); CGDataProviderRelease(provider);
-        return thumb;
-    }
-    return nil;
+UIButton *SinnerAction(NSString *title, NSString *icon, NSString *key, BOOL primary, void(^tap)(void)) {
+    UIButton *action=button(title,icon,primary,tap);
+    if (key) action.accessibilityIdentifier=key;
+    return action;
 }
-static NSString *backupCard(void) {
-    NSFileManager *fm=NSFileManager.defaultManager;
-    NSString *dir=NSProcessInfo.processInfo.environment[@"FFX_MC_DIR"]?:@"memcard0";
-    if(![fm contentsOfDirectoryAtPath:dir error:NULL].count) return @"No card saves yet. Save at a sphere first.";
-    NSString *root=[dir.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"Card Backups"];
-    NSDateFormatter *fmt=[NSDateFormatter new]; fmt.locale=[NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
-    fmt.dateFormat=@"yyyy-MM-dd HH-mm-ss";
-    NSString *name=[fmt stringFromDate:NSDate.date];
-    NSString *temp=[root stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
-    NSError *err=nil;
-    if([fm createDirectoryAtPath:root withIntermediateDirectories:YES attributes:nil error:&err] &&
-       [fm copyItemAtPath:dir toPath:temp error:&err] &&
-       [fm moveItemAtPath:temp toPath:[root stringByAppendingPathComponent:name] error:&err])
-        return [@"Saved in Files → " PLAYER_NAME @" → Card Backups → " stringByAppendingString:name];
-    [fm removeItemAtPath:temp error:NULL];
-    return err.localizedDescription?:@"Could not copy the card.";
-}
+UIStackView *SinnerPair(UIView *left, UIView *right) { return stack(@[left,right],NO); }
 
 static bool gamepadAvailable;
+static SinnerController controllerLayout;
+static _Atomic(uint64_t) promptKey;
+static _Atomic(const char *) pauseButton;
+static uint16_t lastButtons;
+static BOOL stickActive, touchPrompts;
+static void publishPrompts(void) {
+    SinnerController c=SinnerPromptLayout(controllerLayout);
+    uint64_t key=gamepadAvailable && !touchPrompts?SinnerPromptKey(c):0;
+    // A legacy gamepad has a real Start button. Bit 44 asks the renderer
+    // to keep that specific graphic while remapping the rest of the pad.
+    if (key && strcmp(SinnerStartButton(c.prompts),"Start")==0) key|=UINT64_C(1)<<44;
+    atomic_store(&pauseButton,key?SinnerPauseButton(c.prompts):"");
+    atomic_store(&promptKey,key);
+}
+uint64_t of_prompt_key(void) { return atomic_load(&promptKey); }
+const char *of_pause_button(void) { return atomic_load(&pauseButton)?:""; }
+void of_touch_input(void) {
+    if (gamepadAvailable && !touchPrompts) { touchPrompts=YES; publishPrompts(); }
+}
+static void padInput(void) {
+    if (touchPrompts) { touchPrompts=NO; publishPrompts(); }
+}
+static BOOL showFocus(void) { return gamepadAvailable || GCKeyboard.coalescedKeyboard!=nil; }
+// The SDL loop, menu and lifecycle updates all run on the main thread.
+// Never apply these conversions to the on-screen buttons or keyboard.
+uint16_t of_game_buttons(uint16_t raw) {
+    if (raw&~lastButtons) padInput();
+    lastButtons=raw;
+    return SinnerGameButtons(&controllerLayout,raw);
+}
+uint8_t of_stick_axis(int16_t value) { return SinnerAxis(&controllerLayout,value); }
+void of_stick_layout(uint8_t *axes) {
+    // Ignore drift and a held stick when the player switches to touch.
+    BOOL moved=NO;
+    for (int i=0;i<4;i++) moved|=abs((int)axes[i]-128)>18;
+    if (moved && !stickActive) padInput();
+    stickActive=moved;
+    SinnerSticks(&controllerLayout,axes);
+}
+int16_t of_trigger_threshold(void) { return controllerLayout.trigger; }
+uint8_t of_menu_repeat(void) { return controllerLayout.repeat; }
+uint8_t of_vibration_strength(void) { return controllerLayout.vibration; }
+uint8_t of_vibration_test(void) {
+    if (!sheetReady) return 0;
+    FaythOptions *page=(FaythOptions *)sheet.topViewController;
+    uint8_t value=page.pendingVibration;
+    if (value) page.pendingVibration=0;
+    return value;
+}
+void of_vibration_result(bool sent) {
+    FaythOptions *page=(FaythOptions *)sheet.topViewController;
+    page.vibrationStatus.text=sent?@"Test pulse sent.":@"No vibration available. Connect a compatible controller.";
+    UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification,page.vibrationStatus.text);
+}
+bool of_controller_testing(void) {
+    return sheetReady && ((FaythOptions *)sheet.topViewController).meter!=nil;
+}
+void of_controller_sample(uint16_t raw,const int16_t *axes) {
+    FaythOptions *page=(FaythOptions *)sheet.topViewController;
+    [page.meter sample:raw axes:axes];
+}
+static NSDictionary *controllerPreferences(void) {
+    NSUserDefaults *defaults=NSUserDefaults.standardUserDefaults;
+    NSMutableDictionary *saved=[NSMutableDictionary dictionary];
+    for (NSString *key in SinnerControllerDefaults()) saved[key]=[defaults objectForKey:key];
+    return SinnerControllerPreferences(saved);
+}
 static void updatePadVisibility(void) {
     NSUserDefaults *d=NSUserDefaults.standardUserDefaults;
     BOOL hidden=[d boolForKey:@"hideButtons"] ||
@@ -322,16 +374,31 @@ static void updatePadVisibility(void) {
     padView.hidden=hidden || !playing;
 }
 // Only hide touch controls once the game has actually opened a controller.
-void of_gamepad_available(bool available) {
-    if (gamepadAvailable==available) return;
-    gamepadAvailable=available;
+void of_active_gamepad(void *handle) {
+    BOOL lost=gamepadAvailable && !handle;
+    gamepadAvailable=handle!=NULL;
+    lastButtons=0;
+    stickActive=touchPrompts=NO;
+    SinnerAttachPrompts(handle);
+    publishPrompts();
     updatePadVisibility();
+    if (lost && playing && controllerLayout.pauseOnDisconnect) of_pause();
+    [UIMenuSystem.mainSystem setNeedsRebuild];
+    // Rebuild only pages that refer to a physical controller. File
+    // operations, text entry and confirmation pages keep their state.
+    FaythOptions *page=(FaythOptions *)sheet.topViewController;
+    if (page.isViewLoaded && (page.page==2 || page.page==5 || page.page==7 || page.controllerPage))
+        [page render];
     refreshFocus();
 }
 static void padPrefs(void) {
     NSUserDefaults *d=NSUserDefaults.standardUserDefaults;
     updatePadVisibility();
+    controllerLayout=SinnerLayout(controllerPreferences());
+    publishPrompts();
     of_pad_settings([d boolForKey:@"showSticks"],[d boolForKey:@"hapticTouch"]);
+    NSInteger sync=[d integerForKey:@"displaySync"];
+    atomic_store(&requestedSync,sync>=0 && sync<=2?sync:0);
     NSInteger filter=[d integerForKey:@"displayFilter"];
     if (filter==5 && !of_spatial_available()) filter=0;
     atomic_store(&displayFilter,filter>=0 && filter<=5?filter:0);
@@ -345,53 +412,58 @@ static void padPrefs(void) {
 
 // Bit positions match the runtime controller mask. Select opens the sheet.
 extern bool sinner_shortcut_conflict(uint16_t a, uint16_t b);
-static NSArray<NSString *> *buttonNames(void) {
-    return @[@"L3",@"R3",@"L2",@"R2",@"L1",@"R1",@"Triangle",@"Circle",@"Cross",@"Square"];
-}
-static uint16_t buttonBit(NSUInteger i) { return 1u << (i < 2 ? i + 1 : i + 6); }
-static NSString *buttonSummary(uint16_t mask) {
+static NSString *buttonSummary(uint16_t mask, NSDictionary *settings) {
+    SinnerController layout=SinnerPromptLayout(SinnerLayout(settings));
+    NSArray *physical=SinnerPhysicalNames(layout.prompts);
     NSMutableArray *names=[NSMutableArray array];
-    [buttonNames() enumerateObjectsUsingBlock:^(NSString *name, NSUInteger i, BOOL *stop){
-        if (mask & buttonBit(i)) [names addObject:name];
-    }];
+    for (NSUInteger i=0;i<10;i++) {
+        if (mask & SinnerButtonBit(i)) [names addObject:physical[SinnerSourceButton(layout,i)]];
+    }
     return [names componentsJoinedByString:@" + "];
 }
 
-@interface FaythOptions : UIViewController
-@property(nonatomic,strong) NSMutableDictionary<NSString*,NSNumber*> *values;
-@property(nonatomic,copy) NSDictionary *initial;
-@property(nonatomic,strong) UIStackView *body;
-@property(nonatomic,strong) UIScrollView *scroll;
-@property int page, mode;
-@property(nonatomic,strong) NSNumber *lastHeight;
-@property uint32_t packs;
-@property BOOL voices;
-@property(nonatomic,copy) NSArray<NSArray<NSString *> *> *bindings; // key, title, category
-@property(nonatomic,copy) NSArray<NSString *> *editingBinding;
-@property uint16_t draft;
-@property int sigils; // -1 when inventory is unavailable
-@property(nonatomic,strong) GlassFocus *focus;
-@property(nonatomic,strong) UILabel *legend;
-@property(nonatomic,copy) NSString *panelTitle;
-@property(nonatomic,copy) void (^content)(FaythOptions *page);
-@property(nonatomic) NSUInteger limit;
-@property(nonatomic) BOOL confirmation;
-- (void)controller:(SinnerPad)command;
-@end
+
+static NSString *pauseHint(void) {
+    NSString *hint=gamepadAvailable?
+        [NSString stringWithFormat:@"Press %@ on your controller to open or resume Glass. ",@(SinnerPauseButton(SinnerPromptLayout(controllerLayout).prompts))]:@"";
+    return [NSString stringWithFormat:@"Changes apply on Play or Resume. %@Tap the top center of the screen to reveal the pause button.",hint];
+}
 
 static void refreshFocus(void) {
     FaythOptions *page=(FaythOptions *)sheet.topViewController;
     if (!page.isViewLoaded) return;
-    page.legend.hidden=!gamepadAvailable;
+    if (page.controllerHint) page.controllerHint.text=pauseHint();
+    page.legend.hidden=!showFocus();
+    if (!page.meter) {
+        if (!gamepadAvailable && GCKeyboard.coalescedKeyboard) {
+            page.legend.text=@"↑↓ Move    ←→ Adjust    Return Choose    Esc Back";
+            page.legend.accessibilityLabel=page.legend.text;
+        } else SinnerSetLegend(page.legend,controllerLayout,page.page==5);
+    }
     [page.view setNeedsLayout];
-    [page.focus refresh:gamepadAvailable];
+    [page.focus refresh:showFocus()];
 }
 void of_pad_command(uint16_t pressed) {
-    if (!sheetReady || measuring || result || sheet.transitionCoordinator ||
+    if (!sheetReady || measuring || SinnerStorageBusy() || result || sheet.transitionCoordinator ||
         sheet.presentedViewController || sheet.isBeingDismissed ||
         surface.window.windowScene.activationState!=UISceneActivationStateForegroundActive) return;
     FaythOptions *page=(FaythOptions *)sheet.topViewController;
-    if (page.viewIfLoaded.window && !page.transitionCoordinator) [page controller:pressed];
+    if (page.viewIfLoaded.window && !page.transitionCoordinator && !page.presentedViewController) {
+        padInput();
+        [page controller:SinnerMenuButtons(&controllerLayout,pressed)];
+    }
+}
+// Keep only a local, purpose-built graphics summary. A settings file or
+// session log can contain file names and other private details.
+bool of_write_measurement(const char *report) {
+    if (!report) return false;
+    NSFileManager *fm=NSFileManager.defaultManager;
+    NSString *path=[fm.currentDirectoryPath stringByAppendingPathComponent:@"speed_test.txt"];
+    NSDictionary *info=[fm attributesOfItemAtPath:path error:NULL];
+    if (info && (![info.fileType isEqual:NSFileTypeRegular] || [info[NSFileReferenceCount] intValue]!=1)) return false;
+    NSString *version=[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
+    NSString *body=[NSString stringWithFormat:@"Sinner %@ · Graphics test\n%@",version,@(report)];
+    return [body writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:NULL];
 }
 void of_show_measurement(const char *text) {
     result=0;
@@ -417,9 +489,10 @@ void of_show_measurement(const char *text) {
         self.navigationItem.rightBarButtonItem=[[UIBarButtonItem alloc] initWithTitle:@"Revert" style:UIBarButtonItemStylePlain target:self action:@selector(revert)];
     }
     _scroll=[UIScrollView new];
-    _legend=label(_page==5?@"↑↓ Move    A / × Toggle    Y / △ Done    B / ○ Cancel":@"↑↓ Move    ←→ Adjust    A / × Choose    B / ○ Back",UIFontTextStyleFootnote,aqua());
+    _legend=label(@"",UIFontTextStyleFootnote,aqua());
+    SinnerSetLegend(_legend,controllerLayout,_page==5);
     _legend.textAlignment=NSTextAlignmentCenter;
-    _legend.hidden=!gamepadAvailable;
+    _legend.hidden=!showFocus();
     [_legend setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisVertical];
     [_legend setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisVertical];
     UIStackView *layout=stack(@[_scroll,_legend],YES);
@@ -437,7 +510,7 @@ void of_show_measurement(const char *text) {
 }
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
-    [_focus refresh:gamepadAvailable];
+    [_focus refresh:showFocus()];
 }
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
@@ -448,22 +521,36 @@ void of_show_measurement(const char *text) {
     // SDL already delivers controller navigation to the sheet. A second
     // UIKit Back event must not dismiss the next page or resume the game.
     if (gamepadAvailable && !GCKeyboard.coalescedKeyboard) return @[];
-    UIKeyCommand *escape=[UIKeyCommand keyCommandWithInput:UIKeyInputEscape modifierFlags:0 action:@selector(done)];
-    escape.wantsPriorityOverSystemBehavior=YES;
-    return @[escape];
+    NSMutableArray *commands=[NSMutableArray array];
+    for (NSString *key in @[UIKeyInputEscape,UIKeyInputUpArrow,UIKeyInputDownArrow,UIKeyInputLeftArrow,UIKeyInputRightArrow,@"\r"]) {
+        UIKeyCommand *cmd=[UIKeyCommand keyCommandWithInput:key modifierFlags:0 action:@selector(key:)];
+        cmd.wantsPriorityOverSystemBehavior=YES;
+        [commands addObject:cmd];
+    }
+    return commands;
+}
+- (void)key:(UIKeyCommand *)cmd {
+    if (!sheetReady || measuring || SinnerStorageBusy() || result || sheet.transitionCoordinator ||
+        sheet.presentedViewController || sheet.topViewController!=self || self.presentedViewController) return;
+    if (gamepadAvailable && !GCKeyboard.coalescedKeyboard) return;
+    if ([cmd.input isEqual:UIKeyInputEscape]) { [self done]; return; }
+    NSDictionary *keys=@{UIKeyInputUpArrow:@(PadUp),UIKeyInputDownArrow:@(PadDown),
+        UIKeyInputLeftArrow:@(PadLeft),UIKeyInputRightArrow:@(PadRight),@"\r":@(PadCross)};
+    [self controller:[keys[cmd.input] unsignedShortValue]];
 }
 - (void)revert {
+    if (SinnerStorageBusy()) return;
     [_values setDictionary:_initial];
     _lastHeight=nil;
     [self render];
 }
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
-    _legend.hidden=!gamepadAvailable;
-    if (!_page || _page==6 || _page==7) [self render];
+    _legend.hidden=!showFocus();
+    if (!_page || _page==2 || _page==5 || _page==6 || _page==7 || _controllerPage || _reloadOnReturn) [self render];
 }
 - (void)done {
-    if (measuring) return;
+    if (measuring || SinnerStorageBusy()) return;
     if (_page==5) {
         if ([self bindingProblem]) return;
         _values[_editingBinding[0]]=@(_draft);
@@ -475,7 +562,7 @@ void of_show_measurement(const char *text) {
     else [self finish:1];
 }
 - (void)finish:(int)action {
-    if (!sheetReady || measuring || result || (_mode==2 && cardBusy && action!=1)) return;
+    if (!sheetReady || measuring || SinnerStorageBusy() || result || (_mode==2 && cardBusy && action!=1)) return;
 #if SINNER_PORTABLE
     // Escape and the quick-load confirmation can also dismiss the sheet.
     if (_mode == 1 && !canStart()) return;
@@ -488,6 +575,10 @@ void of_show_measurement(const char *text) {
             [NSUserDefaults.standardUserDefaults setObject:_values[key] forKey:key];
         else [text appendFormat:@"%@=%@\n",key,_values[key]];
     }
+    // A fixed custom height can come from an older settings file. In that
+    // case the draft starts with Auto off even if the device still has it on.
+    if (![heights() containsObject:_values[@"resolution"]])
+        [NSUserDefaults.standardUserDefaults setObject:@0 forKey:@"autoScale"];
     changes=[text copy];
     [self.navigationController dismissViewControllerAnimated:YES completion:^{
         resetKeyboard(); playing=YES; hidePauseIcon(); padPrefs(); result=action;
@@ -508,6 +599,10 @@ void of_show_measurement(const char *text) {
     [self.navigationController pushViewController:p animated:YES];
 }
 - (void)controller:(SinnerPad)command {
+    if (self.meter) {
+        if (command & PadSelect) [self done];
+        return;
+    }
     if (command & PadCircle) {
         if (_page) [self.navigationController popViewControllerAnimated:YES];
         else if (_mode==2) [self finish:1];
@@ -534,7 +629,7 @@ void of_show_measurement(const char *text) {
     for (NSArray<NSString *> *entry in _bindings) {
         if ([entry[0] isEqual:_editingBinding[0]]) continue;
         if (sinner_shortcut_conflict(_draft,_values[entry[0]].unsignedShortValue))
-            return [NSString stringWithFormat:@"Conflicts with %@ (%@). Choose a different combination.",entry[1],buttonSummary(_values[entry[0]].unsignedShortValue)];
+            return [NSString stringWithFormat:@"Conflicts with %@ (%@). Choose a different combination.",entry[1],buttonSummary(_values[entry[0]].unsignedShortValue,_values)];
     }
     return nil;
 }
@@ -578,122 +673,26 @@ void of_show_measurement(const char *text) {
         [card addArrangedSubview:button(@"OK",@"checkmark",YES,^{ [notice done]; })];
     }];
 }
-- (void)slotAction:(int)action item:(NSDictionary *)item {
-    NSString *verb=action==5?@"Replace":action==0?@"Delete":@"Load";
-    NSString *kind=action==8?@"PCSX2 state":@"quick save";
-    NSString *warning=action==5?@"The current game will replace this snapshot. This cannot be undone.":
-        action==0?@"This removes the snapshot and preview. Your memory card will stay unchanged.":
-        @"Loading will discard unsaved progress. Your memory card will stay unchanged.";
-    __weak typeof(self) weak=self;
-    [self confirm:[NSString stringWithFormat:@"%@ %@?",verb,kind]
-          message:[NSString stringWithFormat:@"%@\n\n%@",item[@"title"],warning] action:verb perform:^{
-        NSDictionary *now=[NSFileManager.defaultManager attributesOfItemAtPath:item[@"path"] error:NULL];
-        NSDictionary *then=item[@"info"];
-        // Files can be changed through the Files app while this sheet is up.
-        if (![now.fileType isEqual:NSFileTypeRegular] || ![now.fileModificationDate isEqual:item[@"date"]] ||
-            now.fileSize!=then.fileSize || now.fileSystemFileNumber!=then.fileSystemFileNumber) {
-            [weak.navigationController popToViewController:weak animated:YES];
-            return;
-        }
-        uint32_t slot=[item[@"slot"] unsignedIntValue];
-        if (!action) {
-            if (sinner_delete_slot(slot)) {
-                [weak.navigationController popToViewController:weak animated:YES];
-            } else {
-                [weak notice:@"Could not delete" message:@"Your quick save could not be removed. Check Files and try again."];
-            }
-            return;
-        }
-        if (action==8) selectedImport=[item[@"path"] lastPathComponent];
-        else selectedSlot=slot;
-        [weak finish:action];
-    }];
+- (void)finishSave:(int)action item:(NSDictionary *)item {
+    pendingReplace=action==5?item:nil;
+    if (action==8) selectedImport=[item[@"path"] lastPathComponent];
+    else selectedSlot=[item[@"slot"] unsignedIntValue];
+    [self finish:action];
 }
-- (void)manage:(NSDictionary *)item {
-    __weak typeof(self) weak=self;
-    [self showPanel:@"Manage Quick Save" content:^(FaythOptions *page){
-        UIStackView *card=[page card:item[@"title"]];
-        [card addArrangedSubview:button(@"Load",@"clock.arrow.circlepath",YES,^{ [weak slotAction:4 item:item]; })];
-        if (weak.mode==2) {
-            UIButton *replace=button(@"Replace with Current Game",@"square.and.arrow.down",NO,^{ [weak slotAction:5 item:item]; });
-            replace.accessibilityIdentifier=@"replaceSlot";
-            [card addArrangedSubview:replace];
-        }
-        UIButton *remove=button(@"Delete Quick Save",@"trash",NO,^{ [weak slotAction:0 item:item]; });
-        remove.accessibilityIdentifier=@"deleteSlot";
-        remove.tintColor=UIColor.systemRedColor;
-        [card addArrangedSubview:remove];
-    }];
-}
-- (void)renderSaves {
-    __weak typeof(self) weak=self;
-    UIStackView *s=[self card:@"Quick saves"];
-    [self note:@"Choose a save to load it. Use ••• to manage a slot. The newest save appears first." in:s];
-    NSString *dir=NSProcessInfo.processInfo.environment[@"FFX_STATES"]?:@"states";
-    NSFileManager *fm=NSFileManager.defaultManager;
-    NSMutableArray *slots=[NSMutableArray array], *imports=[NSMutableArray array];
-    for (NSString *file in [fm contentsOfDirectoryAtPath:dir error:NULL]) {
-        BOOL pcsx2=[file.pathExtension.lowercaseString isEqual:@"p2s"];
-        NSInteger n=[file hasPrefix:@"state_"]?[file substringFromIndex:6].integerValue:0;
-        if (!pcsx2 && ![file isEqual:@"quick.ffxsnap"] &&
-            !(n>0 && n<UINT32_MAX && [file isEqual:[NSString stringWithFormat:@"state_%ld.ffxsnap",(long)n]])) continue;
-        NSString *path=[dir stringByAppendingPathComponent:file];
-        NSDictionary *info=[fm attributesOfItemAtPath:path error:NULL];
-        if (![info.fileType isEqual:NSFileTypeRegular] || !info.fileModificationDate) continue;
-        if (!pcsx2 && (info.fileSize<32*1024*1024 || info.fileSize>256*1024*1024)) continue;
-        NSString *date=[NSDateFormatter localizedStringFromDate:info.fileModificationDate
-            dateStyle:NSDateFormatterMediumStyle timeStyle:NSDateFormatterMediumStyle];
-        NSString *title=pcsx2?file:[NSString stringWithFormat:@"#%ld   %@",(long)n,date];
-        [(pcsx2?imports:slots) addObject:@{@"slot":@(n),@"date":info.fileModificationDate,@"path":path,@"info":info,@"title":title}];
-    }
-    [slots sortUsingDescriptors:@[[NSSortDescriptor sortDescriptorWithKey:@"date" ascending:NO],
-                                  [NSSortDescriptor sortDescriptorWithKey:@"slot" ascending:NO]]];
-    if (!slots.count) [self note:@"No quick saves yet. Pause during play and choose Quick Save to create one." in:s];
-    NSUInteger end=MIN(_limit,slots.count);
-    for (NSUInteger i=0;i<end;i++) {
-        NSDictionary *item=slots[i];
-        UIButton *pick=button(item[@"title"],@"clock",NO,^{ [weak slotAction:4 item:item]; });
-        UIButtonConfiguration *c=pick.configuration;
-        UIImage *preview=previewImage(item[@"path"]);
-        if (preview) { c.image=[preview imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal]; c.imagePadding=12; }
-        if (!i) c.subtitle=@"Latest";
-        c.titleAlignment=UIButtonConfigurationTitleAlignmentLeading;
-        pick.configuration=c;
-        pick.accessibilityIdentifier=[@"slot-" stringByAppendingString:[item[@"slot"] stringValue]];
-        UIButton *more=button(nil,@"ellipsis",NO,^{ [weak manage:item]; });
-        more.accessibilityLabel=[@"Manage " stringByAppendingString:item[@"title"]];
-        more.accessibilityIdentifier=[@"manage-" stringByAppendingString:[item[@"slot"] stringValue]];
-        [more.widthAnchor constraintEqualToConstant:54].active=YES;
-        [s addArrangedSubview:stack(@[pick,more],NO)];
-    }
-    if (end<slots.count) {
-        UIButton *older=button(@"Show Older Saves",@"chevron.down",NO,^{
-            weak.limit+=20;
-            weak.focus.identifier=[@"slot-" stringByAppendingString:[slots[end][@"slot"] stringValue]];
-            [weak render];
-        });
-        older.accessibilityIdentifier=@"olderSaves";
-        [s addArrangedSubview:older];
-    }
-    if (imports.count) {
-        s=[self card:@"PCSX2 states"];
-        [self note:@"The OpenFayth importer accepts French PAL SCES-50491 states only. Use trusted files from your own game." in:s];
-        for (NSDictionary *item in imports) {
-            UIButton *pick=button(item[@"title"],@"doc",NO,^{ [weak slotAction:8 item:item]; });
-            pick.enabled=((_packs>>8)&7)==1;
-            [s addArrangedSubview:pick];
-        }
-    }
-}
-- (void)row:(NSString *)title control:(UIView *)v in:(UIStackView *)s {
+- (UILabel *)row:(NSString *)title control:(UIView *)v in:(UIStackView *)s {
     UILabel *t=label(title,UIFontTextStyleBody,UIColor.labelColor);
     [t setContentHuggingPriority:240 forAxis:UILayoutConstraintAxisHorizontal];
     [v setContentCompressionResistancePriority:760 forAxis:UILayoutConstraintAxisHorizontal];
     UIStackView *row=stack(@[t,v],UIContentSizeCategoryIsAccessibilityCategory(self.traitCollection.preferredContentSizeCategory));
     [row.heightAnchor constraintGreaterThanOrEqualToConstant:38].active=YES;
     [s addArrangedSubview:row];
+    return t;
 }
 - (void)change:(NSString *)key to:(NSNumber *)v {
+    if ([key hasPrefix:@"padTo"]) {
+        if (SinnerAssign(_values,key,v)) [self render];
+        return;
+    }
     _values[key]=v;
     if ([key isEqual:@"camera"]) {
         _values[@"widescreen"]=@(v.intValue!=0);
@@ -701,7 +700,7 @@ void of_show_measurement(const char *text) {
     }
     if ([key isEqual:@"resolution"]) {
         if ([heights() containsObject:v]) _lastHeight=v;
-        else _values[@"fsr"]=@0;
+        else { _values[@"fsr"]=@0; _values[@"autoScale"]=@0; }
     }
     [self render];
 }
@@ -802,7 +801,9 @@ void of_show_measurement(const char *text) {
         load.accessibilityIdentifier=@"quickLoad";
         if (_mode==1) {
 #if SINNER_PORTABLE
-            playButton=go; quickButton=load;
+            UIButton *latest=[self latestButton];
+            if (latest) [_body addArrangedSubview:latest];
+            playButton=go; quickButton=load; continueButton=latest;
             updateLaunchActions();
 #endif
             [_body addArrangedSubview:load];
@@ -815,12 +816,11 @@ void of_show_measurement(const char *text) {
             pair.distribution=UIStackViewDistributionFillEqually;
             [_body addArrangedSubview:group(pair)];
         }
-        UIButton *backup=button(@"Back Up Memory Card",@"externaldrive.badge.plus",NO,^{
-            [weak notice:@"Memory card" message:backupCard()];
-        });
+        UIButton *backup=button(@"Memory Card & Backups",@"externaldrive",NO,^{ [weak openCard]; });
         backup.accessibilityIdentifier=@"backupCard";
         backup.enabled=!cardBusy;
         [_body addArrangedSubview:backup];
+        if (_backupWarning) [self note:_backupWarning in:_body];
         if (cardBusy) [self note:@"Your memory card is busy. Resume and wait for the save to finish." in:_body];
         NSArray *names=@[@"Graphics",@"Controls & Display",@"Audio & Language",@"Gameplay"];
         NSArray *symbols=@[@"cube",@"gamecontroller",@"speaker.wave.2",@"wand.and.stars"];
@@ -830,6 +830,7 @@ void of_show_measurement(const char *text) {
             row.distribution=UIStackViewDistributionFillEqually; [_body addArrangedSubview:group(row)];
         }
 
+        [_body addArrangedSubview:[self presetsButton]];
         s=[self card:@"Internal resolution"];
         NSInteger h=_values[@"resolution"].integerValue;
         BOOL preset=[heights() containsObject:@(h)];
@@ -875,7 +876,15 @@ void of_show_measurement(const char *text) {
             if(fsr) [self note:@"FSR 1 renders the 3D scene one step lower and enlarges it to the selected resolution." in:s];
         }
         [self menu:@"frame_rate" title:@"Frame rate" values:@[@0,@30,@60,@90,@120,@144,@165,@1000] labels:@[@"Original",@"30 fps",@"60 fps",@"90 fps",@"120 fps",@"144 fps",@"165 fps",@"Unlimited"] in:s];
-        [self note:[NSString stringWithFormat:@"Higher targets interpolate frames without speeding up play. This display supports up to %ld Hz.",(long)surface.window.windowScene.screen.maximumFramesPerSecond] in:s];
+        [self note:[NSString stringWithFormat:@"The cap limits interpolated frames without changing game speed. This display supports up to %ld Hz.",(long)surface.window.windowScene.screen.maximumFramesPerSecond] in:s];
+        [self menu:@"displaySync" title:@"VSync" values:@[@0,@1,@2] labels:@[@"Automatic",@"On",@"Off if supported"] in:s];
+        NSArray *modes=@[@"", @"Synced (FIFO)", @"Mailbox", @"Immediate"];
+        uint8_t current=atomic_load(&activeSync);
+        NSString *status=_mode==2 && current && current<modes.count?[NSString stringWithFormat:@"Active output · %@",modes[current]]:@"";
+        [self note:@"Automatic syncs 30 and 60 fps. Off requests a lower-latency mode. iPadOS may still sync to the display." in:s];
+        if (status.length) [self note:status in:s];
+        if (_mode==2 && of_sync_policy()==2 && current==1)
+            [self note:@"This display kept VSync on. Your frame cap still applies." in:s];
         if(!fsr) {
             BOOL metal=of_spatial_available();
             [self menu:@"displayFilter" title:@"Display filter"
@@ -893,11 +902,22 @@ void of_show_measurement(const char *text) {
             [self toggle:@"nativeText" title:@"Native text (Beta)" in:s].enabled=spatial;
             [self note:spatial?@"Draw supported text and HUD layers after MetalFX. Enable Retina output for full display resolution.":@"Choose MetalFX Spatial to enable native text." in:s];
         }
-        [self note:@"Changes apply on Play or Resume. Select opens Pause on a controller. On the screen, tap the top center to reveal the pause button." in:_body];
+        UILabel *tip=label(pauseHint(),UIFontTextStyleFootnote,UIColor.secondaryLabelColor);
+        self.controllerHint=tip;
+        [_body addArrangedSubview:tip];
         if (_mode==1 && [NSUserDefaults.standardUserDefaults boolForKey:@"checkSinnerReleases"]) {
             UILabel *status=label(releaseStatus,UIFontTextStyleFootnote,aqua());
             releaseLabel=status;
             [_body addArrangedSubview:status];
+        }
+        if (_mode==2) {
+            UIButton *restart=button(@"Restart Game",@"arrow.clockwise",NO,^{
+                [weak confirm:@"Restart Game?" message:@"Return to the opening logos. Unsaved progress will be lost. Your quick saves and memory card will stay unchanged."
+                       action:@"Restart Game" perform:^{ [weak finish:9]; }];
+            });
+            restart.accessibilityIdentifier=@"restartGame";
+            restart.enabled=!cardBusy;
+            [_body addArrangedSubview:restart];
         }
         UIButton *quit=button(@"Quit Game",@"power",NO,^{
             [weak confirm:@"Quit Game?" message:@"Sinner will close. Any unsaved progress will be lost." action:@"Quit Game" perform:^{ [weak finish:6]; }];
@@ -908,6 +928,8 @@ void of_show_measurement(const char *text) {
         break;
     }
     case 1: {
+        _reloadOnReturn=YES;
+        [_body addArrangedSubview:[self presetsButton]];
         s=[self card:@"Textures"];
         [self menu:@"anisotropy" title:@"Anisotropic filter" values:@[@1,@2,@4,@8,@16] labels:@[@"Original",@"2×",@"4×",@"8×",@"16×"] in:s];
         [self toggle:@"hd_textures" title:@"Use texture packs" in:s];
@@ -923,7 +945,7 @@ void of_show_measurement(const char *text) {
             [self menu:@"shadow_strength" title:@"Strength" values:@[@0,@1,@2] labels:@[@"Light",@"Normal",@"Strong"] in:s];
         }
         s=[self card:@"Graphics test"];
-        [self note:@"Measure the paused scene offscreen with the settings in use. Pending edits apply when you resume. Detailed timings go to session.log." in:s];
+        [self note:@"Test the paused scene offscreen with the settings in use. Pending edits apply on resume. The latest timings are saved locally in Files → Sinner → speed_test.txt." in:s];
         UIButton *runTest=button(@"Run Graphics Test",@"speedometer",NO,^{
             if (!canMeasure || measuring || result) return;
             measuring=YES;
@@ -944,6 +966,9 @@ void of_show_measurement(const char *text) {
         break;
     }
     case 2: {
+        UIButton *controller=button(@"Controller Settings",@"gamecontroller.fill",NO,^{ [weak openController]; });
+        controller.accessibilityIdentifier=@"controllerSettings";
+        [_body addArrangedSubview:controller];
         UIButton *shortcuts=button(@"Button Shortcuts",@"gamecontroller",NO,^{[weak open:7];});
         shortcuts.accessibilityIdentifier=@"shortcuts";
         [_body addArrangedSubview:shortcuts];
@@ -960,10 +985,9 @@ void of_show_measurement(const char *text) {
         }
         [self note:@"Tap near the top center to show Pause for three seconds, then tap the icon. This works even when the touch buttons are hidden." in:s];
         s=[self card:@"Controller"];
-        [self note:@"Select / Back / View opens or resumes. Start stays with the game and skips the opening logos. Use the touch Select button or Space for battle help." in:s];
-        [self note:@"Use the D-pad or left stick to move and change values. A / Cross chooses, B / Circle goes back, and L1 / R1 move five items. Y / Triangle applies a shortcut draft or reverts edits on the main panel." in:s];
+        [self note:SinnerMenuHelp(controllerLayout) in:s];
         s=[self card:@"Keyboard shortcuts"];
-        [self note:@"WASD   Left stick      Arrows   D-pad\nZ X C V   □ × ○ △      Q E   L1 R1      1 3   L2 R2\nReturn   Start      Space   Select      Esc   Pause / Resume      F2   Pause" in:s];
+        [self note:@"In Glass, use arrows to move and adjust, Return to choose, and Escape to go back.\n\nWASD   Left stick      Arrows   D-pad\nZ X C V   □ × ○ △      Q E   L1 R1      1 3   L2 R2\nReturn   Start      Space   Select      Esc   Pause / Resume      F2   Pause" in:s];
         s=[self card:@"Display"];
         [self toggle:@"retinaOutput" title:@"Retina output" in:s];
         [self note:@"Present at full display resolution. This increases GPU load independently of the game resolution." in:s];
@@ -1047,7 +1071,7 @@ void of_show_measurement(const char *text) {
         NSString *key=_editingBinding[0];
         NSString *problem=[self bindingProblem];
         self.navigationItem.rightBarButtonItem.enabled=problem==nil;
-        s=[self card:_draft?buttonSummary(_draft):@"Unassigned"];
+        s=[self card:_draft?buttonSummary(_draft,_values):@"Unassigned"];
         if (problem) {
             UILabel *warning=label(problem,UIFontTextStyleSubheadline,UIColor.systemOrangeColor);
             warning.accessibilityIdentifier=@"shortcutConflict";
@@ -1061,16 +1085,20 @@ void of_show_measurement(const char *text) {
         }
         if ([key isEqual:@"shortcut_quick_load"]) [self note:@"Hold for one second to load the latest quick save. Unsaved progress will be lost." in:s];
         if ([key isEqual:@"mod_buttons"]) [self note:@"Set the fast-forward speed in Gameplay." in:s];
-        [buttonNames() enumerateObjectsUsingBlock:^(NSString *name, NSUInteger i, BOOL *stop){
-            uint16_t bit=buttonBit(i);
+        SinnerController layout=SinnerPromptLayout(SinnerLayout(_values));
+        NSArray *physical=SinnerPhysicalNames(layout.prompts);
+        [SinnerButtonNames() enumerateObjectsUsingBlock:^(NSString *name, NSUInteger i, BOOL *stop){
+            uint16_t bit=SinnerButtonBit(i);
             UISwitch *v=[UISwitch new];
-            v.on=(self.draft & bit)!=0; v.accessibilityLabel=name;
+            NSString *input=physical[SinnerSourceButton(layout,i)];
+            NSString *text=[input isEqual:name]?name:[NSString stringWithFormat:@"%@  →  %@",input,name];
+            v.on=(self.draft & bit)!=0; v.accessibilityLabel=text;
             v.accessibilityIdentifier=[@"shortcutButton-" stringByAppendingString:name];
             [v addAction:[UIAction actionWithHandler:^(UIAction *a){
                 weak.draft ^= bit;
                 [weak render];
             }] forControlEvents:UIControlEventValueChanged];
-            [self row:name control:v in:s];
+            SinnerSetButtonLabel([self row:text control:v in:s],layout,i);
         }];
         if (![key isEqual:@"mod_buttons"] && _draft) {
             UIButton *clear=button(@"Clear Shortcut",@"xmark.circle",NO,^{weak.draft=0; [weak render];});
@@ -1090,7 +1118,7 @@ void of_show_measurement(const char *text) {
             if (mask) {
                 UIButton *edit=button(name,@"gamecontroller",NO,^{[weak editBinding:entry];});
                 UIButtonConfiguration *c=edit.configuration;
-                c.subtitle=buttonSummary(mask);
+                c.subtitle=buttonSummary(mask,_values);
                 c.titleAlignment=UIButtonConfigurationTitleAlignmentLeading;
                 edit.configuration=c; edit.contentHorizontalAlignment=UIControlContentHorizontalAlignmentLeading;
                 edit.accessibilityIdentifier=key; edit.accessibilityLabel=name; edit.accessibilityValue=c.subtitle;
@@ -1169,6 +1197,8 @@ void of_attach(UIView *view,UIView *pad) {
             usingBlock:^(NSNotification *note){
                 if ([note.name isEqualToString:GCKeyboardDidDisconnectNotification]) resetKeyboard();
                 updatePadVisibility();
+                refreshFocus();
+                [UIMenuSystem.mainSystem setNeedsRebuild];
             }];
     reveal=[UIButton buttonWithType:UIButtonTypeCustom];
     reveal.accessibilityLabel=@"Show pause button";
@@ -1198,7 +1228,7 @@ const char *of_changes(void) { return changes.UTF8String; }
 void of_present(int mode,const char *text,uint32_t packs,bool voices,const char *catalogue,int sigils,
                 bool busy,bool benchmark) {
     request=0; result=0; changes=@"";
-    selectedImport=nil; selectedSlot=0; measurement=nil;
+    selectedImport=nil; selectedSlot=0; pendingReplace=nil; measurement=nil;
     cardBusy=busy; canMeasure=benchmark; measuring=NO; sheetReady=NO;
     UIViewController *host=surface.window.rootViewController;
     if (!host || host.presentedViewController) { request=mode; result=1; return; }
@@ -1218,8 +1248,11 @@ void of_present(int mode,const char *text,uint32_t packs,bool voices,const char 
     }
     NSUserDefaults *defaults=NSUserDefaults.standardUserDefaults;
     for(NSString *key in deviceKeys()) d[key]=@([defaults boolForKey:key]);
+    [d addEntriesFromDictionary:controllerPreferences()];
     d[@"displayFilter"]=@(of_filter());
+    d[@"displaySync"]=@(of_sync_policy());
     d[@"padOpacity"]=[defaults objectForKey:@"padOpacity"]?:@100;
+    if (![heights() containsObject:d[@"resolution"]]) d[@"autoScale"]=@0;
     int language=[d[@"language"] intValue];
     if(language && !(packs & (1u<<language)) && (language!=2 || (packs>>8)==2)) d[@"language"]=@0;
     d[@"camera"]=@(![d[@"widescreen"] boolValue]?0:([d[@"wide_ten"] boolValue]?1:2));
@@ -1235,6 +1268,7 @@ void of_present(int mode,const char *text,uint32_t packs,bool voices,const char 
         if (!host.view.window || host.presentedViewController) { request=mode; result=1; return; }
         [host presentViewController:nav animated:YES completion:^{
             sheetReady=YES;
+            if (!cardBusy) [vc autoBackupIfNeeded];
             refreshFocus();
             fprintf(stderr,"Glass panel ready mode=%d\n",mode);
         }];

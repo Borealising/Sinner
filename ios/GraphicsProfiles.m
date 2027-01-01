@@ -1,0 +1,109 @@
+#import "GraphicsProfiles.h"
+
+static NSDictionary *options(void) {
+    static NSDictionary *values;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSArray *flag=@[@0,@1];
+        values=@{
+            @"resolution":@[@416,@832,@480,@720,@1080,@1440,@2160],
+            @"frame_rate":@[@0,@30,@60,@90,@120,@144,@165,@1000],
+            @"anisotropy":@[@1,@2,@4,@8,@16],
+            @"displayFilter":@[@0,@1,@2,@3,@4,@5], @"displaySync":@[@0,@1,@2], @"shadow_strength":@[@0,@1,@2],
+            @"widescreen":flag, @"wide_ten":flag, @"expand_y":flag, @"mod_detailed":flag,
+            @"shadows":flag, @"shadows_on_characters":flag, @"shadows_by_characters":flag,
+            @"shadows_by_scenery":flag, @"hd_textures":flag, @"antialias":flag,
+            @"retinaOutput":flag, @"fsr":flag, @"autoScale":flag
+        };
+    });
+    return values;
+}
+static NSDictionary *preset(NSString *name, NSString *icon, NSString *key, NSNumber *height,
+                            NSNumber *fps, NSNumber *aniso, BOOL detailed, BOOL shadows, BOOL adaptive) {
+    NSDictionary *tuning=@{
+        @"resolution":height, @"frame_rate":fps, @"anisotropy":aniso,
+        @"displayFilter":@0, @"displaySync":@0, @"retinaOutput":@0, @"antialias":@0,
+        @"autoScale":@(adaptive), @"fsr":@(adaptive), @"mod_detailed":@(detailed),
+        @"shadows":@(shadows), @"shadows_on_characters":@1, @"shadows_by_characters":@1,
+        @"shadows_by_scenery":@1, @"shadow_strength":@1
+    };
+    return @{@"title":name, @"symbol":icon, @"id":key, @"values":tuning, @"enabled":@(fps.integerValue>0)};
+}
+NSArray<NSDictionary *> *SinnerPresets(NSInteger hz) {
+    NSNumber *fast=hz>=120?@120:hz>=90?@90:@0;
+    return @[
+        preset(@"Battery Saver",@"leaf",@"battery",@416,@30,@1,NO,NO,NO),
+        preset(@"Balanced",@"scale.3d",@"balanced",@832,@60,@4,YES,NO,NO),
+        preset(@"High Detail",@"sparkles",@"detail",@1080,@60,@8,YES,YES,NO),
+        preset(@"Adaptive",@"gauge.with.dots.needle.50percent",@"adaptive",@1080,@60,@4,YES,NO,YES),
+        preset(@"High Refresh",@"speedometer",@"fast",@832,fast,@2,YES,NO,NO)
+    ];
+}
+NSArray<NSDictionary *> *SinnerFraming(void) {
+    return @[
+        @{@"title":@"Original 4:3", @"values":@{@"widescreen":@0,@"wide_ten":@0,@"expand_y":@0}},
+        @{@"title":@"16:10 · Expanded vertically", @"values":@{@"widescreen":@1,@"wide_ten":@1,@"expand_y":@1}},
+        @{@"title":@"16:9 · Expanded vertically", @"values":@{@"widescreen":@1,@"wide_ten":@0,@"expand_y":@1}},
+        @{@"title":@"16:10 · Standard", @"values":@{@"widescreen":@1,@"wide_ten":@1,@"expand_y":@0}},
+        @{@"title":@"16:9 · Standard", @"values":@{@"widescreen":@1,@"wide_ten":@0,@"expand_y":@0}},
+    ];
+}
+static BOOL valid(NSString *key, id value) {
+    return [value isKindOfClass:NSNumber.class] && [options()[key] containsObject:value];
+}
+NSDictionary *SinnerGraphicsSnapshot(NSDictionary *values) {
+    if (![values isKindOfClass:NSDictionary.class]) return nil;
+    NSMutableDictionary *snapshot=[NSMutableDictionary dictionary];
+    for (NSString *key in options()) {
+        if (!valid(key,values[key])) return nil;
+        snapshot[key]=@([values[key] integerValue]);
+    }
+    return snapshot.copy;
+}
+BOOL SinnerApplyGraphics(NSMutableDictionary *draft, NSDictionary *changes, BOOL metalFX) {
+    if (![changes isKindOfClass:NSDictionary.class] || !changes.count) return NO;
+    for (NSString *key in changes) if (!valid(key,changes[key])) return NO;
+    NSMutableDictionary *result=draft.mutableCopy;
+    for (NSString *key in changes) result[key]=@([changes[key] integerValue]);
+    if (!SinnerGraphicsSnapshot(result)) return NO;
+    if (!metalFX && [result[@"displayFilter"] intValue]==5) result[@"displayFilter"]=@0;
+    NSInteger rows=[result[@"resolution"] integerValue];
+    if (rows==416 || rows==832) {
+        result[@"fsr"]=@0;
+        result[@"autoScale"]=@0;
+    }
+    result[@"camera"]=@(![result[@"widescreen"] boolValue]?0:([result[@"wide_ten"] boolValue]?1:2));
+    [draft setDictionary:result];
+    return YES;
+}
+NSString *SinnerGraphicsSummary(NSDictionary *v) {
+    NSInteger h=[v[@"resolution"] integerValue],fps=[v[@"frame_rate"] integerValue];
+    NSString *height=h==416?@"1×":h==832?@"2×":[NSString stringWithFormat:@"%ldp",(long)h];
+    NSString *rate=fps==0?@"Original":fps==1000?@"Unlimited":[NSString stringWithFormat:@"%ld fps",(long)fps];
+    NSMutableArray *parts=[NSMutableArray arrayWithObjects:height,rate,nil];
+    if ([v[@"autoScale"] boolValue] && h!=416 && h!=832) [parts addObject:@"Auto"];
+    if ([v[@"fsr"] boolValue]) [parts addObject:@"FSR 1"];
+    else if ([v[@"displayFilter"] intValue]==5) [parts addObject:@"MetalFX"];
+    if ([v[@"mod_detailed"] boolValue]) [parts addObject:@"Detailed models"];
+    if ([v[@"shadows"] boolValue]) [parts addObject:@"Shadows"];
+    if ([v[@"displaySync"] intValue]==1) [parts addObject:@"VSync"];
+    if ([v[@"displaySync"] intValue]==2) [parts addObject:@"VSync off if supported"];
+    return [parts componentsJoinedByString:@"  ·  "];
+}
+NSString *SinnerGraphicsLabel(NSDictionary *draft, NSInteger maximumHz) {
+    for (NSDictionary *preset in SinnerPresets(maximumHz)) {
+        if (![preset[@"enabled"] boolValue]) continue;
+        BOOL matches=YES;
+        for (NSString *key in preset[@"values"]) {
+            if (![draft[@"shadows"] boolValue] && ([key hasPrefix:@"shadows_"] || [key isEqual:@"shadow_strength"])) continue;
+            if (![draft[key] isEqual:preset[@"values"][key]]) { matches=NO; break; }
+        }
+        if (matches) return preset[@"title"];
+    }
+    return @"Custom";
+}
+NSString *SinnerFramingLabel(NSDictionary *v) {
+    if (![v[@"widescreen"] boolValue]) return @"4:3";
+    NSString *aspect=[v[@"wide_ten"] boolValue]?@"16:10":@"16:9";
+    return [v[@"expand_y"] boolValue]?[aspect stringByAppendingString:@" expanded"]:aspect;
+}

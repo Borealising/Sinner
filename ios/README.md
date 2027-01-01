@@ -1,15 +1,17 @@
 # Build Sinner for iPad
 
-This experimental port builds on OpenFayth 1.2.5 with [selected changes through 1.3.6](UPSTREAM.md). Keep the generated sources, signed application, disc and personal data private. The port uses the upstream GPL-3.0-or-later terms. SDL 2.32.10 is built separately under its own license.
+This experimental port builds on OpenFayth 1.2.5 with [selected changes through 1.3.7](UPSTREAM.md). Keep the generated sources, signed application, disc and personal data private. The port uses the upstream GPL-3.0-or-later terms. SDL 2.32.10 is built separately under its own license.
 
 For the portable iPad builds, start with [on-device setup](ON_DEVICE.md). That build uses an empty, signed app with a Files importer and requires no disc on the build computer. The commands below describe the alternate Mac-translated build. Use a separate parent directory for each configuration to keep the generated files and Xcode products apart.
 
 ## Local build
 
+Run `ios/tests/run.sh` on macOS for the save library, graphics profiles and controller mapping tests. These checks use temporary fixtures and need no disc, signing identity or connected device.
+
 Use a new folder on an Apple silicon Mac with Xcode, a signed-in development team, an iPad on iPadOS 17 or later, CMake 3.24 or newer, Python 3.9 or later and rustup. Keep the checkout in a dedicated parent directory. The scripts use sibling directories SDL, sdlbuild and apple. Run the following in that parent directory.
 
 ```sh
-git clone --branch v0.0.8 https://github.com/Borealising/Sinner.git
+git clone --branch v0.0.9 https://github.com/Borealising/Sinner.git
 cd Sinner
 rustup toolchain install 1.100.1 --profile minimal --target aarch64-apple-ios
 export RUSTUP_TOOLCHAIN=1.100.1
@@ -34,27 +36,27 @@ The app looks for Documents/game.iso. Choose **Play** on the startup panel. The 
 
 ## Glass pause menu
 
-In 0.0.8 (build 12), the Glass panel handles pause, saves, settings and the graphics test. The game’s own Start button still skips the logos and works in the game. Play and Resume apply pending settings. Revert discards them.
+In 0.0.9 (build 14), the Glass panel handles pause, saves, settings and the graphics test. The game’s own Start button still skips the logos and works in the game. Play and Resume apply pending settings. Revert discards pending edits. Saved profiles and file operations take effect immediately. See [the player guide](PLAYING.md) for save recovery, presets and controller setup.
 
 - **Touch** · Tap near the top center to show the pause icon, then tap the icon. It hides after three seconds. This works when the rest of the touch controls are hidden.
 - **Controller** · Press **Select** to open Glass or resume. Use **−** on a Switch controller, **View** on Xbox or **Back** on older controllers. During play, **B** keeps its in-game action. In Glass, Select cancels a confirmation or applies a valid draft in the shortcut editor.
-- **Keyboard** · Escape or F2 opens the panel. Escape goes back in a submenu or resumes from the main panel. Space and the touch Select button retain the original in-game Select action, including battle help.
+- **Keyboard** · Escape or F2 opens the panel. Arrows move or adjust, Return chooses and Escape goes back in a submenu or resumes from the main panel. Space and the touch Select button retain the original in-game Select action, including battle help.
 
 | Controller | Action in Glass |
 | --- | --- |
 | D-pad or left stick | Move up and down. Use left and right to adjust values or move between adjacent buttons. |
-| A / Cross | Choose, toggle or open a list |
-| B / Circle | Go back, cancel a prompt or resume from the main pause panel |
+| Bottom face button by default (Cross, Switch B, Xbox A) | Choose, toggle or open a list |
+| Right face button by default (Circle, Switch A, Xbox B) | Go back, cancel a prompt or resume from the main pause panel |
 | L1 / R1 | Jump five controls |
-| Y / Triangle | Finish editing a shortcut or use Done in a submenu. Revert pending changes on the main panel. |
+| Top face button (Triangle, Switch X, Xbox Y) | Finish editing a shortcut or use Done in a submenu. Revert pending changes on the main panel. |
 
-**Graphics → Run Graphics Test** measures the paused scene offscreen using the active settings. The result is time per frame for that scene. Detailed timings go to session.log. **Controls & Display → Sinner updates** checks public GitHub release metadata on request. Checking on launch is optional and off by default. Installation stays manual.
+**Graphics → Run Graphics Test** measures the paused scene offscreen using the active settings. The result is time per frame for that scene. The last completed test writes 17 rows of timings to **speed_test.txt** in the Sinner folder in Files. This measures a paused render workload. It excludes the display and live game logic. **Controls & Display → Sinner updates** checks public GitHub release metadata on request. Checking on launch is optional and off by default. Installation stays manual.
 
 ## Button shortcuts and optional cheats
 
 Open **Controls & Display → Button Shortcuts → Add Shortcut**. Pick an action, choose buttons and tap **Done**. Tap **Play** or **Resume** to apply the changes. You can use touch buttons, a controller or mapped keyboard keys. Tap an assigned action to edit or clear it.
 
-- The 31 new actions start unassigned. A single button keeps its normal game action. Use a combination to reduce unintended input. Two shortcuts cannot use the same combination or include all the buttons of another shortcut.
+- The 31 actions start unassigned. A single button keeps its normal game action. Use a combination to reduce unintended input. Two shortcuts cannot use the same combination or include all the buttons of another shortcut.
 - **Quick Save** creates a new slot. Hold **Quick Load** for one second to load the newest quick save. This discards progress made since that snapshot. Use the pause panel to choose a specific slot.
 - **Fast-forward** keeps its original button assignment, even when off. Change the speed under **Gameplay**. The **Random encounters** shortcut switches between no encounters and the normal rate.
 
@@ -64,7 +66,7 @@ Under **Gameplay → Optional cheats**, **Translate Al Bhed** displays translate
 
 ## Graphics in 0.0.7
 
-In **Graphics → Internal resolution**, select a fixed scale or **Height preset**. Choose **Play** or **Resume** to apply it. The dimensions shown under the selector describe the 3D scene before upscaling.
+In **Internal resolution** on the main Glass panel, select a fixed scale or **Height preset**. Choose **Play** or **Resume** to apply it. The dimensions shown under the selector describe the 3D scene before upscaling.
 
 | Camera view | 1× Original | 2× |
 | --- | --- | --- |
@@ -83,7 +85,7 @@ The original pixels are rectangular. A 4:3 scene fills a 4:3 area on the display
 
 Choose 4:3, 16:10 or 16:9 under Camera view. Some scripted shots can expose gaps in expanded view. Frame rate selects an interpolation target. Some effects and fast-forward can suspend interpolation. The screen's refresh rate also limits what you see. Graphics includes detailed models and shadows. Controls & Display includes touch opacity, button visibility, fonts and a performance counter. Audio & Language and Gameplay contain the volume, language, speed and balance settings.
 
-Back up progress before updating. Quick Load now checks the header, memory sizes and block layout before closing a live session. A structurally valid file can still contain incompatible game data. From Pause, Quick Save creates a numbered file under Documents/states. Quick Load at startup or during play shows the newest snapshots first. Choose **Show Older Saves** to see more. Select a snapshot to load it or use **•••** to manage it. Replacing a snapshot requires a live game. Loading, replacing and deleting each require confirmation. The PCSX2 converter only accepts French PAL states and stays unavailable on the English disc. Use only trusted snapshots from the same disc and build. Use in-game save spheres for lasting progress in Documents/memcard0. Keep test progress separate from long-term saves.
+Back up progress before updating. Quick Load checks the header, memory sizes and block layout before closing a live session. Saves written by 0.0.9 on iPad also include a CRC-32 checksum of the blocks in the reserved bytes of the v1 header. A structurally valid file can still contain incompatible game data. From Pause, Quick Save creates a numbered file under Documents/states. Quick Load at startup or during play shows the newest snapshots first. Choose **Show More Saves** to see more. Select a snapshot to load it or use **•••** to manage it. Replacing a snapshot requires a live game. Loading, replacing and deleting each require confirmation. The PCSX2 converter only accepts French PAL states and stays unavailable on the English disc. Use only trusted snapshots from the same disc and build. Use in-game save spheres for lasting progress in Documents/memcard0. Keep test progress separate from long-term saves.
 
 ## iPad controls and display
 
@@ -92,7 +94,9 @@ Back up progress before updating. Quick Load now checks the header, memory sizes
 - Adaptive audio buffering starts with 180 ms of queued sound and reduces the target to 100 ms during steady play. Turn on **Audio & Language → Extra audio buffering** if you hear gaps. This keeps the 180 ms target. Choose **Resume** to apply the change. Quick Load clears the previous scene’s audio and waits for new sound.
 - Auto resolution is optional. It lowers working resolution under sustained slowdown or serious heat, with the selected resolution as the ceiling. A minute of nominal temperature and steady performance permits a step back up. Auto can reach 416 lines. At that minimum there is no smaller input for FSR 1.
 - With FSR 1 off, choose Bilinear, Crisp, Nearest, Bicubic, Bicubic + Sharpen or MetalFX Spatial on supported devices. Smooth edges is available with Bilinear. MetalFX is experimental. It scales smaller images to the fitted display area and uses bilinear sampling for downscaling. It waits for the engine and MetalFX queues in sequence, which can affect timing. Controls & Display → Retina output enables full panel resolution at a higher GPU cost.
-- Quick Save creates a preview when a frame is available. Older states without pictures still load. Back Up Memory Card copies the current in-game card into a dated folder in Documents/Card Backups. This is a manual copy. It leaves live saves alone and excludes quick saves. To protect against app deletion, copy memcard0, states and Card Backups to another location using Files while the app is closed. No automatic restore is performed.
+- Quick Save creates a preview when a frame is available. Older states without pictures still load. [Save management](PLAYING.md) covers Recovery, automatic card backups, individual slot restore and external copies. Keep a backup outside Sinner before updating or changing the signing identity.
+- **Controller Settings → Button prompts** defaults to Automatic. [In-game icons](PLAYING.md#controller-settings) follow the active controller and your button assignments. Touch controls and disconnecting restore the original PS2 icons. You can change which side confirms in Glass separately from gameplay remapping. Only directional input repeats. The controller tester shows physical input and the resulting game actions.
+- **Restart Game** returns to the opening sequence in the same app. The confirmation warns that unsaved progress will be lost. It stays disabled during a card operation.
 
 ## Diagnostics
 

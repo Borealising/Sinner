@@ -945,7 +945,7 @@ impl AudioOut {
     pub fn push(&mut self, samples: &[i16]) {
         self.frames += (samples.len() / 2) as u64;
         self.vbl += 1;
-        if crate::frame_pacing::PASS.load(std::sync::atomic::Ordering::Relaxed) { return; }
+        if crate::frame_pacing::unpaced() { return; }
 
         // Sound card lost: retry every 2 s (outside the normal path, opening blocks).
         #[cfg(any(target_os = "ios", test))]

@@ -5,6 +5,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+#[cfg(any(target_os = "ios", all(test, unix)))]
+pub(crate) mod ipad_preview;
+
 /// Thumbnail width.
 const VIEW: usize = 200;
 
@@ -33,6 +36,13 @@ pub struct State { /** 0: "quick", file of the versions with fixed slots. */ pub
 pub fn list_value() -> Vec<State> {
     let mut l: Vec<_> = std::fs::read_dir(folder_value()).into_iter().flatten().flatten().filter_map(|e| {
         let (k, m) = (number_value(&e.path())?, e.metadata().ok()?);
+        #[cfg(target_os = "ios")]
+        {
+            use std::os::unix::fs::MetadataExt;
+            if !e.file_type().ok()?.is_file() || m.nlink() != 1 || k >= u32::MAX as usize {
+                return None;
+            }
+        }
         Some((m.modified().ok()?, k, m.len()))
     }).collect();
     l.sort_by(|a, b| b.cmp(a));
@@ -43,8 +53,43 @@ pub fn list_value() -> Vec<State> {
 pub fn new_value() -> usize {
     static LAST: Mutex<usize> = Mutex::new(0);
     let mut d = LAST.lock().unwrap();
-    *d = list_value().iter().map(|e| e.k).max().unwrap_or(0).max(*d) + 1;
+    #[cfg(target_os = "ios")]
+    {
+        let next = next_ipad_slot(&folder_value(), *d);
+        if next == usize::MAX { return next; }
+        *d = next;
+    }
+    #[cfg(not(target_os = "ios"))]
+    { *d = list_value().iter().map(|e| e.k).max().unwrap_or(0).max(*d) + 1; }
     *d
+}
+
+// Match Glass's 32-bit slot numbers. Keep pending saves, orphan labels,
+// previews and links occupied. Even a very large imported filename must
+// not wrap the next save around to the legacy quick slot.
+#[cfg(any(target_os = "ios", test))]
+fn next_ipad_slot(dir: &Path, last: usize) -> usize {
+    let mut used = std::collections::BTreeSet::new();
+    // A missing directory is valid on the very first save. A failed
+    // listing, a non-directory or a symlink must never mean "empty".
+    match dir.symlink_metadata() {
+        Ok(info) if info.is_dir() => {
+            let Ok(entries) = std::fs::read_dir(dir) else { return usize::MAX };
+            for entry in entries {
+                let Ok(entry) = entry else { return usize::MAX };
+                let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+                let Some(tail) = name.strip_prefix("state_") else { continue };
+                let Ok(n) = tail.split('.').next().unwrap_or("").parse::<u32>() else { continue };
+                if n != 0 && n != u32::MAX { used.insert(n as usize); }
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        _ => return usize::MAX,
+    }
+    if last != 0 { used.insert(last); }
+    let top = used.last().copied().unwrap_or(0);
+    if top < u32::MAX as usize - 1 { return top + 1; }
+    (1..u32::MAX as usize).find(|i| !used.contains(i)).unwrap_or(usize::MAX)
 }
 
 /// Deletes a state and its thumbnail.
@@ -129,8 +174,21 @@ pub fn message() -> Option<String> { MESSAGE.lock().unwrap().as_ref().filter(|m|
 
 /// Prepares the writing of slot `k` by the game; returns the file where the engine must place the displayed picture.
 pub fn request_value(k: usize) -> Option<String> {
+    #[cfg(target_os = "ios")]
+    if k >= u32::MAX as usize {
+        announce("No free quick save slot");
+        return None;
+    }
     if let Err(e) = std::fs::create_dir_all(folder_value()) { announce(pick(["Dossier « states » impossible", "Cannot create the \"states\" folder", "Ordner „states“ nicht möglich", "Cartella «states» impossibile", "No se puede crear «states»"])); eprintln!("STATES: {e}"); return None; }
+    #[cfg(target_os = "ios")]
+    if !folder_value().symlink_metadata().is_ok_and(|m| m.is_dir()) {
+        announce("Quick save folder unavailable");
+        return None;
+    }
     *ps2_rt::frontend::PATH_STATE.lock().unwrap() = Some(file_value(k).to_string_lossy().into_owned());
+    #[cfg(target_os = "ios")]
+    { Some(ipad_preview::request(k)) }
+    #[cfg(not(target_os = "ios"))]
     Some(folder_value().join(name_value(k) + ".view")).map(|p| { let _ = std::fs::remove_file(&p); p.to_string_lossy().into_owned() })
 }
 
@@ -140,7 +198,14 @@ pub fn suit() {
     let Some(k) = number_value(Path::new(&path_value)) else { return };
     announce(if succeeded { pick(["Sauvegarde {k} faite", "Save {k} done", "Spielstand {k} gespeichert", "Salvataggio {k} fatto", "Partida {k} guardada"]).replace("{k}", &k.to_string()) }
         else { pick(["Sauvegarde impossible", "Could not save", "Speichern fehlgeschlagen", "Salvataggio fallito", "No se pudo guardar"]).into() });
-    if !succeeded { return; }
+    #[cfg(target_os = "ios")]
+    ipad_preview::finished(k, Path::new(&path_value), succeeded);
+    #[cfg(not(target_os = "ios"))]
+    if succeeded { store_preview(k); }
+}
+
+#[cfg(not(target_os = "ios"))]
+fn store_preview(k: usize) {
     let raw_value = folder_value().join(name_value(k) + ".view");
     std::thread::spawn(move || {
         // The engine writes the picture on its side: wait for it a little.
@@ -162,18 +227,31 @@ pub fn suit() {
 static RESUME: Mutex<Option<PathBuf>> = Mutex::new(None);
 
 #[cfg(target_os = "ios")]
-type Prepared = (PathBuf, Vec<u8>);
+pub enum Prepared { Snapshot(PathBuf, Vec<u8>), Restart }
+#[cfg(target_os = "ios")]
+pub fn restart() {
+    *RESUME.lock().unwrap() = Some(Prepared::Restart);
+}
 #[cfg(target_os = "ios")]
 static RESUME: Mutex<Option<Prepared>> = Mutex::new(None);
 
 #[cfg(target_os="ios")]
 pub fn take_resume() -> Option<Prepared> { RESUME.lock().unwrap().take() }
 
-/// Keep the filename and thumbnail rules identical to the other front ends.
+/// Glass checks a selected file without changing any game state.
+/// The actual load repeats this check on the bytes it will resume from.
 #[cfg(target_os = "ios")]
 #[no_mangle]
-pub extern "C" fn sinner_delete_slot(k: u32) -> bool {
-    !ps2_rt::memcard::snapshot_busy() && delete_value(k as usize).is_ok()
+pub extern "C" fn sinner_check_snapshot(path: *const std::ffi::c_char) -> u8 {
+    use std::ffi::CStr;
+    if path.is_null() || ps2_rt::memcard::snapshot_busy() { return 0; }
+    // The save library keeps the selected NSString alive for this call.
+    let Ok(name) = (unsafe { CStr::from_ptr(path) }).to_str() else { return 0; };
+    match read_for_resume(Path::new(name)) {
+        Err(_) => 0,
+        Ok(data) if &data[40..44] == b"SNR1" => 2,
+        Ok(_) => 1,
+    }
 }
 
 #[cfg(target_os = "ios")]
@@ -227,7 +305,7 @@ pub fn choose(p: &Path) -> Result<(), String> {
     #[cfg(target_os = "ios")]
     let ready = {
         let bytes = read_for_resume(&ready)?;
-        (ready, bytes)
+        Prepared::Snapshot(ready, bytes)
     };
     #[cfg(not(target_os = "ios"))]
     if !std::fs::read(&ready).is_ok_and(|d| d.starts_with(b"FFXSNAP\0") && d.get(16..24).is_some_and(|t| t == (d.len() as u64).to_le_bytes())) { return Err("damaged file".into()); }
@@ -238,7 +316,7 @@ pub fn choose(p: &Path) -> Result<(), String> {
 /// All at the end of the program: relaunches it on the chosen state. Only returns if there is none, or if the relaunch fails.
 pub fn relaunch() {
     #[cfg(target_os = "ios")]
-    let Some((p, _)) = take_resume() else { return };
+    let Some(Prepared::Snapshot(p, _)) = take_resume() else { return };
     #[cfg(not(target_os = "ios"))]
     let Some(p) = RESUME.lock().unwrap().take() else { return };
     #[cfg(any(target_os = "android", target_os = "ios"))]
@@ -288,6 +366,33 @@ mod tests {
         for f in ["state_0.ffxsnap", "state_07.ffxsnap", "state_3.ppm", "state_x.ffxsnap", "other.ffxsnap"] { assert_eq!(number_value(Path::new(f)), None); }
         let a = new_value();
         assert_eq!(new_value(), a + 1); // the first one is not written yet
+    }
+
+    #[test]
+    fn ipad_reserves_metadata_and_never_wraps_to_quick() {
+        use std::fs;
+        let dir = std::env::temp_dir().join(format!("slot-number-{}-{:?}", std::process::id(), std::thread::current().id()));
+        fs::create_dir(&dir).unwrap();
+        assert_eq!(next_ipad_slot(&dir, 0), 1);
+        for name in ["quick.ffxsnap", "state_1.ffxsnap", "state_3.sinner.plist", "state_4.ppm",
+                     "state_4294967295.ffxsnap", "state_18446744073709551615.ffxsnap"] {
+            fs::write(dir.join(name), b"test").unwrap();
+        }
+        assert_eq!(next_ipad_slot(&dir, 0), 5);
+        assert_eq!(next_ipad_slot(&dir, 5), 6);
+        assert_eq!(next_ipad_slot(&dir.join("missing"), 0), 1);
+        assert_eq!(next_ipad_slot(&dir.join("quick.ffxsnap"), 0), usize::MAX);
+        fs::write(dir.join("STATE_6.FFXSNAP"), b"test").unwrap();
+        assert_eq!(next_ipad_slot(&dir, 0), 7);
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&dir, dir.join("link")).unwrap();
+            assert_eq!(next_ipad_slot(&dir.join("link"), 0), usize::MAX);
+        }
+        fs::write(dir.join("state_4294967294.ffxsnap"), b"test").unwrap();
+        assert_eq!(next_ipad_slot(&dir, 0), 2);
+        assert_eq!(next_ipad_slot(&dir, 2), 5);
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

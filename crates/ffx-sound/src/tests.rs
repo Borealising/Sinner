@@ -164,3 +164,45 @@ fn states_pcsx2() {
         assert!(q.restore(&p.save()) && q.base() == p.base());
     }
 }
+
+#[test]
+fn stopped_jump_gives_everything_back() {
+    // A music asked for at a given measure, then stopped within the same tick.
+    let mut p = driver_value();
+    let free = p.heap_value.plus_grand_hole();
+    let a = p.heap_allocate(12 * 0x13C);
+    (p.seq[3].ident, p.seq[3].base, p.seq[3].heap_value, p.seq[3].count_value, p.seq[3].actives) = (39, 154, a, 12, 12);
+    p.tracks[154].pos = 1;
+    p.seq[0].ident = -1;
+    p.jump_request = true;
+    p.finish_jump();
+    assert!(!p.jump_request && p.seq[3].heap_value == 0 && p.seq[3].actives == 0 && p.tracks[154].pos == 0);
+    assert_eq!(p.heap_value.plus_grand_hole(), free);
+}
+
+#[test]
+fn restore_releases_abandoned_jump_without_freeing_live_owner() {
+    for transferred in [false, true] {
+        let mut d = driver_value();
+        let original = d.heap_value.plus_grand_hole();
+        let address = d.heap_allocate(12 * 0x13C);
+        assert_ne!(address, 0);
+        let allocated = d.heap_value.plus_grand_hole();
+        d.seq[3].heap_value = address;
+        d.seq[3].base = 154;
+        d.seq[3].count_value = 12;
+        d.seq[3].actives = 12;
+        d.tracks[154].pos = 1;
+        if transferred { d.seq[0] = d.seq[3].clone(); }
+        let old = d.save();
+        let mut loaded = driver_value();
+        assert!(loaded.restore(&old));
+        assert_eq!(loaded.seq[3].heap_value, 0);
+        assert_eq!(loaded.seq[3].actives, 0);
+        assert_eq!(loaded.tracks[154].pos, if transferred { 1 } else { 0 });
+        assert_eq!(loaded.heap_value.plus_grand_hole(), if transferred { allocated } else { original });
+        let clean = loaded.save();
+        assert!(loaded.restore(&clean));
+        assert_eq!(loaded.save(), clean);
+    }
+}

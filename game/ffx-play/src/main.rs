@@ -171,7 +171,11 @@ struct Sdl {
     /// Counter to look for a gamepad plugged in during play.
     gc_scan: u32,
     #[cfg(target_os = "ios")]
+    pad_announced: bool,
+    #[cfg(target_os = "ios")]
     glass: glass::Controller,
+    #[cfg(target_os = "ios")]
+    motors: glass::Motors,
     // symbols
     f_poll: FnPollEvent,
     f_keys: FnKeyboardState,
@@ -303,7 +307,11 @@ impl Sdl {
                 gc,
                 gc_scan: 0,
                 #[cfg(target_os = "ios")]
+                pad_announced: false,
+                #[cfg(target_os = "ios")]
                 glass: glass::Controller::default(),
+                #[cfg(target_os = "ios")]
+                motors: glass::Motors::default(),
                 f_poll: sym(&lib, b"SDL_PollEvent\0")?,
                 f_keys: sym(&lib, b"SDL_GetKeyboardState\0")?,
                 f_num_joysticks,
@@ -409,19 +417,38 @@ impl Sdl {
         #[cfg(target_os="ios")]
         unsafe {
             extern "C" {
-                fn of_gamepad_available(available: bool);
+                fn of_game_buttons(raw: u16) -> u16;
                 fn ios_buttons() -> u16;
                 fn of_pause();
             }
-            of_gamepad_available(!self.gc.is_null());
             let (buttons, select) = self.glass.play(physical);
             if select || keys.contains(&SC_ESCAPE) || keys.contains(&SC_F2) {
                 eprintln!("Glass pause requested by {}", if select { "controller Select" } else { "keyboard shortcut" });
                 of_pause();
             }
-            m |= buttons | ios_buttons();
+            m |= of_game_buttons(buttons) | ios_buttons();
         }
         m
+    }
+
+    #[cfg(target_os = "ios")]
+    fn vibrate(&mut self, command: u16, percent: u8) -> bool {
+        extern "C" {
+            fn SDL_GameControllerHasRumble(gc: *mut c_void) -> c_int;
+            fn SDL_GameControllerRumble(gc: *mut c_void, low: u16, high: u16, duration: u32) -> c_int;
+        }
+        if self.gc.is_null() {
+            self.motors = glass::Motors::default();
+            return false;
+        }
+        let Some([low, high]) = self.motors.update(command, percent, std::time::Instant::now()) else { return false; };
+        let duration = if low == 0 && high == 0 { 0 } else { 250 };
+        // Only SDL's active handle, on the input thread. No phone vibration
+        // fallback when a controller lacks motors.
+        unsafe {
+            SDL_GameControllerHasRumble(self.gc) != 0
+                && SDL_GameControllerRumble(self.gc, low, high, duration) == 0
+        }
     }
 
     /// Try on a controller-add event and periodically if no event arrives.
@@ -445,27 +472,38 @@ impl Sdl {
     }
 
     /// Analog sticks (right x, right y, left x, left y) in PS2 format
-    /// (0x00..0xff, 0x80 = center), dead zone of about 12%. `None` without a gamepad.
+    /// (0x00..0xff, 0x80 = center), default dead zone of about 12%. `None` without a gamepad.
     fn read_sticks(&mut self) -> Option<[u8; 4]> {
         let raw = self.external_sticks();
         #[cfg(target_os = "ios")]
         let raw = self.glass.sticks(raw);
         #[cfg(target_os = "ios")]
         {
-            extern "C" { fn ios_sticks(bytes: *mut u8) -> bool; }
+            extern "C" {
+                fn ios_sticks(bytes: *mut u8) -> bool;
+                fn of_stick_layout(axes: *mut u8);
+            }
             let mut axes = raw.unwrap_or([128; 4]);
-            if unsafe { ios_sticks(axes.as_mut_ptr()) } { return Some(axes); }
+            if !self.gc.is_null() { unsafe { of_stick_layout(axes.as_mut_ptr()); } }
+            if unsafe { ios_sticks(axes.as_mut_ptr()) } || raw.is_some() { return Some(axes); }
+            None
         }
+        #[cfg(not(target_os = "ios"))]
         raw
     }
 
     fn external_sticks(&mut self) -> Option<[u8; 4]> {
         let axis_value = |a: c_int| -> u8 {
-            let v = unsafe { (self.f_gc_axis)(self.gc, a) } as i32;
-            if v.abs() < 4000 {
-                0x80
-            } else {
-                ((v + 32768) >> 8).clamp(0, 255) as u8
+            let value = unsafe { (self.f_gc_axis)(self.gc, a) };
+            #[cfg(target_os = "ios")]
+            {
+                extern "C" { fn of_stick_axis(value: i16) -> u8; }
+                unsafe { of_stick_axis(value) }
+            }
+            #[cfg(not(target_os = "ios"))]
+            {
+                let v = i32::from(value);
+                if v.abs() < 4000 { 0x80 } else { ((v + 32768) >> 8).clamp(0, 255) as u8 }
             }
         };
         if !self.gc.is_null() {
@@ -492,10 +530,18 @@ impl Sdl {
     }
 
     fn read_pad_gc(&mut self) -> u16 {
+        #[cfg(target_os = "ios")]
+        extern "C" { fn of_active_gamepad(handle: *mut c_void); }
         // Gamepad unplugged or asleep: close it, otherwise it is never reopened and the WASD keyboard stays ignored.
         // SAFETY: `gc` comes from `SDL_GameControllerOpen` and is only closed here and at exit.
         if !self.gc.is_null() && unsafe { (self.f_gc_attached)(self.gc) } == 0 {
             eprintln!("PLAY controller disconnected");
+            #[cfg(target_os = "ios")]
+            {
+                self.motors = glass::Motors::default();
+                self.pad_announced = false;
+                unsafe { of_active_gamepad(std::ptr::null_mut()); }
+            }
             unsafe { (self.f_gc_close)(self.gc) };
             self.gc = std::ptr::null_mut();
             self.gc_scan = 0;
@@ -503,6 +549,13 @@ impl Sdl {
         if self.gc.is_null() {
             self.find_pad();
             if self.gc.is_null() { return 0; }
+        }
+        #[cfg(target_os = "ios")]
+        if !self.pad_announced {
+            // Query the attached device once. The UIKit side copies display
+            // information synchronously and never retains the SDL handle.
+            self.pad_announced = true;
+            unsafe { of_active_gamepad(self.gc); }
         }
         let mut m = 0u16;
         unsafe {
@@ -549,10 +602,17 @@ impl Sdl {
             if b(GC_RIGHTSHOULDER) {
                 m |= BTN_R1;
             }
-            if (self.f_gc_axis)(self.gc, GC_AXIS_TRIGGERLEFT) > 8192 {
+            #[cfg(target_os = "ios")]
+            let threshold = {
+                extern "C" { fn of_trigger_threshold() -> i16; }
+                of_trigger_threshold()
+            };
+            #[cfg(not(target_os = "ios"))]
+            let threshold = 8192;
+            if (self.f_gc_axis)(self.gc, GC_AXIS_TRIGGERLEFT) > threshold {
                 m |= BTN_L2;
             }
-            if (self.f_gc_axis)(self.gc, GC_AXIS_TRIGGERRIGHT) > 8192 {
+            if (self.f_gc_axis)(self.gc, GC_AXIS_TRIGGERRIGHT) > threshold {
                 m |= BTN_R2;
             }
         }
@@ -967,6 +1027,12 @@ impl App {
                         Err(_) => save_states::announce("Quick save unavailable or damaged"),
                     }
                 }
+                9 if !ps2_rt::memcard::snapshot_busy() => {
+                    save_states::restart();
+                    self.quit = true;
+                    act.quit = true;
+                    return;
+                }
                 6 => quit = true,
                 _ => {}
             }
@@ -974,7 +1040,10 @@ impl App {
                 match *sc {
                     SC_F1 => toggle = true,
                     SC_F5 => save = true,
-                    SC_F6 => { save_states::request_value(save_states::new_value()); save = true; }
+                    SC_F6 => {
+                        preview = save_states::request_value(save_states::new_value());
+                        save |= preview.is_some();
+                    }
                     #[cfg(not(target_os = "ios"))]
                     SC_F11 => sdl.full_toggle_screen(),
                     #[cfg(not(target_os = "ios"))]
@@ -997,6 +1066,13 @@ impl App {
         // START stays with the game. On other platforms SELECT alone also
         // opens the menu at the logos, title screen, cutscenes and films.
         let front = if engine::active_value() { engine::front_screen() } else { None };
+        // Only a fresh boot runs the silent lead-in without waiting. A
+        // snapshot never inherits that mode, even when loaded at startup.
+        #[cfg(target_os = "ios")]
+        if (front.is_some() || f.stats.vbl >= 500)
+            && ps2_rt::frame_pacing::OPENING.swap(false, std::sync::atomic::Ordering::Relaxed) {
+            eprintln!("PLAY opening complete vbl={} front={front:?}", f.stats.vbl);
+        }
         // Phones and handhelds show or have the buttons themselves.
         engine::KEYBOARD_ONLY.store(!cfg!(target_os = "ios") && self.quit_pad.is_none() && self.sdl.as_ref().is_some_and(|s| s.gc.is_null()), std::sync::atomic::Ordering::Relaxed);
         #[cfg(not(target_os = "ios"))]
@@ -1204,17 +1280,20 @@ fn main() {
 
     let mut c = Ctx::new();
     engine::pose_ram(&c.ram);
-    for s in &elf.sections {
-        if s.is_loaded() && !s.data.is_empty() {
-            let base = (s.addr as usize) & (ps2_rt::RAM_SIZE - 1);
-            let end = base + s.data.len();
-            if end <= ps2_rt::RAM_SIZE {
-                c.ram[base..end].copy_from_slice(s.data);
+    let load_program = |c: &mut Ctx| {
+        for s in &elf.sections {
+            if s.is_loaded() && !s.data.is_empty() {
+                let base = (s.addr as usize) & (ps2_rt::RAM_SIZE - 1);
+                let end = base + s.data.len();
+                if end <= ps2_rt::RAM_SIZE {
+                    c.ram[base..end].copy_from_slice(s.data);
+                }
             }
         }
-    }
-    c.set32(29, 0x01ff_0000);
-    c.set32(31, 0);
+        c.set32(29, 0x01ff_0000);
+        c.set32(31, 0);
+    };
+    load_program(&mut c);
     c.trace = std::env::var_os("FFX_TRACE").is_some();
     c.steps_left = budget_arg.and_then(|s| s.parse().ok()).unwrap_or(u64::MAX / 2);
 
@@ -1234,6 +1313,18 @@ fn main() {
     // Android asks from its own home screen; trials without a window never go on the internet.
     if !cfg!(target_os="ios") && settings::choice().updates && (std::env::var_os("FFX_TEST_UPDATE").is_some() || !cfg!(target_os = "android") && std::env::var_os("FFX_PLAY_MAX_VBL").is_none()) { update::ask(|| ()); }
     *ps2_rt::frontend::EACH_VBLANK.lock().unwrap() = Some(live_language::tick);
+    let boot = |c: &mut Ctx| {
+        // Same safety net as at a state resume: a game wait loop that does not hand back control still receives
+        // a VBlank, as on the console. Five times a heavy picture (~390,000 blocks); FFX_VBLANK_GUARD=0 turns it off.
+        if c.vblank_period == 0 {
+            c.vbl_guard = std::env::var("FFX_VBLANK_GUARD").ok().and_then(|v| v.parse().ok()).unwrap_or(2_000_000);
+            c.maj_tick_fast();
+        }
+        live_language::boot(c);
+        #[cfg(target_os = "ios")]
+        ps2_rt::frame_pacing::OPENING.store(true, std::sync::atomic::Ordering::Relaxed);
+        elf.entry
+    };
     let entry = match std::env::var("FFX_SNAPSHOT_LOAD") {
         Ok(p) => match c.snapshot_load(&p) {
             Ok(()) => {
@@ -1247,14 +1338,7 @@ fn main() {
             }
         },
         Err(_) => {
-            // Same safety net as at a state resume: a game wait loop that does not hand back control still receives
-            // a VBlank, as on the console. Five times a heavy picture (~390,000 blocks); FFX_VBLANK_GUARD=0 turns it off.
-            if c.vblank_period == 0 {
-                c.vbl_guard = std::env::var("FFX_VBLANK_GUARD").ok().and_then(|v| v.parse().ok()).unwrap_or(2_000_000);
-                c.maj_tick_fast();
-            }
-            live_language::boot(&mut c);
-            elf.entry
+            boot(&mut c)
         }
     };
 
@@ -1271,7 +1355,7 @@ fn main() {
         let mut pc=entry;
         loop {
             dispatch::call(&mut c,pc);
-            let Some((path, data))=save_states::take_resume() else { break };
+            let Some(next) = save_states::take_resume() else { break };
             // Freeze the previous timeline while replacing the IOP.
             let _restore_pause = ps2_rt::sound::pause_for_menu();
             // Stop the renderer before overwriting RAM. Keep the SDL window and
@@ -1284,7 +1368,23 @@ fn main() {
             }
             c.steps_left=u64::MAX/2;
             ps2_rt::frame_pacing::PASS.store(false,std::sync::atomic::Ordering::Relaxed);
+            ps2_rt::frame_pacing::OPENING.store(false, std::sync::atomic::Ordering::Relaxed);
             ffx_rewritten::mods::reset_sigils();
+            ffx_rewritten::mods::RUMBLE.store(0, std::sync::atomic::Ordering::Relaxed);
+            frontend::restart_session();
+            ffx_rewritten::engine_hooks::restart_session();
+            let (path, data) = match next {
+                save_states::Prepared::Snapshot(path, data) => (path, data),
+                save_states::Prepared::Restart => {
+                    c.restart_same_disc();
+                    load_program(&mut c);
+                    c.steps_left = u64::MAX / 2;
+                    ps2_rt::sound::discard_previous_timeline();
+                    pc = boot(&mut c);
+                    eprintln!("PLAY restart from opening");
+                    continue;
+                }
+            };
             if let Err(err)=c.snapshot_load_bytes(&path.to_string_lossy(), &data) {
                 fatal(format!("Quick load failed: {err}"));
             }

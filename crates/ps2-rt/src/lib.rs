@@ -1561,6 +1561,23 @@ impl Ctx {
         true
     }
 
+    /// A fresh boot on the same disc. The rendering worker has already
+    /// stopped. Preserve the allocation previously registered with the engine.
+    #[cfg(target_os = "ios")]
+    pub fn restart_same_disc(&mut self) {
+        self.lle_join_up();
+        let mut clean = Self::new();
+        clean.iso = self.iso.take();
+        self.ram.fill(0);
+        std::mem::swap(&mut clean.ram, &mut self.ram);
+        *self = clean;
+        ALARMS.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        NEXT_ALARM_ID.store(1, std::sync::atomic::Ordering::Relaxed);
+        padman::reset_ports();
+        sound::reset();
+        memcard::snapshot_loaded();
+    }
+
     pub fn new() -> Self {
         crate::prof::init();
         // EE counters (FFX_EE_STATS): inert without the variable.
@@ -4979,7 +4996,7 @@ impl Ctx {
     /// rhythm is decided separately by `crate::presentation`.
     /// `FFX_PACE_SPIN=0` keeps the exact historical path (see frame_pacing.rs).
     fn pace_vblank(&self) {
-        if !crate::frame_pacing::pace_required() || crate::frame_pacing::PASS.load(std::sync::atomic::Ordering::Relaxed) {
+        if !crate::frame_pacing::pace_required() || crate::frame_pacing::unpaced() {
             return;
         }
         crate::frame_pacing::wait_for_vblank(self.vblank_frames, vbl_hz() * crate::frame_pacing::SPEED.load(std::sync::atomic::Ordering::Relaxed) as f64 / 100.0);

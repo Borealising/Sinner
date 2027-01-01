@@ -31,6 +31,10 @@ fn write_ppm(engine_value: &Engine, image: &InternalTarget, file_value: String) 
     let px = engine_value.reread(&image.texture);
     let mut s = format!("P6\n{} {}\n255\n", image.width_value, image.height_value).into_bytes();
     s.extend(px.chunks_exact(4).flat_map(|q| [q[0], q[1], q[2]]));
+    #[cfg(target_os = "ios")]
+    if file_value.starts_with("sinner-preview-") {
+        return crate::save_states::ipad_preview::frame(&file_value, s);
+    }
     let _ = std::fs::write(file_value, s);
 }
 
@@ -171,12 +175,13 @@ impl Slots {
 
 /// Everything the game displays in 2D: follows the pictures already sent to the engine.
 #[derive(Default)]
-struct Tracking2 { before_value: Slots, after: Slots, shapes: Option<(u64, Option<usize>)>, menus: TexturesMenu, module_sorts: spells::TrackingTextures, map_copies: u32, plan_sphere_grid: Option<u64>, film: TrackingFilm, /** Map with painted scenery: it only exists in 4:3. */ painted: Option<u32>, /** The last scene fits in a wide picture. */ wide_value: bool, /** Displayed speed and its picture slot. */ speed: (String, Option<usize>), /** Hint of the logos: VBL of the first logo, picture slot, width and kind (keyboard only) of its picture. */ hint: (Option<u32>, Option<usize>, f32, Option<bool>), /** Newer version: picture slot and width of its message. */ update: Option<(usize, f32)> }
+struct Tracking2 { before_value: Slots, after: Slots, shapes: Option<(u64, Option<usize>)>, menus: TexturesMenu, module_sorts: spells::TrackingTextures, map_copies: u32, plan_sphere_grid: Option<u64>, film: TrackingFilm, /** Map with painted scenery: it only exists in 4:3. */ painted: Option<u32>, /** The last scene fits in a wide picture. */ wide_value: bool, /** Displayed speed and its picture slot. */ speed: (String, Option<usize>), /** Hint of the logos: VBL of the first logo, picture slot, width and current input label. */ hint: (Option<u32>, Option<usize>, f32, Option<(bool, &'static str)>), /** Newer version: picture slot and width of its message. */ update: Option<(usize, f32)> }
 
 impl Tracking2 {
     /// Spherier open: its state, and a copy of the memory when its geometry has to be built.
     fn sphere_grid_value(&mut self, ram: &[u8]) -> Option<(sphere_grid::State, Option<Vec<u8>>)> {
-        let state_value = if sphere_grid::open_value(ram) { sphere_grid::State::from_ram(ram) } else { None };
+        let mut state_value = if sphere_grid::open_value(ram) { sphere_grid::State::from_ram(ram) } else { None };
+        if let Some(e) = &mut state_value { e.effects = ffx_rewritten::engine_hooks::with_sphere_grid(|calls| if calls.is_empty() { Vec::new() } else { spells::read_sprites(ram, calls) }); }
         let key_value = state_value.as_ref().map(sphere_grid::fingerprint);
         let new_value = key_value != self.plan_sphere_grid;
         self.plan_sphere_grid = key_value;
@@ -211,6 +216,11 @@ impl Tracking2 {
     fn reading(&mut self, ram: &[u8]) -> (File2d, File2d) { ffx_rewritten::engine_hooks::with_calls(|calls| self.reading_calls(ram, calls)) }
 
     fn reading_calls(&mut self, ram: &[u8], calls: &[CallMenu]) -> (File2d, File2d) {
+        #[cfg(target_os = "ios")]
+        {
+            extern "C" { fn of_prompt_key() -> u64; }
+            self.menus.set_controller_prompts(unsafe { of_prompt_key() });
+        }
         let (mut before_value, mut file) = (File2d::default(), File2d::default());
         // Opaque frozen scene: it hides what the game drew before it.
         let freeze = calls.iter().rposition(|a| a.function == SCENE_FROZEN);
@@ -301,12 +311,20 @@ impl Tracking2 {
         let strength = (t / FADE).min((DURATION - t) / FADE).min(1.0);
         if strength <= 0.0 { return None; }
         let keyboard = KEYBOARD_ONLY.load(Ordering::Relaxed);
+        #[cfg(target_os = "ios")]
+        let button = {
+            extern "C" { fn of_pause_button() -> *const std::ffi::c_char; }
+            // The iPad host always returns a non-null static UTF-8 literal.
+            unsafe { std::ffi::CStr::from_ptr(of_pause_button()) }.to_str().unwrap_or("")
+        };
+        #[cfg(not(target_os = "ios"))]
+        let button = "";
         let atlas = match self.hint.1 { Some(n) => n, None => self.after.reserve() };
         self.hint.1 = Some(atlas);
-        if self.hint.3 != Some(keyboard) {
-            let image = settings::image_hint(keyboard);
+        if self.hint.3 != Some((keyboard, button)) {
+            let image = settings::image_hint(keyboard, button);
             self.hint.2 = image.width_value as f32 * 0.302;
-            self.hint.3 = Some(keyboard);
+            self.hint.3 = Some((keyboard, button));
             file.images.push((atlas, image));
         }
         let (g, d, y, b) = (256.0 - self.hint.2 / 2.0, 256.0 + self.hint.2 / 2.0, 373.0, 392.6);
@@ -597,6 +615,11 @@ impl Thread {
             r.recv().map_err(|_| self.failure())
         };
         let mut resume = String::new();
+        #[cfg(target_os = "ios")]
+        let mut report = format!(
+            "Offscreen redraw of a paused scene. These timings exclude the display and do not measure live game speed.\nConfigured height {} · frame rate {} · detailed models {} · shadows {} · FSR {} · anisotropy {}×\n\nTrial\tFrame ms\tCPU preparation ms\tDraws\n",
+            depart.lines_value, depart.smooth_value, depart.mods.detailed, depart.shadows_value, depart.fsr, depart.aniso
+        );
         let result = (|| -> Result<(), String> {
             for (rank, (name_value, choice, without)) in trials.into_iter().enumerate() {
                 settings::rule_time(choice);
@@ -610,6 +633,9 @@ impl Thread {
                 let done_value = (images2 - images).max(1) as f64;
                 let ms = start_data.elapsed().as_secs_f64() * 1e3 / done_value;
                 eprintln!("BENCH {name_value}: {ms:.2} ms per frame, including {:.2} ms CPU preparation ({done_value} frames)", (cpu2 - cpu).as_secs_f64() * 1e3 / done_value);
+                #[cfg(target_os = "ios")]
+                report.push_str(&format!("{name_value}\t{ms:.3}\t{:.3}\t{done_value}\n",
+                    (cpu2 - cpu).as_secs_f64() * 1e3 / done_value));
                 if rank == 0 {
                     let unit = crate::ui_text::pick(["ms per frame", "ms per frame", "ms pro Bild", "ms per immagine", "ms por imagen"]);
                     // Simple scenes such as the logos can take less than one millisecond.
@@ -620,6 +646,12 @@ impl Thread {
         })();
         REMOVED.store(0, Ordering::Relaxed);
         settings::rule_time(depart);
+        #[cfg(target_os = "ios")]
+        if result.is_ok() {
+            extern "C" { fn of_write_measurement(report: *const std::ffi::c_char) -> bool; }
+            let saved = std::ffi::CString::new(report).is_ok_and(|text| unsafe { of_write_measurement(text.as_ptr()) });
+            resume.push_str(if saved { " · Saved to speed_test.txt" } else { " · Could not save report" });
+        }
         result.map(|_| resume)
     }
 }
@@ -919,6 +951,8 @@ fn loop_value(received: mpsc::Receiver<Request>, window: Option<Display>, progre
     eprintln!("ENGINE native: {}; scene {}x{}; {}", engine_value.name_value, scene.width_value, scene.height_value, if screen.is_some() || with_sdl { "window" } else { "offscreen" });
     let anime = SceneryAnime::new_value(&engine_value)?;
     let mut effects_layer = Effects::new_value(&engine_value);
+    let mut half_effects: Option<ffx_engine::half_effects::HalfEffects> = None;
+    let (mut grid_layer, mut grid_textures) = (None::<Effects>, None::<Textures>);
     // Guards even when the displayed picture is a frozen scene over the spherier: the game does not return them.
     let (mut plan_sphere_grid, mut memory_sphere_grid) = (None::<SphereGrid>, None::<Vec<u8>>);
     let (mut spells_layer, mut textures_sorts) = (Effects::new_value(&engine_value), None::<Textures>);
@@ -968,7 +1002,7 @@ fn loop_value(received: mpsc::Receiver<Request>, window: Option<Display>, progre
     // Tests: `FFX_ENGINE_WITHOUT` removes layers (f 2D backgrounds, d scenery, p characters, t translucent scenery, e effects, s spells, i interface).
     let without = std::env::var("FFX_ENGINE_WITHOUT").unwrap_or_default();
     let show_value = |layer_value: char| !without.contains(layer_value) && REMOVED.load(Ordering::Relaxed) & bit(layer_value) == 0;
-    let mut next_here = NextValue::new_data(progress, if with_sdl { 60 } else { smooth_motion::UNLIMITED });
+    let mut next_here = NextValue::new_data();
     let mut presentation = ModePresentation::Mailbox;
     while let Some(Work { request_value, finished_value }) = next_here.next_value(&received) {
         let _finished: Vec<Finished> = (0..finished_value).map(|_| Finished(progress)).collect();
@@ -1158,6 +1192,11 @@ fn loop_value(received: mpsc::Receiver<Request>, window: Option<Display>, progre
                     eprintln!("ENGINE sphere grid opened (vbl {})", d.vbl);
                 }
                 if let Some(s) = &mut plan_sphere_grid { s.rule(&engine_value, state_value); }
+                if !state_value.effects.is_empty() && grid_textures.is_none() {
+                    grid_textures = Some(iso.read_data(sphere_grid::IMAGES_FILE).map_err(|e| e.to_string()).and_then(|o| Textures::of_file(&o))
+                        .map_err(|e| eprintln!("ENGINE sphere grid effects: {e}")).unwrap_or_default());
+                }
+                if let Some(t) = &grid_textures { grid_layer.get_or_insert_with(|| Effects::new_value(&engine_value)).prepare(&engine_value, t, &state_value.effects, SCREEN); }
             }
         }
         let plan_sphere_grid = plan_sphere_grid.as_ref().filter(|_| d.state_value.sphere_grid_value.is_some());
@@ -1191,6 +1230,13 @@ fn loop_value(received: mpsc::Receiver<Request>, window: Option<Display>, progre
         let (filter_value, under_filters) = if enlarge { (true, depart) } else { (filter_value, under_filters) };
         let plans = d.state_value.post.setting_at_point;
         let blur = d.state_value.post.blur.is_some();
+        // The next picture may sample this one. Do not let the game's
+        // effects move or smear Glass's FPS and notification overlays.
+        // MetalFX late UI already draws them after the copy.
+        let read_again = !d.between && (blur || blur_spells || previous_mist);
+        let end_texts = if read_again && !late_ui && on_top > 0 {
+            (d.state_value.texts.quads.len() - on_top) as u32
+        } else { u32::MAX };
         // Realistic shadows: map seen from the light, then full-screen pass after the opaques. A painted scenery has no floor
         // in 3D: it keeps the game's shadows.
         let with_shadows = choice.shadows_value && supports_shadows && d.state_value.scene_3d && !d.state_value.scenery_value.scenery_off && backgrounds.0.empty_between(0..u32::MAX) && d.state_value.post.fixed_color().is_none() && {
@@ -1198,6 +1244,11 @@ fn loop_value(received: mpsc::Receiver<Request>, window: Option<Display>, progre
             o.prepare(&engine_value, choice.shadow, scene, &d.state_value.view_value, c.map(|c| (&anime, &c.scenery_value, &d.state_value.scenery_value)), &d.state_value.characters_value, &characters_value)
         };
         characters_value.without_game_shadows = with_shadows && choice.shadow.of_characters;
+        // Spray of a waterfall, mist: drawn aside at half the size, then added.
+        let aside = with_effects && show_value('e') && d.state_value.scene_3d && !d.state_value.scenery_value.scenery_off
+            && effects_layer.heavy([scene.width_value, scene.height_value])
+            && half_effects.get_or_insert_with(|| ffx_engine::half_effects::HalfEffects::new_item(&engine_value))
+                .prepare(&engine_value, &scene);
         // `opaque`: scenery and characters; `rest`: what is drawn over the shadows.
         let part_3d = |p: &mut wgpu::RenderPass, opaque: bool, rest: bool| {
             if d.state_value.scene_3d {
@@ -1213,7 +1264,7 @@ fn loop_value(received: mpsc::Receiver<Request>, window: Option<Display>, progre
             // Painted scenery: after the characters, like `Yn_DrawScene`. A halo is added on them without hiding them.
             if show_value('f') { backgrounds.0.draw_value(p); }
             if show_value('p') { characters_value.draw_after_scenery(&engine_value, p); }
-            if with_effects && show_value('e') && !d.state_value.scenery_value.scenery_off { effects_layer.draw_value(&engine_value, p); }
+            if with_effects && !aside && show_value('e') && !d.state_value.scenery_value.scenery_off { effects_layer.draw_value(&engine_value, p); }
             }
         };
         let background_3d = |p: &mut wgpu::RenderPass| part_3d(p, !with_shadows, true);
@@ -1239,19 +1290,20 @@ fn loop_value(received: mpsc::Receiver<Request>, window: Option<Display>, progre
                 start_data = plateau;
                 texts.0.draw_between(p, 0..plateau);
                 s.draw_value(p);
+                if let Some(e) = &grid_layer { e.draw_value(&engine_value, p); }
             } else if let (true, Some(r)) = (with_rolls, &rolls_layer) {
                 start_data = plateau;
                 texts.0.draw_between(p, 0..plateau);
                 r.draw_value(&engine_value, p);
             }
-            if !late_ui { texts.0.draw_between(p, start_data..if filter_value { under_filters } else { u32::MAX }); }
+            if !late_ui { texts.0.draw_between(p, start_data..if filter_value { under_filters.min(end_texts) } else { end_texts }); }
         };
         let mist_in_pass = |p: &mut wgpu::RenderPass, mist: &Effects| {
             if with_mist && !mist_cut { mist.draw_value(&engine_value, p); }
         };
         // `over` with nothing to draw: no pass for it.
         let nothing_over = !with_video && plan_sphere_grid.is_none() && !(with_rolls && rolls_layer.is_some())
-            && texts.0.empty_between(0..if filter_value { under_filters } else { u32::MAX });
+            && texts.0.empty_between(0..if filter_value { under_filters.min(end_texts) } else { end_texts });
         // A single pass if possible: each cut costs on console GPUs. It is cut to copy the picture
         // (haze, crystals) and to read the depth (halos). The depth is only kept if the rest uses it.
         // Black or white held by a fade: the scene is invisible, it is not drawn. Unless a photo needs it, or
@@ -1261,11 +1313,22 @@ fn loop_value(received: mpsc::Receiver<Request>, window: Option<Display>, progre
         let halos = halos_layer.as_ref().filter(|_| with_halos);
         let guard_value = plans != [0, 0];
         if plain.is_some() {
-        } else if !mist_cut && !crystals && halos.is_none() {
+        } else if !mist_cut && !crystals && halos.is_none() && !aside {
             let all_value = |p: &mut wgpu::RenderPass| { background_3d(p); mist_in_pass(p, &mist_layer); spells_effects(p, &spells_layer); over(p); };
             commence(guard_value, &all_value);
         } else {
-            commence(true, &|p| { background_3d(p); mist_in_pass(p, &mist_layer); if !mist_cut && !crystals { spells_effects(p, &spells_layer); } });
+            let after = |p: &mut wgpu::RenderPass| { mist_in_pass(p, &mist_layer); if !mist_cut && !crystals { spells_effects(p, &spells_layer); } };
+            if aside {
+                commence(true, &background_3d);
+                let half = half_effects.as_ref().expect("prepared half-size pass");
+                half.render(&engine_value, &effects_layer);
+                let last_value = !mist_cut && !crystals && halos.is_none();
+                engine_value.next_here(&scene.view_value, &scene.depth_value, guard_value || !last_value, |p| {
+                    half.draw_value(p);
+                    after(p);
+                    if last_value { over(p); }
+                });
+            } else { commence(true, &|p| { background_3d(p); after(p); }); }
             if mist_cut {
                 // The haze shows the scenery and the field effects already drawn.
                 mist_layer.copy_screen(&engine_value, &scene.texture);
@@ -1302,7 +1365,7 @@ fn loop_value(received: mpsc::Receiver<Request>, window: Option<Display>, progre
         let final_value = if filter_value { &filtered } else { &scene };
         if filter_value {
             let parameters = ParametersPost { aspect: fill_value(&scene, &filtered), chain_on: if d.state_value.photo { None } else { d.state_value.post.chain_on }, ..std::mem::take(&mut d.state_value.post) };
-            let texts_over = |p: &mut wgpu::RenderPass| { texts.0.draw_between(p, under_filters..u32::MAX); };
+            let texts_over = |p: &mut wgpu::RenderPass| { texts.0.draw_between(p, under_filters..end_texts); };
             // Game order: screen filters, (photo), ripple, then message windows.
             let ripple = d.state_value.waves.as_ref().filter(|_| d.state_value.scene_3d);
             if let Some(color_value) = plain {
@@ -1313,7 +1376,7 @@ fn loop_value(received: mpsc::Receiver<Request>, window: Option<Display>, progre
                 filters.apply(&engine_value, &scene, &parameters, &filtered.view_value, [filtered.width_value, filtered.height_value]);
                 if d.state_value.photo { filters.capture(&engine_value, &filtered); }
                 if let Some(p) = ripple { waves.apply(&engine_value, &filtered, p); }
-                if !texts.0.empty_between(under_filters..u32::MAX) { engine_value.per_over(&filtered.view_value, &filtered.depth_value, texts_over); }
+                if !texts.0.empty_between(under_filters..end_texts) { engine_value.per_over(&filtered.view_value, &filtered.depth_value, texts_over); }
             } else {
                 filters.apply_then(&engine_value, &scene, &parameters, &filtered, texts_over);
             }
@@ -1321,7 +1384,12 @@ fn loop_value(received: mpsc::Receiver<Request>, window: Option<Display>, progre
         if !d.state_value.scene_3d || d.state_value.waves.is_none() { waves.forget(); }
         // The blurs mix the previous picture: only kept while one of them is active.
         // Only the game's own pictures are kept: an in-between one mixes with the game picture before it.
-        if d.between {} else if blur || blur_spells || previous_mist { filters.remember(&engine_value, final_value); } else { filters.previous_forget(); }
+        if d.between {} else if read_again { filters.remember(&engine_value, final_value); } else { filters.previous_forget(); }
+        if end_texts != u32::MAX {
+            engine_value.per_over(&final_value.view_value, &final_value.depth_value, |p| {
+                texts.0.draw_between(p, end_texts..u32::MAX);
+            });
+        }
         let final_value = if let Some(image) = &d.menu {
             let composed = menu_target.expect("menu target prepared with scene");
             let layer_value = menu_layer.get_or_insert_with(|| {
@@ -1340,12 +1408,23 @@ fn loop_value(received: mpsc::Receiver<Request>, window: Option<Display>, progre
             &*composed
         } else { menu_layer = None; final_value };
         if let Some(e) = &mut screen {
-            // 60 pictures per second: locked to the screen, otherwise a doubled or lost picture now and then would be visible.
-            // Beyond that the screen may be overrun: do not wait for it.
-            let mode = match trial_smooth().unwrap_or(d.choice.pace_smooth()) { 0 => ModePresentation::Mailbox, 1..=60 => ModePresentation::Fifo, _ => ModePresentation::WithoutWait };
+            #[cfg(target_os = "ios")]
+            extern "C" { fn of_sync_policy() -> u8; fn of_active_sync(mode: u8); }
+            #[cfg(target_os = "ios")]
+            let policy = unsafe { of_sync_policy() };
+            #[cfg(not(target_os = "ios"))]
+            let policy = 0;
+            let mode = presentation_mode(trial_smooth().unwrap_or(d.choice.pace_smooth()), policy);
             if mode != presentation {
                 e.change_mode(&engine_value.device, &engine_value.adapter, mode);
                 presentation = mode;
+            }
+            #[cfg(target_os = "ios")]
+            unsafe {
+                of_active_sync(match e.active_mode() {
+                    wgpu::PresentMode::Fifo => 1, wgpu::PresentMode::Mailbox => 2,
+                    wgpu::PresentMode::Immediate => 3, _ => 0,
+                });
             }
             if e.resize(&engine_value.device, d.window_size) {
                 match e.image_next(&engine_value.device) {
@@ -1398,7 +1477,6 @@ fn loop_value(received: mpsc::Receiver<Request>, window: Option<Display>, progre
         }
         progress.shown_item.fetch_add(1, Ordering::Relaxed);
         engine_value.device.poll(wgpu::Maintain::Poll);
-        next_here.drawn();
         cpu += t.elapsed();
         images += 1;
         // About every 20 s: enough to judge the speed of the engine in the user's log.
@@ -1447,8 +1525,7 @@ fn trial_smooth() -> Option<u32> {
 }
 
 /// Orders what the engine thread draws. Smooth pictures off: each request passes through as it is.
-struct NextValue<'a> {
-    progress: &'a Progress,
+struct NextValue {
     trial: Option<u32>,
     pace: u32,
     ready: std::collections::VecDeque<Work>,
@@ -1458,16 +1535,40 @@ struct NextValue<'a> {
     depart: std::time::Instant,
     /// Display delay, in VBL.
     lag: f64,
-    /// Time of the next display (seconds since `depart`).
-    next_data: f64,
+    pacer: smooth_motion::Pacer,
     movement: smooth_motion::Movement,
     /// (start VBL, time) of the last composed picture.
     composed: (u64, f32),
-    level_step: smooth_motion::LevelStep,
-    map_value: u32,
     close_value: bool,
     /// Why in-between pictures are impossible: (reason written to the log, reason of the latest picture, pictures in a row).
     alone: (&'static str, &'static str, u32),
+}
+
+// A frame cap controls interpolation. VSync is a separate request to
+// the surface. The presenter falls back to an offered mode on each device.
+fn presentation_mode(rate: u32, policy: u8) -> ModePresentation {
+    match policy {
+        1 => ModePresentation::Fifo,
+        2 => ModePresentation::WithoutWait,
+        _ => match rate {
+            0 => ModePresentation::Mailbox,
+            1..=60 => ModePresentation::Fifo,
+            _ => ModePresentation::WithoutWait,
+        },
+    }
+}
+
+#[test]
+fn frame_cap_is_independent_of_vsync() {
+    use ModePresentation::*;
+    for rate in [0, 30, 60, 90, 120, 144, 165, 1000] {
+        assert_eq!(presentation_mode(rate, 1), Fifo);
+        assert_eq!(presentation_mode(rate, 2), WithoutWait);
+        assert_eq!(presentation_mode(rate, 0), presentation_mode(rate, 255));
+    }
+    assert_eq!(presentation_mode(0, 0), Mailbox);
+    assert_eq!(presentation_mode(60, 0), Fifo);
+    assert_eq!(presentation_mode(120, 0), WithoutWait);
 }
 
 // The main run loop publishes the most recent display time. Rendering
@@ -1527,9 +1628,9 @@ fn ios_display_clock_tracks_drift_and_expires() {
 // Longer waits can wake several milliseconds late on iPad. At 60 fps leave
 // a short final wait. Both waits can receive work and use the same deadline.
 #[cfg(any(target_os = "ios", test))]
-fn ios_render_wait(remaining: f64, requested: u32, effective: u32) -> f64 {
+fn ios_render_wait(remaining: f64, requested: u32) -> f64 {
     const FINAL_WAIT: f64 = 0.004;
-    if requested == 60 && effective == 60 && remaining > FINAL_WAIT + 0.001 {
+    if requested == 60 && remaining > FINAL_WAIT + 0.001 {
         remaining - FINAL_WAIT
     } else {
         remaining
@@ -1539,26 +1640,25 @@ fn ios_render_wait(remaining: f64, requested: u32, effective: u32) -> f64 {
 #[cfg(test)]
 #[test]
 fn ios_render_wait_keeps_one_deadline() {
-    for (requested, effective) in [(0, 0), (60, 0), (60, 30), (90, 60), (90, 90), (120, 60), (120, 120)] {
-        assert_eq!(ios_render_wait(0.016, requested, effective), 0.016);
+    for requested in [0, 30, 90, 120, 144, 165, 1000] {
+        assert_eq!(ios_render_wait(0.016, requested), 0.016);
     }
     for remaining in [0.0001, 0.004, 0.005] {
-        assert_eq!(ios_render_wait(remaining, 60, 60), remaining);
+        assert_eq!(ios_render_wait(remaining, 60), remaining);
     }
-    let first = ios_render_wait(0.016, 60, 60);
+    let first = ios_render_wait(0.016, 60);
     assert_eq!(first, 0.012);
     // A request after 3 ms starts another wait against the original deadline.
-    let after_request = ios_render_wait(0.013, 60, 60);
+    let after_request = ios_render_wait(0.013, 60);
     assert!((after_request - 0.009).abs() < 1e-12);
-    let last = ios_render_wait(0.013 - after_request, 60, 60);
+    let last = ios_render_wait(0.013 - after_request, 60);
     assert!((last - 0.004).abs() < 1e-12);
 }
 
-impl<'a> NextValue<'a> {
-    /// `ceiling`: pictures per second the screen can show.
-    fn new_data(progress: &'a Progress, ceiling: u32) -> NextValue<'a> {
-        NextValue { progress, trial: trial_smooth(), pace: 0, ready: Default::default(), steps_value: Default::default(), clock: smooth_motion::Clock::new_data(ps2_rt::vbl_hz() as f64),
-            depart: std::time::Instant::now(), lag: 2.25, next_data: 0.0, movement: Default::default(), composed: (0, 0.0), level_step: smooth_motion::LevelStep::new_value(ceiling), map_value: u32::MAX, close_value: false, alone: ("", "", 0) }
+impl NextValue {
+    fn new_data() -> NextValue {
+        NextValue { trial: trial_smooth(), pace: 0, ready: Default::default(), steps_value: Default::default(), clock: smooth_motion::Clock::new_data(ps2_rt::vbl_hz() as f64),
+            depart: std::time::Instant::now(), lag: 2.25, pacer: Default::default(), movement: Default::default(), composed: (0, 0.0), close_value: false, alone: ("", "", 0) }
     }
 
     fn now_value(&self) -> f64 { self.depart.elapsed().as_secs_f64() }
@@ -1585,10 +1685,10 @@ impl<'a> NextValue<'a> {
             if self.close_value { self.empty_value(); self.steps_value.clear(); continue; }
             if self.steps_value.len() == 1 { return Some(self.compose(0.0)); }
             let now_value = self.now_value();
-            if now_value < self.next_data {
-                let remaining = self.next_data - now_value;
+            let remaining = self.pacer.wait(now_value);
+            if remaining > 0.0 {
                 #[cfg(target_os = "ios")]
-                let remaining = ios_render_wait(remaining, self.pace, self.level_step.pace());
+                let remaining = ios_render_wait(remaining, self.pace);
                 match received.recv_timeout(std::time::Duration::from_secs_f64(remaining)) {
                     Ok(d) => self.receive(d),
                     Err(RecvTimeoutError::Timeout) => {}
@@ -1596,17 +1696,16 @@ impl<'a> NextValue<'a> {
                 }
                 continue;
             }
-            // Regular pace; the missed times are skipped, never caught up.
-            // Game pictures alone: 60 times per second are enough to show them on time.
-            let wanted_value = self.level_step.pace();
-            let step = 1.0 / if wanted_value == 0 { 60 } else { wanted_value } as f64;
-            self.next_data = if self.next_data + step < now_value { now_value + step } else { self.next_data + step };
+            self.pacer.start(now_value, self.pace);
             #[cfg(target_os = "ios")]
-            if self.pace == 60 && wanted_value == 60 {
+            if self.pace == 60 {
                 if let Some((origin, sample)) = DISPLAY_TIME.get() {
-                    let deadline = self.depart + std::time::Duration::from_secs_f64(self.next_data);
-                    let elapsed = deadline.saturating_duration_since(*origin).as_secs_f64();
-                    self.next_data += ios_display_adjustment(elapsed, sample.load(Ordering::Relaxed));
+                    let depart = self.depart;
+                    self.pacer.align(|next| {
+                        let deadline = depart + std::time::Duration::from_secs_f64(next);
+                        let elapsed = deadline.saturating_duration_since(*origin).as_secs_f64();
+                        ios_display_adjustment(elapsed, sample.load(Ordering::Relaxed))
+                    });
                 }
             }
             let time_value = self.clock.show_value(now_value, self.lag);
@@ -1617,11 +1716,12 @@ impl<'a> NextValue<'a> {
             let shown_value = self.steps_value[0].shown_value;
             // Blurs and photos: each of the game's pictures must be drawn, in order.
             if !shown_value && feeds_next(&self.steps_value[0].image.state_value) { return Some(self.compose(0.0)); }
-            if self.steps_value[1].join_value.is_none() || wanted_value == 0 {
+            if self.steps_value[1].join_value.is_none() {
                 if !shown_value { return Some(self.compose(0.0)); }
+                self.pacer.nothing(now_value);
                 continue;
             }
-            if shown_value && self.composed == (va, t) { continue; }
+            if shown_value && self.composed == (va, t) { self.pacer.nothing(now_value); continue; }
             return Some(self.compose(t));
         }
     }
@@ -1635,17 +1735,18 @@ impl<'a> NextValue<'a> {
             }
             Request::Draw(image) => image,
         };
-        let pace = self.trial.unwrap_or(image.choice.pace_smooth());
-        // 0 while the game is sped up: pictures lost then say nothing about normal speed, and the level reached is kept.
+        // Don't spend extra GPU time interpolating a hidden window.
+        let visible = image.window_size.iter().all(|&n| n > 0);
+        let rate = image.choice.pace_smooth();
+        let pace = self.trial.unwrap_or(if visible { rate } else { rate.min(60) });
+        if self.pace != pace { self.pacer = Default::default(); }
         self.pace = pace;
         if pace == 0 {
-            self.level_step.interrupt();
             self.empty_value();
             self.steps_value.clear();
             self.ready.push_back(Work { request_value: Request::Draw(image), finished_value: 1 });
             return;
         }
-        self.level_step.request_value(pace, std::mem::replace(&mut self.map_value, image.state_value.id_map) != image.state_value.id_map);
         let suit = self.steps_value.back().is_some_and(|p| image.menu.is_none() && image.vbl > p.image.vbl && image.vbl - p.image.vbl <= 8
             && image.choice == p.image.choice && image.window_size == p.image.window_size);
         if !suit {
@@ -1743,16 +1844,6 @@ impl<'a> NextValue<'a> {
         self.composed = (a.image.vbl, t);
         let i = &mut a.image;
         Work { request_value: Request::Draw(Image { state_value, vbl: i.vbl, ppm: i.ppm.take(), window_size: i.window_size, choice: i.choice, configured_rows: i.configured_rows, menu: i.menu.take(), between: t > 0.0 }), finished_value }
-    }
-
-    /// A picture has just been shown: more or fewer in-between pictures depending on what the card manages to do.
-    fn drawn(&mut self) {
-        if self.pace == 0 || self.trial.is_some() { return; }
-        // Only the pictures taken during a continuous movement count.
-        if self.steps_value.get(1).is_some_and(|e| e.join_value.is_none()) { return self.level_step.interrupt(); }
-        if self.level_step.shown_value(self.now_value(), self.progress.skipped.load(Ordering::Relaxed)) {
-            eprintln!("ENGINE smoothness: {} requested, step {}", self.pace, self.level_step.pace());
-        }
     }
 }
 

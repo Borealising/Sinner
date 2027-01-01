@@ -26,7 +26,7 @@
 //! 28      4       size of the separate scratchpad (16 KiB)
 //! 32      4       size of the GS VRAM (4 MiB)
 //! 36      4       number of blocks that follow
-//! 40      8       reserved (0)
+//! 40      8       reserved (0), or "SNR1" + LE CRC-32 of blocks starting at 48
 //! ```
 //!
 //! Then the blocks, in a fixed order. Each block: 4-byte ASCII label,
@@ -490,8 +490,9 @@ fn read_opt_pair(r: &mut R) -> io::Result<Option<(u32, u32)>> {
 }
 
 /// Check the file structure without mutating CPU, audio, graphics or card state.
-/// This is a framing check, not a checksum of the individual payloads. The
-/// caller can keep these bytes until the renderer is ready to restore them.
+/// New iPad saves use the eight previously reserved bytes for a checksum.
+/// Keep the same v1 block framing and accept older saves with zeroes here.
+/// CRC-32 detects accidental damage. It gives no assurance about the source.
 pub fn validate_layout(data: &[u8]) -> io::Result<usize> {
     if data.len() < HEADER_LEN {
         return Err(inv(format!("snapshot too short ({} bytes)", data.len())));
@@ -580,6 +581,11 @@ pub fn validate_layout(data: &[u8]) -> io::Result<usize> {
     }
     if count != nblocks {
         return Err(inv(format!("expected {nblocks} blocks, found {count}")));
+    }
+    if hdr[40..48] != [0; 8] {
+        if &hdr[40..44] != b"SNR1" || rd32(44) != crc32fast::hash(&data[HEADER_LEN..]) {
+            return Err(inv("invalid quick save checksum".into()));
+        }
     }
     Ok(count)
 }
@@ -889,17 +895,40 @@ impl Ctx {
         out[28..32].copy_from_slice(&(SPR_SIZE as u32).to_le_bytes());
         out[32..36].copy_from_slice(&(VRAM_SIZE as u32).to_le_bytes());
         out[36..40].copy_from_slice(&blocks.to_le_bytes());
-        // reserve: already zero
+        // Include the checksum in the same atomic write as the save, so
+        // an interruption or a Files export cannot separate the two.
+        #[cfg(target_os = "ios")]
+        {
+            let checksum = crc32fast::hash(&out[HEADER_LEN..]);
+            out[40..44].copy_from_slice(b"SNR1");
+            out[44..48].copy_from_slice(&checksum.to_le_bytes());
+        }
 
         // Written beside, then renamed: a full disk or a cut does not leave a truncated state in place of the previous one
         // (the automatic save always rewrites the same two files).
         let target_value = std::path::Path::new(path);
-        let tmp = crate::memcard::tmp_name(target_value);
-        if let Err(e) = std::fs::File::create(&tmp).and_then(|mut file| {
+        #[cfg(target_os = "ios")]
+        let (tmp, file) = {
+            use std::sync::atomic::{AtomicU64, Ordering};
+            static SERIAL: AtomicU64 = AtomicU64::new(0);
+            let serial = SERIAL.fetch_add(1, Ordering::Relaxed);
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+            let tmp = target_value.with_file_name(format!(".snapshot-{}-{serial}.new", now.as_nanos()));
+            let file = std::fs::File::create_new(&tmp)?;
+            (tmp, file)
+        };
+        #[cfg(not(target_os = "ios"))]
+        let (tmp, file) = {
+            let tmp = crate::memcard::tmp_name(target_value);
+            let file = std::fs::File::create(&tmp)?;
+            (tmp, file)
+        };
+        if let Err(e) = (|| -> io::Result<()> {
+            let mut file = file;
             use std::io::Write;
             file.write_all(&out)?;
             crate::memcard::replace_value(file, &tmp, target_value)
-        }) {
+        })() {
             let _ = std::fs::remove_file(&tmp);
             return Err(e);
         }

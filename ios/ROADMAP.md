@@ -19,7 +19,7 @@ For **0.1**, a player with an iPad and an English Europe/Australia PAL image (SC
 | **[0.0.6 · Kilika checkpoint](TESTING_006.md)** | Prepare English PAL and Metal pipelines on iPad. Play from New Game to Kilika Temple, save and resume after updates. The [original plan](https://github.com/Borealising/Sinner/issues/8) extends beyond this checkpoint. |
 | **[0.0.7 · iPad preview](TESTING_007.md)** | Test fixed 1× and 2× render sizes for at least 30 minutes each. Compare detailed models at 60, 90 and 120 fps on the bridge. Check sound, heat, memory, frame pacing, Auto, FSR 1 and MetalFX fallback. |
 | **[0.0.8 · Luca checks](TESTING_008.md)** | Kilika trials, a Luca tournament checkpoint, equipment, Sphere Grid and save recovery. A complete iPad playthrough through the ending remains open for 0.1. |
-| 0.0.9 | Test the release candidate from a clean checkout and as an upgrade. Replay fixes and publish the device and disc compatibility table with gaps marked. |
+| **[0.0.9 · Playthrough tools](TESTING_009.md)** | Verify save management, card recovery, graphics presets, controller layouts, dynamic prompts and selected OpenFayth 1.3.7 changes. Test a clean build and an in-place upgrade. |
 | **0.1** | Pass all seven checks below on the iPad-built game. A save-loss or progression bug takes priority over the planned order. |
 
 ## Release checks
@@ -42,6 +42,7 @@ After the 0.0.5 tag, [the model loader fix](https://github.com/Borealising/Sinne
 
 | Hardware | Edition | Evidence at release |
 | --- | --- | --- |
+| 12.9-inch M2 iPad Pro | English PAL (SCES_504.90) | [0.0.9](TESTING_009.md) covers card and quick save recovery, graphics timing, restart and controller input. The controller tests used a virtual SDL device on the iPad. |
 | 12.9-inch M2 iPad Pro | English PAL (SCES_504.90) | [0.0.8](TESTING_008.md) covers Kilika, the Luca match and the Glass controller fix. Assisted runs used separate test saves. |
 | 12.9-inch M2 iPad Pro | English PAL (SCES_504.90) | [0.0.7](TESTING_007.md) verified fixed scales, graphics recovery, audio timing, app switching and save integrity. [Sustained 1× play](TESTING_007.md#sustained-play) averaged 59.45 fps in bridge combat. |
 | 12.9-inch M2 iPad Pro | English PAL (SCES_504.90) | [0.0.6](TESTING_006.md) imported locally and reached Kilika Temple. Tested checkpoint recovery and landscape changes. |

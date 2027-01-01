@@ -2,6 +2,21 @@
 
 Sinner keeps its [OpenFayth 1.2.5 base](https://github.com/mugigi/OpenFayth/tree/1bf1b9267a8c882ab0ef7dd1a02b064d3cd37701). We reviewed [upstream through 1.3.5](https://github.com/mugigi/OpenFayth/compare/1bf1b9267a8c882ab0ef7dd1a02b064d3cd37701...b8d544b8605458ee1d3952013a83a6a511fcadf4) and adapted the following changes from mugigi/OpenFayth under GPL-3.0-or-later.
 
+## 0.0.9
+
+We compared [1.3.6 through 1.3.7](https://github.com/mugigi/OpenFayth/compare/06de79ec90cb2edf26fefe44f1f8b659ee57e976...b650ef6bfd1c0a8da76d5b99bdff2cd4c10feb42) and adapted selected changes from [mugigi's 1.3.7 release](https://github.com/mugigi/OpenFayth/releases/tag/setup-v1.3.7). The iPad app continues to use the portable runtime and Glass.
+
+| Area | What changed on iPad |
+| --- | --- |
+| Startup and restart | The initial black screen advances faster up to the logos. The normal speed setting takes over there. **Restart Game** resets the session inside the running app after confirmation. |
+| Frame pacing | Interpolation starts with the requested cap directly. Sinner keeps its iPad display timing at 60 fps. The FPS overlay has a separate sample window. Glass shows the VSync request and the active output mode. |
+| Rendering | Water sampling, distance checks for actors, 16:9 battle HUD positioning, Sphere Grid links, glow and particles. Heavy additive effects can draw at half width and height. If the smaller target is unavailable they stay in the ordinary pass. |
+| Sound | The driver releases abandoned sequences after jumps and when an older snapshot is restored. This addresses a cause of missing audio later in the game. |
+| Gameplay and controls | The Besaid beach save sphere light correction checks the event and attached effect first. Controller vibration uses the game's output and SDL. Strength starts at Off and a test pulse is available in Glass. |
+| Diagnostics | The last completed graphics test saves the 17 timing rows in **speed_test.txt** in Files. |
+
+We retained the iPad importer, its exact English PAL disc checks, the existing iPad cache budget and manual updates. Desktop setup, process relaunch, background title-image loading and the larger desktop texture cache remain upstream. The [test report](TESTING_009.md) describes the coverage and outstanding hardware checks.
+
 ## 0.0.8 Pre 1
 
 Sinner adapts the iPad changes from [OpenFayth 1.3.6](https://github.com/mugigi/OpenFayth/commit/06de79ec90cb2edf26fefe44f1f8b659ee57e976). The Mac setup application and desktop updater remain upstream. Sinner keeps its own iPad setup and Glass interface.

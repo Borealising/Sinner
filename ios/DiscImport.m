@@ -386,11 +386,24 @@ static NSString *readDisc(NSURL *input, NSURL *stage, NSProgress *progress, void
     });
 }
 
+- (void)sceneReady:(NSNotification *)note {
+    [NSNotificationCenter.defaultCenter removeObserver:self name:UISceneDidActivateNotification object:note.object];
+    // Finish the scene transition before SDL takes ownership of the window.
+    [self performSelector:@selector(startPlayer) withObject:nil afterDelay:0];
+}
+
 - (void)startPlayer {
+    if (!setupWindow || !self.starting) return;
     if (setupWindow.windowScene.activationState != UISceneActivationStateForegroundActive) {
-        [self performSelector:@selector(startPlayer) withObject:nil afterDelay:0.3];
+        // An overlay or a locked screen can leave a verified disc waiting.
+        // Resume on activation without polling or repeating the import.
+        self.message.text = @"Return to Sinner to finish setup.";
+        self.status.text = @"Disc verified  ·  Waiting for Sinner to be active";
+        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(sceneReady:)
+            name:UISceneDidActivateNotification object:setupWindow.windowScene];
         return;
     }
+    self.starting = NO;
     setupWindow.hidden = YES;
     setupWindow.rootViewController = nil;
     setupWindow = nil;

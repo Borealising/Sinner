@@ -14,6 +14,8 @@ probes = []
 ee_stats = []
 
 [dependencies]
+# Portable checksum in Sinner's optional snapshot header field.
+crc32fast = "1"
 r5900 = { path = "../r5900" }
 # Reads the disc image, whole or split.
 ffx-assets = { path = "../ffx-assets" }

@@ -3,6 +3,7 @@
 #import <CoreHaptics/CoreHaptics.h>
 
 // A double-tap on a stick and its separate L3/R3 button can overlap.
+extern void of_touch_input(void);
 static uint16_t pad, stickClicks;
 static uint8_t axes[4]={128,128,128,128};
 static BOOL active[2], haptics;
@@ -60,6 +61,7 @@ bool ios_sticks(uint8_t *out) {
     self.knob.center=CGPointMake(CGRectGetMidX(self.bounds),CGRectGetMidY(self.bounds));
 }
 - (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    of_touch_input();
     self.owner=touches.anyObject;
     if(self.owner.tapCount>=2) stickClicks|=1u<<(self.tag?1:2);
     pulse();
@@ -87,7 +89,7 @@ void of_pad_settings(BOOL sticks,BOOL vibrate) {
 @property(nonatomic) UIInterfaceOrientation controlOrientation;
 @end
 @implementation PadView
-- (void)press:(UIButton *)b { if(!(pad & (1u<<b.tag))) pulse(); pad |= (1u << b.tag); }
+- (void)press:(UIButton *)b { of_touch_input(); if(!(pad & (1u<<b.tag))) pulse(); pad |= (1u << b.tag); }
 - (void)lift:(UIButton *)b { pad &= ~(1u << b.tag); }
 - (void)reset:(NSNotification *)note { of_release_buttons(); }
 - (instancetype)initWithFrame:(CGRect)frame {

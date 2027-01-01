@@ -152,6 +152,9 @@ impl<'window> Presentation<'window> {
         true
     }
 
+    /// Actual surface policy, including any fallback made by the backend.
+    pub fn active_mode(&self) -> wgpu::PresentMode { self.configuration.present_mode }
+
     /// Changes the requested mode and reconfigures (Fifo <-> Mailbox hot).
     pub fn change_mode(&mut self, device: &wgpu::Device, adapter: &wgpu::Adapter, mode: ModePresentation) {
         self.mode = mode;

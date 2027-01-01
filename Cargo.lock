@@ -784,6 +784,7 @@ dependencies = [
 name = "ps2-rt"
 version = "0.1.0"
 dependencies = [
+ "crc32fast",
  "ffx-assets",
  "ffx-sound",
  "libloading",

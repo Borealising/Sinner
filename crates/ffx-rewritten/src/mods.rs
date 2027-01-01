@@ -147,9 +147,91 @@ fn scale(value: i32, from_monster: bool, to_monster: bool, [damage, defense, ene
     (value as i64 * up as i64 / down.max(1) as i64).clamp(1, 9_999_999) as i32
 }
 
+// OpenFayth 1.3.7, event 19 at Besaid beach. Only clear the hidden
+// bit after attachment. Check both the script command and the effect ID.
+// No event script, card file or game progression flag is modified.
+pub(crate) fn beach_sphere(ram: &mut [u8]) {
+    const FLAGS: usize = 0x006e_7c00 + 16 * 0x50;
+    let word = |at: usize| ram.get(at..at + 4).map(|s| u32::from_le_bytes(s.try_into().unwrap()) as usize);
+    if word(0x0031_94d0).map(|n| n & 0xffff) != Some(19)
+        || !ram.get(FLAGS).is_some_and(|f| f & 0x11 == 0x11) { return; }
+    let script = word(0x0058_d498).unwrap_or(0) & 0x1ff_ffff;
+    let effects = word(0x006e_7bfc).unwrap_or(0) & 0x1ff_ffff;
+    if script == 0 || effects == 0 { return; }
+    let Some(offset) = word(script + 0x30) else { return };
+    if offset >= ram.len() { return; }
+    let number = effects + 0x20 + 16 * 0x50 + 0x44;
+    let command = script + offset + 35_754;
+    let Some(code) = ram.get(command..command + 9) else { return };
+    let argument = |i| u16::from_le_bytes([code[i], code[i+1]]);
+    if code[0] == 0xae && argument(1) == 16 && code[3] == 0xae && argument(4) == 0
+        && code[6] == 0xd8 && argument(7) == 0x800d && ram.get(number..number+2) == Some(&16u16.to_le_bytes()[..]) {
+        ram[FLAGS] &= !0x10;
+    }
+}
+
+/// What the game asks of the two motors of the controller for the picture just made: `RUMBLE_ASKED`, strength of the large
+/// one (0-255) in the low byte, small one on or off in bit 8. Taken by the program, so that a stopped game stops asking.
+pub static RUMBLE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+pub const RUMBLE_ASKED: u32 = 1 << 16;
+
+/// `g_TkControlerPads[0][0]`: `state` (5: controller ready) and `actDirect`, the argument of `scePadSetActDirect`. The game
+/// has already applied its own Vibration option (Config menu) to it.
+#[cfg(any(target_os = "ios", test))]
+fn rumble(ram: &[u8]) -> u32 {
+    const PAD: usize = 0x0078_acc8;
+    let byte = |a: usize| ram.get(PAD + a).map_or(0, |b| *b as u32);
+    RUMBLE_ASKED | if byte(159) == 5 { byte(184) | (byte(185) & 1) << 8 } else { 0 }
+}
+
+#[cfg(target_os = "ios")]
+pub(crate) fn capture_vibration(ram: &[u8]) { RUMBLE.store(rumble(ram), Relaxed); }
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn beach_light_requires_matching_map_attachment_and_effect() {
+        let mut ram = vec![0u8; 0x0080_0000];
+        let (script, effects, flags) = (0x0010_0000usize, 0x0020_0000usize, 0x006e_8100);
+        let set = |ram: &mut [u8], at, n: u32| ram[at..at+4].copy_from_slice(&n.to_le_bytes());
+        set(&mut ram, 0x0058_d498, script as u32);
+        set(&mut ram, script+0x30, 0x40);
+        set(&mut ram, 0x006e_7bfc, effects as u32);
+        let number = effects + 0x20 + 16*0x50 + 0x44;
+        let call = script + 0x40 + 35_754;
+        for (i, op, arg) in [(0, 0xae, 16u16), (3, 0xae, 0), (6, 0xd8, 0x800d)] {
+            ram[call+i] = op;
+            ram[call+i+1..call+i+3].copy_from_slice(&arg.to_le_bytes());
+        }
+        for (event, id, arg, before, after) in [
+            (19,16,16,0x10,0x10), (20,16,16,0x11,0x11), (19,17,16,0x11,0x11),
+            (19,16,17,0x11,0x11), (19,16,16,0x91,0x81), (19,16,16,0x01,0x01),
+        ] {
+            set(&mut ram, 0x0031_94d0, event);
+            set(&mut ram, number, id);
+            ram[call+1] = arg;
+            ram[flags] = before;
+            beach_sphere(&mut ram);
+            assert_eq!(ram[flags], after);
+        }
+        ram[flags] = 0x11;
+        set(&mut ram, script+0x30, u32::MAX);
+        beach_sphere(&mut ram);
+        assert_eq!(ram[flags], 0x11);
+        beach_sphere(&mut []);
+    }
+
+    #[test]
+    fn motors() {
+        let mut ram = vec![0u8; 0x0080_0000];
+        ram[0x0078_acc8 + 184..0x0078_acc8 + 186].copy_from_slice(&[200, 1]);
+        assert_eq!(rumble(&ram), RUMBLE_ASKED);
+        ram[0x0078_acc8 + 159] = 5;
+        assert_eq!(rumble(&ram), RUMBLE_ASKED | 1 << 8 | 200);
+        assert_eq!(rumble(&[]), RUMBLE_ASKED);
+    }
 
     #[test]
     fn translation_restores_the_exact_original_primers() {

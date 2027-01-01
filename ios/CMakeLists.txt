@@ -1,6 +1,10 @@
 cmake_minimum_required(VERSION 3.24)
 project(OpenFayth LANGUAGES C OBJC)
-add_executable(OpenFayth MACOSX_BUNDLE main.m Options.m GlassFocus.m Touch.m Spatial.m)
+set(SINNER_UI
+    Options.m GlassFocus.m Touch.m Spatial.m
+    SaveLibrary.m SavePanels.m GraphicsProfiles.m GraphicsPanels.m
+    ButtonPrompts.m ControllerLayout.m ControllerPanels.m ProfilePanels.m)
+add_executable(OpenFayth MACOSX_BUNDLE main.m ${SINNER_UI})
 option(SINNER_PORTABLE "Game-free iPad importer and PAL interpreter" OFF)
 set(PLAYER_DISPLAY_NAME "OpenFayth")
 if(SINNER_PORTABLE)
@@ -8,9 +12,8 @@ if(SINNER_PORTABLE)
  target_sources(OpenFayth PRIVATE DiscImport.m)
  set_source_files_properties(DiscImport.m PROPERTIES COMPILE_FLAGS "-fobjc-arc")
  target_compile_definitions(OpenFayth PRIVATE SINNER_PORTABLE=1)
- target_link_libraries(OpenFayth PRIVATE "-framework UniformTypeIdentifiers")
 endif()
-set_source_files_properties(Options.m GlassFocus.m Touch.m Spatial.m PROPERTIES COMPILE_FLAGS "-fobjc-arc")
+set_source_files_properties(${SINNER_UI} PROPERTIES COMPILE_FLAGS "-fobjc-arc")
 set_target_properties(OpenFayth PROPERTIES
  XCODE_ATTRIBUTE_PLAYER_DISPLAY_NAME "${PLAYER_DISPLAY_NAME}"
  XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER "${BUNDLE}"
@@ -22,6 +25,6 @@ set_target_properties(OpenFayth PROPERTIES
  XCODE_ATTRIBUTE_STRIP_INSTALLED_PRODUCT NO)
 target_link_options(OpenFayth PRIVATE "-Wl,-force_load,${CMAKE_CURRENT_SOURCE_DIR}/../../sdlbuild/libSDL2.a" "-Wl,-export_dynamic" "-Wl,-stack_size,0x1000000")
  target_link_libraries(OpenFayth PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../game/target/aarch64-apple-ios/quick/libmain.a")
-foreach(f CoreVideo CoreAudio AudioToolbox AVFoundation CoreBluetooth CoreGraphics CoreMotion Foundation GameController MetalFX Metal OpenGLES QuartzCore UIKit CoreHaptics Security SystemConfiguration)
+foreach(f UniformTypeIdentifiers CoreVideo CoreAudio AudioToolbox AVFoundation CoreBluetooth CoreGraphics CoreMotion Foundation GameController MetalFX Metal OpenGLES QuartzCore UIKit CoreHaptics Security SystemConfiguration)
  target_link_libraries(OpenFayth PRIVATE "-framework ${f}")
 endforeach()
