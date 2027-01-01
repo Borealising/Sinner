@@ -7,7 +7,7 @@ Sinner is an experimental iPadOS port of [OpenFayth](https://github.com/mugigi/O
 **[Try 0.0.10 Pre 2](https://github.com/Borealising/Sinner/releases/tag/v0.0.10-pre.2)** · [Touch controls](https://github.com/Borealising/Sinner/blob/v0.0.10-pre.2/ios/PLAYING.md#touch-controls) · [Test results](https://github.com/Borealising/Sinner/blob/v0.0.10-pre.2/ios/TESTING_DEV.md) · [Back up your saves](https://github.com/Borealising/Sinner/blob/v0.0.10-pre.2/ios/ON_DEVICE.md#before-updating-or-reinstalling)
 
 <p align="center">
-  <img src="./sin.svg" width="82%" alt="Sin in ASCII, armored fins spread and tail trailing behind" />
+  <img src="./sin.svg?v=a34d8f2" width="82%" alt="Sin in ASCII, armored fins spread and tail trailing behind" />
 </p>
 
 ## iPad screenshots
