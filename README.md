@@ -6,6 +6,31 @@ Sinner is an experimental iPadOS port of [OpenFayth](https://github.com/mugigi/O
 
 **[Try 0.0.10 Pre 2](https://github.com/Borealising/Sinner/releases/tag/v0.0.10-pre.2)** · [Touch controls](https://github.com/Borealising/Sinner/blob/v0.0.10-pre.2/ios/PLAYING.md#touch-controls) · [Test results](https://github.com/Borealising/Sinner/blob/v0.0.10-pre.2/ios/TESTING_DEV.md) · [Back up your saves](https://github.com/Borealising/Sinner/blob/v0.0.10-pre.2/ios/ON_DEVICE.md#before-updating-or-reinstalling)
 
+<pre align="center">
+.       |       .
+.            |   /|\  |            .
+|  | /|\ |:|:|/|\  |
+__/|\/|_|#|_||#||_#|_|\__
+.       _..-'':::|#|##|#|#######|##|:::''-.._       .
+\             .-'..:;iIHHHHH#############HHHHHHi;:..'-.             /
+\'-..___..-''.:;iH###@@@###################@@@###Hi;:.''-..___..-'/
+\::.   .:;iH##@@@##HII;:.._  _____  _..:;IIH##@@@##Hi;:.   .::/
+\;:. /;iH#@@@#H;:'  _..-''\/     \/''-.._  ':;H#@@@#Hi;\ .:;/
+\i:/i##@@#I:'  _.-'  _.-./  /^\  \.-._  '-._  ':I#@@##i\:i/
+Y;H#@@#I:  .-' _.-''   /  / | \  \   ''-._ '-.  :I#@@#H;Y
+_./i#@@#H;  .'.-''   _.-' .-'  |  '-. '-._   ''-.'.  ;H#@@#i\._
+.-'::;#@@@#I  / / .-==-' _.-'  .-'''-.  '-._ '-==-. \ \  I#@@@#;::'-.
+'--.__I#@@@#|  | | '.__.-'  _.-' .:::.'-._  '-.__.' | |  |#@@@#I__.--'
+\H#@@#\  \ '.   __..-'  .:i#####i:.  '-..__   .' /  /#@@#H/
+_.-'\I#@@#'. '._'-'  _..:iH##@@@@@@@##Hi:.._  '-'_.' .'#@@#I/'-._
+.-'  .:;\;H@@##:.._ ''--..___:::::::::::::___..--'' _..:##@@H;/;:.  '-.
+.:;iH#/'-:I#@@@@#Hi;:..___ '''-------''' ___..:;iH#@@@@#I:-'\#Hi;:.
+.:iH#.-'    '-.:;IH##@@@@@@@###############@@@@@@@##HI;:.-'    '-.#Hi:.
+~ ~~~  ~-._   .  '---..__:::::::::::::::::::::__..---'  .   _.-~  ~~~ ~
+~--  ~~~'-. ~~   ~    ''----.........----''    ~   ~~ .-'~~~  --~
+~      '---~~~  ~      ~~~   ~~~      ~  ~~~---'      ~
+</pre>
+
 ## iPad screenshots
 
 Captured on an M2 iPad Pro running **0.0.10 Pre 2**. The blue ring on **×** appears when Sinner detects an action. You can still tap × when the ring is off. **L3** and **R3** sit at the top beside the shoulder buttons.
